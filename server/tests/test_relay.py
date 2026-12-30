@@ -146,7 +146,10 @@ async def test_open_files_on_a_phone(tmp_path: Path, through_relay: bool) -> Non
             shown = await phone.request("POST", "/api/env/show" + where, json={"path": ".env", "name": "API_KEY"})
             assert shown.json() == {"value": "only-on-the-phone"} and shown.headers["cache-control"] == "no-store"
             await live.send_json({"type": "ping"})
-            assert await live.receive_json() == {"type": "pong"}
+            # The change to the file is news about the work too. On a slow computer it comes before the answer.
+            while (answer := await live.receive_json()).get("type") == "work_updated":
+                pass
+            assert answer == {"type": "pong"}
 
             book.remove(keys.id)
             for stream in (live, watch):
@@ -204,7 +207,8 @@ async def test_a_relay_that_takes_nothing_any_more_is_left(monkeypatch: pytest.M
         assert not mac.is_here()
         fake.is_deaf = False
         await _until(lambda: mac.relay.connected)
-        assert mac.relay._waiting_bytes == 0
+        # Nothing of before is counted here. What the phone still had on its way is answered first.
+        await _until(lambda: mac.relay._waiting_bytes == 0)
         await (await RelayPhone.connect(link, keys=keys)).get("/")
 
 

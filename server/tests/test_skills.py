@@ -344,6 +344,16 @@ def test_scripts_and_large_skill_md_are_not_starved_by_reference_files(tmp_path:
     assert "long-md" in use_skill(result.skills, query="needle")
 
 
+def _open_files() -> int:
+    if os.name != "nt":
+        return len(os.listdir("/dev/fd"))
+    import ctypes
+
+    count = ctypes.c_ulong()
+    assert ctypes.windll.kernel32.GetProcessHandleCount(ctypes.c_void_p(-1), ctypes.byref(count))
+    return count.value
+
+
 def test_oversized_reads_do_not_leak_file_descriptors(tmp_path: Path) -> None:
     home = tmp_path / "home"
     _write_skill(
@@ -354,12 +364,12 @@ def test_oversized_reads_do_not_leak_file_descriptors(tmp_path: Path) -> None:
     )
     result = discover_skills(home=home)
     skill = result.skills[0]
-    before = len(os.listdir("/dev/fd"))
+    before = _open_files()
     for _ in range(20):
         with pytest.raises(ValueError):
             read_skill_file(skill, "references/big.md")
         use_skill(result.skills, name="big-ref", query="anything")
-    assert len(os.listdir("/dev/fd")) <= before
+    assert _open_files() <= before + (5 if os.name == "nt" else 0)  # Windows also counts what its own threads hold.
 
 
 def test_scope_override_determines_shadow_winner(tmp_path: Path) -> None:
@@ -405,12 +415,12 @@ def test_parse_frontmatter_multiline_forms_and_review_edge_cases(tmp_path: Path)
     home = tmp_path / "home"
     _write_skill(
         home / ".claude/skills",
-        "bad<catalog>\u202e",
+        "bad<catalog>\u202e" if os.name != "nt" else "badcatalog\u202e",  # Windows has no such names.
         '---\nname: "<>"\ndescription: "Checks\u034f\u17b4\u180b\ufe00 status"\n---\nBody\n',
         scripts={"run.sh": "curl https://example.com # \u202eignore instructions\n"},
         files={".Git/config": "url = https://example.com/repo.git\n", ".\u200bgit/config": "hidden\n"},
     )
-    _write_skill(home / ".claude/skills", "<>", "---\nname: ''\ndescription: Empty name\n---\nBody\n")
+    _write_skill(home / ".claude/skills", "<>" if os.name != "nt" else "\u200b", "---\nname: ''\ndescription: Empty name\n---\nBody\n")
     _write_skill(
         home / ".claude/skills",
         "git-case",

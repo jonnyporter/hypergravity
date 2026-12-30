@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import contextlib
 import difflib
+import errno
 import io
 import os
 import re
@@ -14,7 +15,8 @@ import sys
 from collections.abc import Callable, Sequence
 from typing import cast
 
-from .. import i18n, words as texts
+from .. import i18n, platform, words as texts
+from ..platform.names import here
 from . import commands as c
 from . import computer, tools
 from . import words as hyg_words
@@ -49,7 +51,7 @@ Finished work
 
 # words: draft
 def _help() -> str:
-    template = """\
+    template = here("""\
 hyg, Hypergravity in Terminal
 
   hyg "fix the failing test"      start a new session in this folder
@@ -172,7 +174,7 @@ This Mac
 Session commands use the last session here, or one named by title or ID from
 hyg ls. Press Ctrl-C to stop a run, or twice to exit. If your message starts
 like a command, run: hyg run "stop the timer when the page closes".
-"""
+""")
     return i18n.t(
         "hyg.help", template,
         fork_help=i18n.t(
@@ -681,24 +683,40 @@ def _start(args: argparse.Namespace, command: Action, screen: Screen) -> int:
         return 130
 
 
-def _one_message() -> str:
-    """What someone types, also when it is pasted and has several lines."""
+def _typed(prompt: str) -> str:
+    if platform.IS_WINDOWS and sys.stdin.isatty():
+        from .console import typed
+
+        return typed(prompt)
+    return input(prompt)
+
+
+def _has_more() -> bool:
+    if platform.IS_WINDOWS and sys.stdin.isatty():
+        from .console import has_line
+
+        return has_line(0.05)
     import select
 
-    lines = [input("> ")]
+    return bool(select.select([sys.stdin], [], [], 0.05)[0])
+
+
+def _one_message() -> str:
+    """What someone types, also when it is pasted and has several lines."""
+    lines = [_typed("> ")]
     while True:
         more = []
-        while select.select([sys.stdin], [], [], 0.05)[0]:
-            line = sys.stdin.readline()
+        while _has_more():
+            line = f"{_typed('')}\n" if platform.IS_WINDOWS and sys.stdin.isatty() else sys.stdin.readline()
             if not line:
                 break
             more.append(line.rstrip("\n"))
         if more:
             # The last line of a paste has no return, so it still waits to be read.
-            lines += [*more, input("")]
+            lines += [*more, _typed("")]
         elif lines[-1].endswith("\\"):
             lines[-1] = lines[-1][:-1]
-            lines.append(input("  "))
+            lines.append(_typed("  "))
         else:
             return "\n".join(lines)
 
@@ -709,14 +727,14 @@ def _review_paste(text: str, screen: Screen) -> str:
 
     lines = text.split("\n")
     while True:
-        choice = input(i18n.t("hyg.paste.ask", "Paste.txt [r] read, [e] edit line, [f] send as file, [t] send as text, Return cancels: ")).strip().lower()  # words: draft
+        choice = _typed(i18n.t("hyg.paste.ask", "Paste.txt [r] read, [e] edit line, [f] send as file, [t] send as text, Return cancels: ")).strip().lower()  # words: draft
         if choice == "r":
             for number, line in enumerate(lines, 1):
                 screen.say(f"{number}  {hyg_words.plain(line, strict=True)}")
         elif choice == "e":
-            raw = input(i18n.t("hyg.paste.line", "Line number: "))  # words: draft
+            raw = _typed(i18n.t("hyg.paste.line", "Line number: "))  # words: draft
             if raw.isdecimal() and len(raw) <= 9 and 1 <= int(raw) <= len(lines):
-                lines[int(raw) - 1] = input("> ")
+                lines[int(raw) - 1] = _typed("> ")
         elif choice in ("f", "t"):
             content = "\n".join(lines)
             if choice == "t":
@@ -733,6 +751,8 @@ def talk(first: argparse.Namespace, screen: Screen) -> int:
         import readline
     except ImportError:
         readline = None
+        if platform.IS_WINDOWS:
+            from . import console as readline  # It keeps what was sent, with the same words.
     else:
         readline.set_auto_history(False)
         readline.clear_history()
@@ -912,11 +932,18 @@ def _main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    if platform.IS_WINDOWS:
+        from .console import prepare
+
+        prepare()
     # Whoever reads the output may stop early, as in `hyg ls | head`.
     try:
         code = main()
         sys.stdout.flush()
-    except BrokenPipeError:
+    except OSError as problem:
+        # Windows calls a pipe that nobody reads an invalid argument.
+        if not (isinstance(problem, BrokenPipeError) or platform.IS_WINDOWS and problem.errno == errno.EINVAL):
+            raise
         with contextlib.suppress(OSError):
             sys.stderr.close()
         code = 141

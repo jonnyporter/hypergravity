@@ -1222,7 +1222,7 @@ async def _snapshot_worktree_to_tree(
         objects = os.path.join(scratch, "objects")
         info_dir = os.path.join(objects, "info")
         os.makedirs(info_dir, exist_ok=True)
-        with open(os.path.join(info_dir, "alternates"), "w", encoding="utf-8") as alternates:
+        with open(os.path.join(info_dir, "alternates"), "w", encoding="utf-8", newline="\n") as alternates:
             alternates.write(f"{common_dir}/objects\n")
         index_path = os.path.join(scratch, "index")
         live_index = os.path.join(git_dir, "index")

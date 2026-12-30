@@ -31,6 +31,7 @@ from .git_run import GitProblem
 from .hosts import ADAPTERS
 from .hosts.base import clean_url
 from .models import SessionSummary
+from .platform import is_elsewhere
 from .preview.proof import read_artifact
 from .reading.folds import mechanical
 from .reading.types import Reading
@@ -176,7 +177,7 @@ def _head_lines(workspace_path: str, rel_path: str, limit: int = 6) -> tuple[str
     full = os.path.join(workspace_path, rel_path)
     try:
         st = os.lstat(full)
-        if not stat.S_ISREG(st.st_mode) or (getattr(st, "st_flags", 0) & _IS_ELSEWHERE):
+        if not stat.S_ISREG(st.st_mode) or is_elsewhere(st):
             return ()
         with open(full, "rb") as handle:
             chunk = handle.read(4096)

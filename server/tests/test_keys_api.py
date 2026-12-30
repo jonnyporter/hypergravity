@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import json
-import os
-import stat
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
+from support.rights import has_rights, open_to_others
 
 from hypergravity_server import keys_api, words
 from hypergravity_server.config import decode_key, load_or_create_config
@@ -25,6 +24,12 @@ from hypergravity_server.main import create_app
 from tests.phone import DoorPhone, Keys
 from tests.test_channel import free_socket
 from tests.test_server import MockLMStudioClient
+
+
+@pytest.fixture(autouse=True)
+def _on_a_mac(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The keys of the Mac hold on every computer that runs these tests."""
+    monkeypatch.setattr(keys_api, "IS_MAC", True)
 
 
 def _binding(
@@ -291,6 +296,7 @@ async def test_api_keys_routes_permissions_and_atomic_storage(tmp_path: Path) ->
     )
     bearer = {"Authorization": f"Bearer {config.token}"}
     key_path = get_keybindings_path()
+    open_to_others(key_path.parent)
 
     async with (
         app.router.lifespan_context(app),
@@ -362,7 +368,7 @@ async def test_api_keys_routes_permissions_and_atomic_storage(tmp_path: Path) ->
         assert effective["checks"]["key"] == "1"
 
         assert key_path.exists()
-        assert stat.S_IMODE(os.stat(key_path).st_mode) == 0o600
+        assert has_rights(key_path, 0o600)
         leftover_tmps = [p for p in key_path.parent.iterdir() if p.name.endswith(".tmp")]
         assert leftover_tmps == []
         previous_bytes = key_path.read_bytes()
@@ -480,7 +486,7 @@ async def test_api_keys_routes_permissions_and_atomic_storage(tmp_path: Path) ->
         assert reset.status_code == 200
         assert reset.json()["overrides"] == []
         assert reset.json()["bindings"] == reset.json()["defaults"]
-        assert stat.S_IMODE(os.stat(key_path).st_mode) == 0o600
+        assert has_rights(key_path, 0o600)
 
         await look_phone.leave()
         await all_phone.leave()
@@ -497,4 +503,30 @@ def test_installed_helpers_include_the_shared_defaults():
     config = tomllib.loads((root / "server/pyproject.toml").read_text())
     wheel = config["tool"]["hatch"]["build"]["targets"]["wheel"]
     assert wheel["force-include"][f"../{manifest}"] == destination
+    pc = "default-keybindings-windows.json"
+    assert wheel["force-include"][f"../shared/Resources/{pc}"] == f"hypergravity_server/{pc}"
     assert (root / manifest).samefile(keys_api.DEFAULT_KEYBINDINGS_PATH)
+
+
+def test_windows_defaults_are_valid_and_cover_every_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    mac = {entry.command: entry for entry in load_default_keybindings()}
+    monkeypatch.setattr(keys_api, "IS_MAC", False)
+    defaults = load_default_keybindings()
+    assert validate_bindings(defaults) == []
+    assert [entry.command for entry in defaults] == list(mac)
+    assert all(entry.when == mac[entry.command].when for entry in defaults)
+    # The Windows key belongs to Windows.
+    assert all("control" not in entry.modifiers for entry in defaults)
+    by_id = {entry.command: entry for entry in defaults}
+    assert keys_api.format_keys(by_id["nextSession"].key, by_id["nextSession"].modifiers) == "Ctrl+Alt+Down"
+    assert keys_api.format_keys(by_id["steerNow"].key, by_id["steerNow"].modifiers) == "Ctrl+Enter"
+
+
+@pytest.mark.parametrize(
+    ("key", "modifiers"),
+    [("space", ("option", "shift")), ("space", ("command", "option")), ("escape", ("command", "option")), ("w", ("command",)), ("e", ("control",))],
+)
+def test_windows_keeps_its_own_keys(monkeypatch: pytest.MonkeyPatch, key: str, modifiers: tuple[str, ...]) -> None:
+    monkeypatch.setattr(keys_api, "IS_MAC", False)
+    issues = validate_bindings([_binding("newSession", key, modifiers)])
+    assert [issue["command"] for issue in issues] == ["newSession"]

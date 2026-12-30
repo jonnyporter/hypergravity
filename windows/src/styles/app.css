@@ -1,0 +1,49 @@
+@layer base {
+  /* Only the keyboard shows where the focus is. */
+  :where(a, button, input, textarea, select, summary, dialog, [tabindex]):focus:not(:focus-visible) {
+    outline: none !important;
+  }
+
+  :where(a:any-link, button, summary, [tabindex]):focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--hg-accent-text) 68%, transparent);
+    outline-offset: 2px;
+  }
+
+  :where(input, textarea, select):focus,
+  :where(input, textarea, select):focus-visible {
+    outline: none;
+  }
+}
+
+@layer components {
+  /* The buttons of Windows at the upper right of each window. */
+  .hg-win-controls {
+    -webkit-app-region: no-drag;
+    display: flex;
+    align-items: stretch;
+    block-size: 100%;
+  }
+
+  .hg-win-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    inline-size: 46px;
+    block-size: 100%;
+    border: 0;
+    background: transparent;
+    color: var(--hg-muted);
+    cursor: pointer;
+    transition: background-color 110ms ease, color 110ms ease;
+  }
+
+  .hg-win-btn:hover {
+    background-color: rgba(255, 255, 255, 0.08);
+    color: var(--hg-ink);
+  }
+
+  .hg-win-btn-close:hover {
+    background-color: #c42b1c;
+    color: #ffffff;
+  }
+}

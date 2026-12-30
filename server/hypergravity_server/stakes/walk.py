@@ -15,8 +15,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import programs
-from .facts import Effects, Own
-from .files import NAMES, NUMBER, UNKNOWN, Arg, Files
+from .facts import SHELL, Effects, Own
+from .files import NAMES, NUMBER, UNKNOWN, Arg, Files, is_whole
 from .shell import (
     Block, Case, Function, If, List, Loop, Node, Part, Pipe, Redirect, Run, Simple, Sum, Test, Text, Unclear, Var, Word, parse,
 )  # fmt: skip
@@ -327,7 +327,7 @@ class Walk:
             raise Unclear("variable", "PATH")
         found = []
         for part in parts:
-            if not part.startswith("/") or not programs.is_tool_folder(part, self.files):
+            if not is_whole(part) or not programs.is_tool_folder(part, self.files):
                 raise Unclear("variable", "PATH")
             found.append(part)
         state.paths = [*found, *state.paths]
@@ -351,11 +351,11 @@ class Walk:
         if name == "PATH":
             return Arg("\0")  # The one from before, whatever it is
         if name == "HOME":
-            return Arg(str(self.files.home))
+            return Arg(self.files.home.as_posix())
         if name == "PWD":
-            return Arg(str(state.folder)) if state.folder else UNKNOWN
+            return Arg(state.folder.as_posix()) if state.folder else UNKNOWN
         if name == "TMPDIR":
-            return Arg(str(self.files.temps[-1]) + "/")
+            return Arg(self.files.temps[-1].as_posix() + "/")
         if name in ("USER", "LOGNAME"):
             return Arg(self.files.home.name)
         return UNKNOWN
@@ -374,7 +374,7 @@ class Walk:
             return [arg for word in value for arg in self.expand(word, state)]  # type: ignore[arg-type]
         parts = value
         if value and isinstance(value[0], Text) and not value[0].is_quoted and value[0].text == "~":
-            parts = [Text(str(self.files.home), True), *value[1:]]
+            parts = [Text(self.files.home.as_posix(), True), *value[1:]]
         return self._text(parts, state)  # type: ignore[arg-type]
 
     def _text(self, parts: Word, state: State) -> Arg:
@@ -459,7 +459,7 @@ class Walk:
             following = parts[1].text if len(parts) > 1 and isinstance(parts[1], Text) else ""
             if len(parts) > 1 and (not following.startswith("/") or parts[1].is_quoted and False):  # type: ignore[union-attr]
                 raise Unclear("not_understood", "~" + following)
-            return [Text(str(self.files.home), True), *parts[1:]]
+            return [Text(self.files.home.as_posix(), True), *parts[1:]]
         if text == "=" and self.shell == "zsh" and len(parts) > 1 and isinstance(parts[1], Text) and re.match(r"[\w.+-]", parts[1].text):
             raise Unclear("not_understood", "=" + parts[1].text)
         return parts
@@ -651,7 +651,7 @@ def _braces(word: Word) -> list[Word]:
     return [word]
 
 
-def of_command(command: str, folder: Path | str, project: Path | str, shell: str = "zsh", own: Own | None = None) -> Effects:
+def of_command(command: str, folder: Path | str, project: Path | str, shell: str = SHELL, own: Own | None = None) -> Effects:
     """What a command would do, when it is run in this folder by `zsh -c` or `bash -c`. Nothing is run to find out.
     `own`: the files that the agent made in this session."""
     effects = Effects()

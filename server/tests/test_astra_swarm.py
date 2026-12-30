@@ -1,6 +1,7 @@
 """A single explicitly chosen model should work as a team without silent substitutions."""
 import asyncio
 import json
+import sys
 
 import pytest
 from test_agents import Desk, desk  # noqa: F401
@@ -66,7 +67,7 @@ async def test_identical_models_still_have_distinct_seats(desk: Desk) -> None:  
     lead = await desk.session("antigravity", agent_mode="auto")
     await desk.runner.handle_user_message(lead.id, "Swarm with Astra 6.3 Max to long")
     try:
-        async with asyncio.timeout(6):
+        async with asyncio.timeout(6 if sys.platform != "win32" else 40):
             while True:
                 children = [json.loads(t.arguments_json) for t in await help_steps(desk, lead)]
                 if len(children) == 2 and all(s.get("session") for s in children):

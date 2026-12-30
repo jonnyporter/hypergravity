@@ -10,13 +10,14 @@ from typing import Any
 from urllib.parse import quote
 
 from .. import words as texts
+from ..platform.names import here
 from . import words as hyg_words
 from .commands import DONE, FAILED, Desk, folder_of, short_id
 from .mac import HygProblem
 from .screen import Screen
 from .words import count, one_line, plain, when
 
-_OLD_HELPER = "Update Hypergravity on your Mac to use this command."
+_OLD_HELPER = here("Update Hypergravity on your Mac to use this command.")
 _LIST_LIMIT = 50
 _SOURCE_LABELS = {
     "claude": "Claude Code",

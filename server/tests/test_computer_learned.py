@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from support.fake_hands import LOOKS, MAIL, TEST_APP, Stage
+from support.rights import has_rights, open_to_others
 from support.scripted_model import ScriptedModel, Told
 from test_computer_session import KEY, Helper, begin, helper, stage  # noqa: F401
 
@@ -23,7 +24,9 @@ def report(name: str, *, learned: bool = False, send: bool = False) -> tuple[str
     }
 
 
-async def test_the_second_request_gets_one_blank_example_and_one_answer(begin: Any, stage: Stage) -> None:
+async def test_the_second_request_gets_one_blank_example_and_one_answer(begin: Any, stage: Stage, tmp_path: Path) -> None:
+    open_to_others(tmp_path)
+
     def again(told: Told) -> tuple[str, dict[str, Any]]:
         example = told.messages[-1]["content"].split("Optional learned app_do example.")[1]
         assert '"name": "Name"' in example and '"text": ""' in example and '"name": "Paid"' in example
@@ -37,7 +40,7 @@ async def test_the_second_request_gets_one_blank_example_and_one_answer(begin: A
     await session.says("Fill out the expense report for Alice")
     assert await session.done() == "completed"
     file = computer.learned.file
-    assert file.stat().st_mode & 0o777 == 0o600
+    assert has_rights(file, 0o600)
     assert not any(word in file.read_text() for word in ["expense", "Alice", "Name", "Paid", "name changed"])
     computer.learned = Learned(file)
     assert len(computer.learned.rows()) == 1

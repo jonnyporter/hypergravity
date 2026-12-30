@@ -12,33 +12,16 @@ import errno
 import ipaddress
 import json
 import os
-import signal
 import socket
 import subprocess
 import sys
 import threading
-import time
 from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
-try:
-    import fcntl
-except ImportError:  # Windows
-    fcntl = None  # type: ignore[assignment]
-
-try:
-    import msvcrt
-except ImportError:  # POSIX
-    msvcrt = None  # type: ignore[assignment]
-
-try:
-    import resource
-except ImportError:  # Windows
-    resource = None  # type: ignore[assignment]
-
-from . import __version__
+from . import __version__, platform
 
 EXIT_ALREADY_RUNNING = 75
 EXIT_PORT_IN_USE = 76
@@ -70,19 +53,59 @@ def lock_path_for(db_path: Path) -> Path:
     return db_path.with_name(db_path.name + ".lock")
 
 
+def lock_guard_path_for(db_path: Path) -> Path:
+    """Permanent byte-range lock sentinel on Windows; same file as `.lock` on POSIX."""
+    if platform.IS_WINDOWS:
+        return db_path.with_name(db_path.name + ".lock.guard")
+    return lock_path_for(db_path)
+
+
 class InstanceLock:
-    """Exclusive lock on the database, held until the process ends."""
+    """Exclusive lock on the database, held until the process ends.
+
+    On Windows, separates the permanent LockFileEx guard (`*.lock.guard`, locked at byte 0,
+    never truncated or unlinked) from atomically replaced JSON metadata (`*.lock`).
+    """
 
     def __init__(self, db_path: Path) -> None:
         self.path = lock_path_for(db_path)
+        self.guard_path = lock_guard_path_for(db_path)
         self._fd: int | None = None
+        self._payload: dict[str, Any] | None = None
 
     def acquire(self, *, port: int, server_id: str, started_by: str) -> None:
+        if platform.IS_WINDOWS:
+            platform.create_private_dir(self.guard_path.parent)
+            fd = os.open(
+                self.guard_path,
+                os.O_RDWR | os.O_CREAT | platform.O_CLOEXEC | platform.O_BINARY,
+                0o600,
+            )
+            try:
+                platform.lock_file(fd, exclusive=True, nonblocking=True)
+            except OSError as exc:
+                os.close(fd)
+                info = _read_metadata_file(self.path)
+                if exc.errno in (errno.EWOULDBLOCK, errno.EAGAIN):
+                    raise AlreadyRunningError(info) from exc
+                raise
+            payload: dict[str, Any] = {
+                "pid": os.getpid(),
+                "creation_time": platform.process_start_time(os.getpid()),
+                "port": port,
+                "server_id": server_id,
+                "started_by": started_by,
+                "version": __version__,
+            }
+            self._fd = fd
+            self._payload = payload
+            platform.atomic_write_private(self.path, json.dumps(payload).encode("utf-8"))
+            return
+
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0)
-        fd = os.open(self.path, flags, 0o600)
+        fd = os.open(self.path, os.O_RDWR | os.O_CREAT | platform.O_CLOEXEC | platform.O_BINARY, 0o600)
         try:
-            _lock_file_nonblocking(fd)
+            platform.lock_file(fd, exclusive=True, nonblocking=True)
         except OSError as exc:
             info = _read_json(fd)
             os.close(fd)
@@ -96,52 +119,58 @@ class InstanceLock:
             "started_by": started_by,
             "version": __version__,
         }
-        encoded = json.dumps(payload).encode("utf-8")
         os.ftruncate(fd, 0)
-        if hasattr(os, "pwrite"):
-            os.pwrite(fd, encoded, 0)
-        else:
-            os.lseek(fd, 0, os.SEEK_SET)
-            os.write(fd, encoded)
+        platform.pwrite(fd, json.dumps(payload).encode("utf-8"), 0)
         self._fd = fd
+        self._payload = payload
+
+    def update_port(self, port: int) -> None:
+        """Update recorded port in metadata after an ephemeral (`--port 0`) socket bind."""
+        if self._fd is None or self._payload is None:
+            return
+        self._payload["port"] = port
+        encoded = json.dumps(self._payload).encode("utf-8")
+        if platform.IS_WINDOWS:
+            platform.atomic_write_private(self.path, encoded)
+        else:
+            os.ftruncate(self._fd, 0)
+            platform.pwrite(self._fd, encoded, 0)
 
     def release(self) -> None:
         if self._fd is None:
+            return
+        if platform.IS_WINDOWS:
+            with suppress(OSError):
+                self.path.unlink(missing_ok=True)
+            with suppress(OSError):
+                platform.unlock_file(self._fd)
+            os.close(self._fd)
+            self._fd = None
+            self._payload = None
             return
         try:
             os.ftruncate(self._fd, 0)
         except OSError:
             pass
-        if msvcrt is not None and fcntl is None:
-            with suppress(OSError):
-                os.lseek(self._fd, _WIN_LOCK_OFFSET, os.SEEK_SET)
-                msvcrt.locking(self._fd, msvcrt.LK_UNLCK, 1)
+        with suppress(OSError):
+            platform.unlock_file(self._fd)
         os.close(self._fd)
         self._fd = None
+        self._payload = None
 
 
-_WIN_LOCK_OFFSET = 0x7FFF0000
-
-
-def _lock_file_nonblocking(fd: int) -> None:
-    if fcntl is not None:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return
-    if msvcrt is not None:
-        # Lock a high sentinel byte instead of byte 0 so other processes can still read the JSON payload.
-        os.lseek(fd, _WIN_LOCK_OFFSET, os.SEEK_SET)
-        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-        os.lseek(fd, 0, os.SEEK_SET)
+def _read_metadata_file(path: Path) -> dict[str, Any]:
+    try:
+        raw = platform.read_shared_bytes(path, max_bytes=8192)
+        parsed = json.loads(raw or b"{}")
+    except (OSError, ValueError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
 
 
 def _read_json(fd: int) -> dict[str, Any]:
     try:
-        if hasattr(os, "pread"):
-            raw = os.pread(fd, 4096, 0)
-        else:
-            os.lseek(fd, 0, os.SEEK_SET)
-            raw = os.read(fd, 4096)
-        parsed = json.loads(raw or b"{}")
+        parsed = json.loads(platform.pread(fd, 4096, 0) or b"{}")
     except (OSError, ValueError):
         return {}
     return parsed if isinstance(parsed, dict) else {}
@@ -207,10 +236,12 @@ def open_listening_socket(host: str, port: int, *, check_loopback: bool = True) 
 
     A listener on the loopback address does not stop macOS from binding 0.0.0.0 as well, and
     the app would then talk to the wrong program. So loopback is asked first.
+    On Windows, `SO_EXCLUSIVEADDRUSE` is always set (never `SO_REUSEADDR`).
     """
-    if check_loopback:
+    if check_loopback and port != 0:
         try:
-            with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+            # Windows asks a closed port again and again until the time is over. An open one answers at once.
+            with socket.create_connection(("127.0.0.1", port), timeout=0.1 if platform.IS_WINDOWS else 0.5):
                 raise PortInUseError(port)
         except PortInUseError:
             raise
@@ -219,17 +250,17 @@ def open_listening_socket(host: str, port: int, *, check_loopback: bool = True) 
 
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
     sock = socket.socket(family, socket.SOCK_STREAM)
-    if os.name == "nt":
-        # On Windows, SO_REUSEADDR allows ambiguous dual-binds and port hijacking; use exclusive bind.
-        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    if platform.IS_WINDOWS:
+        exclusive_opt = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if exclusive_opt is not None:
+            sock.setsockopt(socket.SOL_SOCKET, exclusive_opt, 1)
     else:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
         sock.bind((host, port))
     except OSError as exc:
         sock.close()
-        if exc.errno in (errno.EADDRINUSE, errno.EACCES):
+        if exc.errno in (errno.EADDRINUSE, errno.EACCES) or getattr(exc, "winerror", None) in (10013, 10048):
             raise PortInUseError(port) from exc
         raise
     sock.set_inheritable(False)
@@ -244,7 +275,7 @@ def open_listening_sockets(
     if host in ("127.0.0.1", "::1", "localhost"):
         return local, None
     try:
-        if os.name == "nt" and host in ("0.0.0.0", "::", ""):
+        if platform.IS_WINDOWS and host in ("0.0.0.0", "::", ""):
             hosts = _non_loopback_bind_hosts()
             if not hosts:
                 return local, None
@@ -284,12 +315,7 @@ def open_listening_sockets(
 
 def allow_many_connections(count: int = 4096) -> None:
     """Raise the open-file limit where supported (macOS Dock apps default to 256)."""
-    if resource is None:
-        return
-    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-    if soft < count:
-        with suppress(OSError, ValueError):
-            resource.setrlimit(resource.RLIMIT_NOFILE, (count if hard < 0 else min(count, hard), hard))
+    platform.allow_many_open_files(count)
 
 
 def watch_owner(on_gone: Callable[[], None], committed: threading.Event | None = None) -> threading.Thread:
@@ -325,19 +351,7 @@ def exit_after(seconds: float, code: int = 0) -> threading.Timer:
 
 def _process_start(pid: int) -> str | None:
     """Start time of a process, to tell it from a later one with the same number."""
-    if os.name == "nt":
-        return None
-    try:
-        proc = subprocess.run(
-            ["/bin/ps", "-o", "lstart=", "-p", str(pid)],
-            capture_output=True,
-            text=True,
-            timeout=2.0,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return proc.stdout.strip() or None
+    return platform.process_start_time(pid)
 
 
 class CommandRegistry:
@@ -434,13 +448,4 @@ class CommandRegistry:
 
 
 def _kill_group(pid: int) -> None:
-    if not hasattr(os, "killpg"):
-        with suppress(OSError):
-            os.kill(pid, signal.SIGTERM)
-        return
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(pid, sig)
-        except OSError:
-            return
-        time.sleep(0.2)
+    platform.kill_process_tree(pid, grace_seconds=0.2)

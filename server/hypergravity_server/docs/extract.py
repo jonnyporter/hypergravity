@@ -6,22 +6,26 @@ import asyncio
 import itertools
 import json
 import os
+import queue
 import selectors
 import signal
 import stat
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
 
-from .. import words
+from .. import platform, words
 from ..files.spots import Refused, refused
 from . import ooxml_read, tables
 from .ooxml_safe import OOXMLSafeError
+from ..platform import at
 
 DOCS_HELPER_NAME = "hypergravity-docs"
 MAX_PDF_PAGES = 3
@@ -40,6 +44,13 @@ _MAX_HELPER_STDERR_BYTES = 8 * 1024
 _OOXML_FORMATS = frozenset({"docx", "xlsx", "pptx", "odt", "ods", "odp"})
 _SIZE_ERROR_REASONS = frozenset({"size", "ratio", "entries", "depth"})
 _ENV_ALLOWLIST = ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "USER", "LOGNAME")
+if platform.IS_WINDOWS:
+    # Without these no program starts there.
+    _ENV_ALLOWLIST += (
+        "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "PROGRAMDATA",
+    )  # fmt: skip
+# Reads PDFs where there is no PDFKit.
+_OWN_READER = Path(__file__).resolve().parent / "pdf_reader" / "start.py"
 _REQUEST_IDS = itertools.count(1)
 _OCR_UPDATE: ContextVar[Callable[[int], None] | None] = ContextVar("ocr_update", default=None)
 _T = TypeVar("_T")
@@ -143,6 +154,8 @@ def find_docs_helper() -> Path | None:
     chosen = os.environ.get("HYPERGRAVITY_DOCS")
     if chosen is not None:
         return Path(chosen) if Path(chosen).is_file() else None
+    if sys.platform != "darwin":
+        return _OWN_READER
     beside = Path(sys.executable).with_name(DOCS_HELPER_NAME)
     if beside.is_file():
         return beside
@@ -150,6 +163,12 @@ def find_docs_helper() -> Path | None:
     places = ("out/Products/Release", "out/Products/Debug", "release", "debug")
     found = [path for place in places if (path := built / place / DOCS_HELPER_NAME).is_file()]
     return max(found, key=lambda path: path.stat().st_mtime, default=None)
+
+
+def helper_command(program: Path) -> list[str]:
+    if program == _OWN_READER:
+        return [sys.executable, "-I", "-S", "-B", str(program)]
+    return [str(program)]
 
 
 def _helper_env() -> dict[str, str]:
@@ -160,9 +179,9 @@ def _helper_env() -> dict[str, str]:
 
 def _verify_regular_file(path: str | os.PathLike[str]) -> str:
     raw = os.fspath(path)
-    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDONLY | at.O_NONBLOCK | at.O_NOFOLLOW
     try:
-        fd = os.open(raw, flags)
+        fd = at.open(raw, flags)
     except OSError as exc:
         raise refused(exc) from exc
     try:
@@ -174,18 +193,90 @@ def _verify_regular_file(path: str | os.PathLike[str]) -> str:
 
 
 def _stop_process_group(proc: subprocess.Popen[bytes]) -> None:
-    for sig, wait in ((signal.SIGTERM, _HELPER_EXIT_GRACE), (signal.SIGKILL, 1.0)):
+    if platform.IS_WINDOWS:
+        platform.kill_process_tree(proc.pid, grace_seconds=0.2)
+        with suppress(subprocess.TimeoutExpired, OSError):
+            proc.wait(timeout=1.0)
+        return
+    for sig, wait in ((signal.SIGTERM, _HELPER_EXIT_GRACE), (platform.SIGKILL, 1.0)):
         if proc.poll() is not None:
             return
-        try:
-            os.killpg(proc.pid, sig)
-        except OSError:
-            pass
+        platform.signal_process_group(proc.pid, sig)
         try:
             proc.wait(timeout=wait)
             return
         except subprocess.TimeoutExpired:
             continue
+
+
+class _Pipes:
+    """What a program writes, as it comes. `wait` gives nothing when it took too long. An empty part is the end."""
+
+    def __init__(self, streams: dict[str, Any]) -> None:
+        self._sel = selectors.DefaultSelector()
+        for tag, stream in streams.items():
+            os.set_blocking(stream.fileno(), False)
+            self._sel.register(stream, selectors.EVENT_READ, data=tag)
+
+    def are_open(self) -> bool:
+        return bool(self._sel.get_map())
+
+    def wait(self, patience: float) -> list[tuple[str, bytes]]:
+        found = []
+        for key, _ in self._sel.select(timeout=patience):
+            try:
+                chunk = os.read(key.fd, 65_536)
+            except BlockingIOError:
+                found.append(("", b""))
+                continue
+            except OSError:
+                chunk = b""
+            if not chunk:
+                self._sel.unregister(key.fileobj)
+            found.append((key.data, chunk))
+        return found
+
+    def close(self) -> None:
+        self._sel.close()
+
+
+class _WindowsPipes(_Pipes):
+    """Windows cannot say which pipe has something, so a thread waits at each of them until the program is gone."""
+
+    def __init__(self, streams: dict[str, Any]) -> None:
+        self._came: queue.Queue[tuple[str, bytes]] = queue.Queue(maxsize=64)
+        self._open = len(streams)
+        self._is_over = False
+        for tag, stream in streams.items():
+            threading.Thread(target=self._read, args=(tag, stream.fileno()), daemon=True, name="reads a document").start()
+
+    def _read(self, tag: str, fd: int) -> None:
+        chunk = b"start"
+        while chunk:
+            try:
+                chunk = os.read(fd, 65_536)
+            except OSError:
+                chunk = b""
+            while not self._is_over:
+                try:
+                    self._came.put((tag, chunk), timeout=0.2)
+                    break
+                except queue.Full:
+                    continue
+
+    def are_open(self) -> bool:
+        return self._open > 0
+
+    def wait(self, patience: float) -> list[tuple[str, bytes]]:
+        try:
+            tag, chunk = self._came.get(timeout=max(0.0, patience))
+        except queue.Empty:
+            return []
+        self._open -= not chunk
+        return [(tag, chunk)]
+
+    def close(self) -> None:
+        self._is_over = True
 
 
 def _parse_reply_line(raw_line: bytes, request_id: int) -> dict[str, Any] | None:
@@ -212,18 +303,18 @@ def _call_docs_helper(
     raw_request = (json.dumps({"id": request_id, **payload}, ensure_ascii=False) + "\n").encode("utf-8")
     try:
         proc = subprocess.Popen(
-            [str(program)],
+            helper_command(program),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env=_helper_env(),
-            start_new_session=True,
+            **platform.new_session_kwargs(),
         )
     except OSError as exc:
         raise Refused(503, words.NO_DOCS_HELPER) from exc
 
     assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
-    sel = selectors.DefaultSelector()
+    pipes: _Pipes | None = None
     stdout_buf = bytearray()
     stdout_total = 0
     stderr_total = 0
@@ -242,29 +333,19 @@ def _call_docs_helper(
             except OSError:
                 pass
 
-        for stream, tag in ((proc.stdout, "stdout"), (proc.stderr, "stderr")):
-            os.set_blocking(stream.fileno(), False)
-            sel.register(stream, selectors.EVENT_READ, data=tag)
-
-        while sel.get_map():
+        kind = _WindowsPipes if platform.IS_WINDOWS else _Pipes
+        pipes = kind({"stdout": proc.stdout, "stderr": proc.stderr})
+        while pipes.are_open():
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise Refused(504, words.DOC_HELPER_TIMEOUT)
-            events = sel.select(timeout=remaining)
+            events = pipes.wait(remaining)
             if not events:
                 raise Refused(504, words.DOC_HELPER_TIMEOUT)
-            for key, _ in events:
-                try:
-                    chunk = os.read(key.fd, 65_536)
-                except BlockingIOError:
-                    continue
-                except OSError:
-                    sel.unregister(key.fileobj)
-                    continue
+            for tag, chunk in events:
                 if not chunk:
-                    sel.unregister(key.fileobj)
                     continue
-                if key.data == "stderr":
+                if tag == "stderr":
                     stderr_total = min(_MAX_HELPER_STDERR_BYTES, stderr_total + len(chunk))
                     continue
                 stdout_total += len(chunk)
@@ -296,7 +377,11 @@ def _call_docs_helper(
         except subprocess.TimeoutExpired:
             _stop_process_group(proc)
     finally:
-        sel.close()
+        if pipes is not None:
+            pipes.close()
+        if platform.IS_WINDOWS and proc.poll() is None:
+            # A thread still reads there, and nobody can close a pipe under it.
+            _stop_process_group(proc)
         for stream in (proc.stdout, proc.stderr):
             try:
                 stream.close()

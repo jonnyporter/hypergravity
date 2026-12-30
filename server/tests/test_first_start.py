@@ -8,6 +8,7 @@ import os
 import re
 import socket
 import struct
+import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,6 +25,40 @@ from hypergravity_server.devices import Devices
 from hypergravity_server.localmodels import drives, find
 from hypergravity_server.main import MdnsController, _build_quick_paths, create_app
 from hypergravity_server.work import Facts
+
+
+# Letters that no computer has here. On Windows a drive is one of them, on the Mac a folder in `/Volumes`.
+_LETTERS = {
+    "SilentDrive": "Q:", "OfflineDrive": "R:", "GhostDrive": "S:", "HungNAS": "T:", "Ext": "U:", "ExtVol": "V:",
+    "HungDrive": "W:", "Hung": "X:",
+}  # fmt: skip
+
+
+def _drive(name: str) -> str:
+    """What this system calls a drive outside of the computer."""
+    return _LETTERS[name] if sys.platform == "win32" else name
+
+
+def _on_drive(name: str, inside: str = "") -> str:
+    if sys.platform == "win32":
+        return f"{_LETTERS[name]}\\{inside}"
+    return f"/Volumes/{name}/{inside}" if inside else f"/Volumes/{name}"
+
+
+def _link(path: Path, to: str | Path) -> None:
+    """A link to a folder, also to one that is not there."""
+    if sys.platform != "win32":
+        path.symlink_to(to)
+        return
+    from support.junction import junction
+
+    junction(path, os.path.normpath(path.parent / to))
+
+
+@pytest.fixture(autouse=True)
+def guarded_as_on_the_mac(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only macOS keeps everybody out of these. What that means for a path can be tried everywhere."""
+    monkeypatch.setattr(find, "_TCC_FOLDERS", ("Desktop", "Documents", "Downloads"))
 
 
 def _as_phone(app: ASGIApp, device: str = "phone-test") -> ASGIApp:
@@ -228,6 +263,7 @@ async def test_folder_kinds_and_starters(
         assert home_data["has_git"] is False
         assert home_data["open_files"] == 0
         assert home_data["has_checks"] is False
+        monkeypatch.setattr(first_start.os, "scandir", orig_scandir)
         assert home_data["kind"] == "other"
         _check_starters(home_data["starters"])
 
@@ -404,19 +440,19 @@ async def test_suggested_skips_symlinks_and_silent_or_offline_drives(
     outside = tmp_path / "outside"
     outside.mkdir()
 
-    (dev / "link-ssh").symlink_to(ssh)
-    (dev / "link-desktop").symlink_to(desktop)
-    (dev / "link-outside").symlink_to(outside)
-    (dev / "link-volume").symlink_to("/Volumes/GhostDrive/proj")
+    _link(dev / "link-ssh", ssh)
+    _link(dev / "link-desktop", desktop)
+    _link(dev / "link-outside", outside)
+    _link(dev / "link-volume", _on_drive("GhostDrive", "proj"))
 
-    offline_root = "/Volumes/OfflineDrive/proj"
-    silent_root = "/Volumes/SilentDrive/proj"
-    monkeypatch.setattr(drives, "is_connected", lambda name: name == "SilentDrive")
+    offline_root = _on_drive("OfflineDrive", "proj")
+    silent_root = _on_drive("SilentDrive", "proj")
+    monkeypatch.setattr(drives, "is_connected", lambda name: name == _drive("SilentDrive"))
 
     orig_at = drives.at
 
     def fake_at(path: Any, patience: float | None = None) -> None:
-        if str(path).startswith("/Volumes/SilentDrive"):
+        if str(path).startswith(_on_drive("SilentDrive")):
             raise drives.DriveSilent("SilentDrive")
         return orig_at(path, patience)
 
@@ -427,7 +463,7 @@ async def test_suggested_skips_symlinks_and_silent_or_offline_drives(
     def guard_stat(path: Any, *args: Any, **kwargs: Any) -> Any:
         if isinstance(path, (str, bytes, os.PathLike)):
             text = os.fsdecode(path)
-            if text.startswith(("/Volumes/OfflineDrive", "/Volumes/SilentDrive", "/Volumes/GhostDrive")):
+            if text.startswith((_on_drive("OfflineDrive"), _on_drive("SilentDrive"), _on_drive("GhostDrive"))):
                 raise AssertionError(f"Must not stat unavailable drive: {text}")
         return orig_stat(path, *args, **kwargs)
 
@@ -481,13 +517,13 @@ async def test_phone_starters_allowlist(
     outside.mkdir()
 
     escape_ssh = dev / "escape-ssh"
-    escape_ssh.symlink_to(ssh)
+    _link(escape_ssh, ssh)
     escape_desktop = dev / "escape-desktop"
-    escape_desktop.symlink_to(desktop_other)
+    _link(escape_desktop, desktop_other)
     escape_outside = dev / "escape-outside"
-    escape_outside.symlink_to(outside)
+    _link(escape_outside, outside)
     escape_vol = dev / "escape-vol"
-    escape_vol.symlink_to("/Volumes/Ext/proj")
+    _link(escape_vol, _on_drive("Ext", "proj"))
 
     app = create_app(config=cfg, enable_mdns=False, enable_wormhole=False)
     async with app.router.lifespan_context(app):
@@ -521,7 +557,7 @@ async def test_phone_starters_allowlist(
             escape_desktop,
             escape_outside,
             escape_vol,
-            Path("/Volumes/Ext/proj"),
+            Path(_on_drive("Ext", "proj")),
         ):
             res = await _phone_get(app, "/api/workspaces/starters", params={"path": str(forbidden)})
             assert res.status_code == 403, f"Expected 403 for {forbidden}, got {res.status_code}"
@@ -614,6 +650,33 @@ def test_find_models_spotlight_skips_unadded_tcc_and_volumes(
     # Without added_place, Spotlight alone does not return added_model under ~/Documents.
     spotlight_only = find.find_models([], use_spotlight=True)
     assert {Path(m.path).resolve() for m in spotlight_only} == {plain_model.resolve()}
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="macOS guards these folders")
+def test_models_in_the_persons_own_folders_are_found(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = _make_home(tmp_path, monkeypatch)
+    monkeypatch.setattr(find, "_TCC_FOLDERS", ())
+    monkeypatch.setattr(find, "_NO_PLACE_FOR_MODELS_RE", re.compile(r"/node_modules/"))
+    for name in ("Desktop/desk", "Documents/deep/docs", "Downloads/loaded", "Downloads/node_modules/not"):
+        _write_minimal_gguf(home / f"{name}.gguf")
+    listed = [home / "Desktop/desk.gguf", home / "Documents/deep/docs.gguf", Path(_on_drive("HungNAS", "away.gguf"))]
+    monkeypatch.setattr(find, "_ask_index", lambda pattern, limit: listed if pattern == "*.gguf" else [])
+    assert {Path(m.path).stem for m in find.find_models([], use_spotlight=True)} == {"desk", "docs", "loaded"}
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="The Mac has its own places")
+def test_projects_are_found_where_other_programs_put_them(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = _make_home(tmp_path, monkeypatch)
+    monkeypatch.setattr(find, "_TCC_FOLDERS", ())
+    there = ["source/repos", "PycharmProjects", "Documents/GitHub", "projects"]
+    for name in there:
+        (home / name / "app").mkdir(parents=True)
+    assert {os.path.relpath(root, home.resolve()).replace("\\", "/") for root in first_start._dev_roots(home)} == set(there)
+    # Only the person's real home brings the disks along. A test never looks at those.
+    assert all(folder.is_relative_to(home) for folder in first_start._usual_folders(home))
+    monkeypatch.setattr(first_start, "is_own_home", lambda _home: True)
+    monkeypatch.setattr(first_start, "own_disks", lambda: [Path("Q:/")])
+    assert Path("Q:/dev") in first_start._usual_folders(home)
 
 
 # ------------------------------------------------------------ locked Bonjour lifecycle
@@ -798,6 +861,7 @@ async def test_session_at_home_never_walks_home_or_tcc_folders(
         assert data["has_git"] is False
         assert data["open_files"] == 0
         _check_starters(data["starters"])
+    monkeypatch.setattr(first_start.os, "scandir", orig_scandir)
 
 
 @pytest.mark.asyncio
@@ -809,13 +873,14 @@ async def test_connected_volumes_lowercase_volumes_and_wedged_git_wait(
     dev = home / "Developer" / "local-app"
     _touch(dev / "main.py", "pass\n")
 
-    monkeypatch.setattr(drives, "is_connected", lambda name: name == "HungNAS")
+    monkeypatch.setattr(drives, "is_connected", lambda name: name == _drive("HungNAS"))
     orig_stat = os.stat
+    never = tuple(_on_drive(name).casefold() for name in ("HungNAS", "OfflineDrive"))
 
     def guard_stat(path: Any, *args: Any, **kwargs: Any) -> Any:
         if isinstance(path, (str, bytes, os.PathLike)):
             text = os.fsdecode(path).casefold()
-            if text.startswith(("/volumes/hungnas", "/volumes/offlinedrive")):
+            if text.startswith(never):
                 raise AssertionError(f"Must not stat volume during suggested scan: {text}")
         return orig_stat(path, *args, **kwargs)
 
@@ -826,12 +891,12 @@ async def test_connected_volumes_lowercase_volumes_and_wedged_git_wait(
         with monkeypatch.context() as mp:
             mp.setattr(app.state.db, "prepare_search", None)
             await app.state.db.create_session(
-                session_id="s-nas", title="NAS", workspace_path="/Volumes/HungNAS/proj", model_id="default"
+                session_id="s-nas", title="NAS", workspace_path=_on_drive("HungNAS", "proj"), model_id="default"
             )
             await app.state.db.create_session(
                 session_id="s-lower",
                 title="Lower",
-                workspace_path="/volumes/OfflineDrive/proj",
+                workspace_path=_on_drive("OfflineDrive", "proj").replace("/Volumes", "/volumes").replace("R:", "r:"),
                 model_id="default",
             )
         res = await _mac_get(app, cfg, "/api/workspaces/suggested")
@@ -839,7 +904,7 @@ async def test_connected_volumes_lowercase_volumes_and_wedged_git_wait(
         rows = {row["name"]: row for row in res.json()["folders"]}
         assert "local-app" in rows
         assert "proj" in rows and rows["proj"]["open_files"] is None
-        assert all("/volumes/offlinedrive" not in r["path"].casefold() for r in rows.values())
+        assert all(never[1] not in r["path"].casefold() for r in rows.values())
 
     # Wedged wait() after kill() still returns promptly instead of hanging.
     class _WedgedProcess(_FakeProcess):
@@ -934,6 +999,7 @@ async def test_suggested_ranks_across_dev_roots_and_uses_depth2_mtime(
         assert names[1] == "newest-app"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Two slashes lead to another computer there")
 @pytest.mark.asyncio
 async def test_leading_double_slashes_and_no_tcc_readlink(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -990,7 +1056,7 @@ async def test_truncated_inspect_and_github_workflows_symlink(
     (sym_repo / ".github").mkdir(parents=True)
     target = tmp_path / "ext-workflows"
     target.mkdir()
-    (sym_repo / ".github" / "workflows").symlink_to(target)
+    _link(sym_repo / ".github" / "workflows", target)
     info, truncated = first_start._inspect_folder(
         str(sym_repo), deadline=time.monotonic() + 1.0, check_scripts=True, home=home
     )
@@ -1013,29 +1079,35 @@ async def test_dotdot_after_symlink_does_not_bypass_guards(
     desktop_sub.mkdir(parents=True)
     (home / "Desktop" / "secret").mkdir(parents=True)
 
-    (dev / "link-desk").symlink_to(desktop_sub)
-    (dev / "link-vol").symlink_to("/Volumes/HungNAS/sub")
-    (dev / "link-chain").symlink_to("link-desk/../secret")
+    _link(dev / "link-desk", desktop_sub)
+    _link(dev / "link-vol", _on_drive("HungNAS", "sub"))
+    # A junction is always whole, so there the chain is only in the path.
+    chain = f"{dev}/link-chain" if sys.platform != "win32" else f"{dev}/link-again/../secret"
+    if sys.platform == "win32":
+        _link(dev / "link-again", "link-desk")
+    else:
+        (dev / "link-chain").symlink_to("link-desk/../secret")
 
     assert find.is_guarded_path(f"{dev}/link-desk/../secret", home) is True
     assert find.is_guarded_path(f"{dev}/link-vol/../proj", home) is True
-    assert find.is_guarded_path(f"{dev}/link-chain", home) is True
-    assert first_start._volume_name(f"{dev}/link-vol/../proj") == "HungNAS"
+    assert find.is_guarded_path(chain, home) is True
+    assert first_start._volume_name(f"{dev}/link-vol/../proj") == _drive("HungNAS")
 
     orig_stat = os.stat
     orig_lstat = os.lstat
+    hung = _on_drive("HungNAS").casefold()
 
     def guard_stat(path: Any, *args: Any, **kwargs: Any) -> Any:
         if isinstance(path, (str, bytes, os.PathLike)):
             text = os.fsdecode(path).casefold()
-            if "/desktop/" in text or "/volumes/hungnas" in text:
+            if "/desktop/" in text.replace("\\", "/") or hung in text:
                 raise AssertionError(f"Must not stat guarded path: {text}")
         return orig_stat(path, *args, **kwargs)
 
     def guard_lstat(path: Any, *args: Any, **kwargs: Any) -> Any:
         if isinstance(path, (str, bytes, os.PathLike)):
             text = os.fsdecode(path).casefold()
-            if "/desktop/" in text or "/volumes/hungnas" in text:
+            if "/desktop/" in text.replace("\\", "/") or hung in text:
                 raise AssertionError(f"Must not lstat guarded path: {text}")
         return orig_lstat(path, *args, **kwargs)
 
@@ -1047,7 +1119,7 @@ async def test_dotdot_after_symlink_does_not_bypass_guards(
         for candidate in (
             f"{dev}/link-desk/../secret",
             f"{dev}/link-vol/../proj",
-            f"{dev}/link-chain",
+            chain,
         ):
             res = await _phone_get(app, "/api/workspaces/starters", params={"path": candidate})
             assert res.status_code == 403
@@ -1059,14 +1131,14 @@ async def test_dotdot_after_symlink_does_not_bypass_guards(
 
         def fake_watch(work: Any, *args: Any, path: Any = "/", **kwargs: Any) -> Any:
             watched.append(os.fspath(path))
-            raise drives.DriveSilent("HungNAS")
+            raise drives.DriveSilent(_drive("HungNAS"))
 
         monkeypatch.setattr(drives, "watch", fake_watch)
         mac_res = await _mac_get(
             app, cfg, "/api/workspaces/starters", params={"path": f"{dev}/link-vol/../proj"}
         )
         assert mac_res.status_code == 404
-        assert watched == ["/Volumes/HungNAS"]
+        assert watched == [_on_drive("HungNAS")]
 
 
 @pytest.mark.asyncio
@@ -1089,7 +1161,7 @@ async def test_phone_starters_skips_unrelated_sessions(
             await app.state.db.create_session(
                 session_id="s-hung",
                 title="Hung",
-                workspace_path="/Volumes/HungNAS/proj",
+                workspace_path=_on_drive("HungNAS", "proj"),
                 model_id="default",
             )
             await app.state.db.create_session(
@@ -1110,13 +1182,13 @@ async def test_phone_starters_skips_unrelated_sessions(
         def guard_stat(path: Any, *args: Any, **kwargs: Any) -> Any:
             if isinstance(path, (str, bytes, os.PathLike)):
                 text = os.fsdecode(path).casefold()
-                if "/volumes/hungnas" in text or str(old_desk).casefold() in text:
+                if _on_drive("HungNAS").casefold() in text or str(old_desk).casefold() in text:
                     raise AssertionError(f"Must not stat unrelated session: {text}")
             return orig_stat(path, *args, **kwargs)
 
         def guard_readlink(path: Any) -> str:
             text = os.fsdecode(path)
-            if "/Desktop/" in text or "/Volumes/" in text:
+            if "/Desktop/" in text.replace("\\", "/") or _on_drive("HungNAS") in text:
                 raise AssertionError(f"Must not readlink guarded session: {text}")
             return orig_readlink(path)
 
@@ -1148,7 +1220,7 @@ async def test_git_file_worktree_env_and_volume_guards(
     _touch(gitdir_desk / "main.py", "pass\n")
 
     gitdir_vol = dev / "gitdir-vol"
-    _touch(gitdir_vol / ".git", "gitdir: /Volumes/HungDrive/repo/.git\n")
+    _touch(gitdir_vol / ".git", f"gitdir: {_on_drive('HungDrive', 'repo/.git')}\n")
     _touch(gitdir_vol / "main.py", "pass\n")
 
     gitdir_outside = dev / "gitdir-outside"
@@ -1199,7 +1271,7 @@ async def test_git_file_worktree_env_and_volume_guards(
 
         # Volume session starters must never spawn git status even if inspect reports has_git=True.
         calls.clear()
-        vol_path = "/Volumes/ExtVol/repo"
+        vol_path = _on_drive("ExtVol", "repo")
         with monkeypatch.context() as mp:
             mp.setattr(app.state.db, "prepare_search", None)
             await app.state.db.create_session(
@@ -1224,6 +1296,7 @@ async def test_git_file_worktree_env_and_volume_guards(
         assert calls == []
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Only macOS has these paths")
 def test_firmlink_and_nfd_home_guards() -> None:
     nfc_home = Path("/Users/Ren\u00e9")
     assert find.is_guarded_path("/Users/Rene\u0301/Desktop/secret", nfc_home) is True
@@ -1240,23 +1313,24 @@ async def test_drive_unavailable_single_retry_and_case_insensitive_silent(
 ) -> None:
     home = _make_home(tmp_path, monkeypatch)
     cfg = _make_config(tmp_path, monkeypatch)
-    monkeypatch.setattr(drives, "is_connected", lambda name: name.casefold() == "ext")
-    monkeypatch.setattr(drives, "connected", lambda: {"ext": b"vol-1"})
+    ext, here, lower = _drive("Ext"), _on_drive("Ext", "proj"), _on_drive("Ext", "proj").replace("Ext", "ext").replace("U:", "u:")
+    monkeypatch.setattr(drives, "is_connected", lambda name: name.casefold() == ext.casefold())
+    monkeypatch.setattr(drives, "connected", lambda: {ext.casefold(): b"vol-1"})
 
     # Active silent entry matches case-insensitively without waiting.
-    monkeypatch.setattr(drives, "_silent", {"Ext": (b"vol-1", time.monotonic() + 120.0)})
-    assert first_start._drive_unavailable("/Volumes/ext/proj") is True
-    assert first_start._drive_unavailable("/Volumes/Ext/proj", consume_retry=False) is True
+    monkeypatch.setattr(drives, "_silent", {ext: (b"vol-1", time.monotonic() + 120.0)})
+    assert first_start._drive_unavailable(lower) is True
+    assert first_start._drive_unavailable(here, consume_retry=False) is True
 
     # Non-mutating check leaves an expired retry window intact; direct check consumes it once.
     expired_at = time.monotonic() - 1.0
-    monkeypatch.setattr(drives, "_silent", {"Ext": (b"vol-1", expired_at)})
-    assert first_start._drive_unavailable("/Volumes/Ext/proj", consume_retry=False) is True
-    assert drives._silent["Ext"][1] == expired_at
-    assert first_start._drive_unavailable("/Volumes/Ext/proj") is False
+    monkeypatch.setattr(drives, "_silent", {ext: (b"vol-1", expired_at)})
+    assert first_start._drive_unavailable(here, consume_retry=False) is True
+    assert drives._silent[ext][1] == expired_at
+    assert first_start._drive_unavailable(here) is False
 
     # Starters retries an expired silent drive once through drives.at with the stored key casing.
-    monkeypatch.setattr(drives, "_silent", {"Ext": (b"vol-1", time.monotonic() - 1.0)})
+    monkeypatch.setattr(drives, "_silent", {ext: (b"vol-1", time.monotonic() - 1.0)})
     at_calls: list[str] = []
     orig_at = drives.at
 
@@ -1268,9 +1342,9 @@ async def test_drive_unavailable_single_retry_and_case_insensitive_silent(
     monkeypatch.setattr(first_start, "drives", SimpleNamespace(**{**vars(drives), "at": tracked_at}))
     app = create_app(config=cfg, enable_mdns=False, enable_wormhole=False)
     async with app.router.lifespan_context(app):
-        res = await _mac_get(app, cfg, "/api/workspaces/starters", params={"path": "/Volumes/ext/proj"})
+        res = await _mac_get(app, cfg, "/api/workspaces/starters", params={"path": lower})
         assert res.status_code == 404
-    assert at_calls == ["/Volumes/Ext"]
+    assert at_calls == [_on_drive("Ext")]
 
 
 @pytest.mark.asyncio
@@ -1282,8 +1356,8 @@ async def test_dev_root_symlink_to_home_or_ancestor_rejected(
     dev = home / "Developer"
     _touch(dev / "real-app" / "main.py", "pass\n")
     (home / ".ssh").mkdir()
-    (home / "work").symlink_to(home)
-    (home / "repos").symlink_to("/")
+    _link(home / "work", home)
+    _link(home / "repos", "/")
 
     assert first_start._dev_roots(home) == [str(dev.resolve())]
 

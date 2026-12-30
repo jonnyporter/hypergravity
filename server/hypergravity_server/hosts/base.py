@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 from pydantic import BaseModel, Field
 
 from .. import git_run, git_work, words
-from ..agents.programs import find_program
+from ..starting import find_program
 from ..files.hiding import without_secrets
 from ..files.net import get_global_values
 from ..git_run import GitProblem

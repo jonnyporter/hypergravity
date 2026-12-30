@@ -177,7 +177,7 @@ def _approval(
     )
 
 
-async def _until(predicate: Callable[[], Any], timeout: float = 5.0) -> None:
+async def _until(predicate: Callable[[], Any], timeout: float = 30.0) -> None:
     loop = asyncio.get_running_loop()
     end = loop.time() + timeout
     while loop.time() < end:

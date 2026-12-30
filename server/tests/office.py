@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
+import sys
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
@@ -100,7 +101,8 @@ class Office:
         return work
 
     async def until(self, session: SessionSummary, true: Callable[[Work], Any], seconds: float = 60) -> Work:
-        end = time.monotonic() + seconds
+        # Windows starts a program several times slower, and one step of the work can start dozens of Git.
+        end = time.monotonic() + (max(seconds, 60) if sys.platform == "win32" else seconds)
         while time.monotonic() < end:
             if true(work := await self.work(session)):
                 return work

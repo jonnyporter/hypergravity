@@ -34,6 +34,7 @@ from ..config import (
 from ..db import Database, utc_now
 from ..lmstudio import LMStudioClient, LMStudioError
 from ..models import ModelInfo
+from ..starting import quietly
 from .answers import NEEDS_ALL, UNAVAILABLE
 from .bundle import (
     BundleError,
@@ -524,6 +525,7 @@ async def _git_remote_origin(path: str) -> str | None:
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
+            **quietly(),
         )
         stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=2.0)
     except (OSError, TimeoutError):

@@ -1,11 +1,14 @@
 """Run the terminal and a helper over local sockets with two real worktrees."""
 
 import json
+import os
 import shlex
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
+from support.programs import script_program, shell_program
 
 from test_hyg import Home, git, home  # noqa: F401
 
@@ -71,7 +74,7 @@ def test_commit_check_merge_undo_then_refuse_a_changed_target(home: Home) -> Non
 
     command = "grep -q api marker"
     (copy / "api" / "sample").write_text("ready")
-    can_run = tools._probe_sandbox_exec()
+    can_run = sys.platform != "darwin" or tools._probe_sandbox_exec()
     outcome = confirm(home, root, words.RUN_THIS_BY_ITSELF, "check", "--repo", "api", "--add", command,
                       code=0 if can_run else 1)
     assert (words.check_passed(command) if can_run else words.check_did_not_start(command)) in outcome
@@ -96,8 +99,21 @@ def test_linked_requests_from_the_terminal(tmp_path: Path, monkeypatch: pytest.M
     tools_dir.mkdir()
     executable = shutil.which("git", path=test_hyg.TEST_PATH)
     assert executable
-    wrapper = tools_dir / "git"
-    wrapper.write_text("""#!/bin/sh
+    if sys.platform == "win32":
+        # The shell there would read the braces in `HEAD^{tree}` itself. Git is asked very often, so this loads next to nothing.
+        script_program(tools_dir / "git", f"""\
+import os, sys
+name = os.path.basename(os.getcwd())
+if sys.argv[1:] and " remote get-url " in f" {{' '.join(sys.argv[1:])}} " and name in ("api", "app"):
+    print(f"https://github.com/example/{{name}}.git")
+else:
+    if any(mark in one for one in sys.argv for mark in '"\\\\'):
+        import subprocess
+        sys.exit(subprocess.run([{executable!r}, *sys.argv[1:]]).returncode)
+    sys.exit(os.spawnv(os.P_WAIT, {executable!r}, ["git", *(f'"{{one}}"' for one in sys.argv[1:])]))
+""")
+    else:
+        shell_program(tools_dir / "git", """\
 case " $* " in
     *" remote get-url "*)
         case "${PWD##*/}" in
@@ -105,10 +121,8 @@ case " $* " in
         esac
         ;;
 esac
-""" + f'exec {shlex.quote(executable)} "$@"\n')
-    wrapper.chmod(0o700)
-    gh = tools_dir / "gh"
-    gh.write_text("""#!/bin/sh
+""" + f'exec {shlex.quote(executable)} "$@"')
+    shell_program(tools_dir / "gh", """\
 set -eu
 test "$1" = pr || exit 1
 case "${PWD##*/}" in
@@ -124,10 +138,8 @@ case "$2" in
     view) printf '{"body":"Reviewed","headRefOid":"%s"}' "$(git rev-parse HEAD)" ;;
     edit) cat > "$HOME/$number.links" ;;
     *) exit 1 ;;
-esac
-""")
-    gh.chmod(0o700)
-    monkeypatch.setattr(test_hyg, "TEST_PATH", f"{tools_dir}:{test_hyg.TEST_PATH}")
+esac""")
+    monkeypatch.setattr(test_hyg, "TEST_PATH", f"{tools_dir}{os.pathsep}{test_hyg.TEST_PATH}")
     local = Home(tmp_path)
     try:
         root = tmp_path / "together"
@@ -140,6 +152,7 @@ esac
             git(repo, "remote", "add", "origin", str(remote))
         confirm(local, root, "Use these repositories", "project", "--repos", *names)
         session = local.api("POST", "/api/sessions", json={"title": "A review", "workspace_path": str(root)})
+        assert "workspace_path" in session, session
         copy = Path(session["workspace_path"])
         for name in names:
             (copy / name / "marker").write_text(name)

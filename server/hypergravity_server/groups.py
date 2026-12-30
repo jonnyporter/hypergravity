@@ -42,6 +42,7 @@ from .models import (
     title_for,
 )
 from .pacing import Piece
+from .platform import is_elsewhere
 from .work import WorkRecord, _event_id, order_of
 from .work_details import line_of
 
@@ -51,8 +52,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# A file that is only in the cloud. Reading it would load it.
-_IS_ELSEWHERE = 0x40000000
 _LOW_MEMORY_GB = 6.0
 _MERGE_TRIES = 3
 _TERMINAL_NEEDS_YOU = frozenset(
@@ -310,13 +309,13 @@ async def _project_values(project: str) -> Values:
             st = os.stat(path)
             if not stat.S_ISREG(st.st_mode) or st.st_size > LARGEST:
                 return None
-            if getattr(st, "st_flags", 0) & _IS_ELSEWHERE:
+            if is_elsewhere(st):
                 return None
             with open(path, "rb") as file:
                 opened = os.fstat(file.fileno())
                 if not stat.S_ISREG(opened.st_mode) or opened.st_size > LARGEST:
                     return None
-                if getattr(opened, "st_flags", 0) & _IS_ELSEWHERE:
+                if is_elsewhere(opened):
                     return None
                 return file.read(LARGEST)
 

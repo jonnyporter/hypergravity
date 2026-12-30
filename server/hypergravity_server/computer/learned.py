@@ -14,6 +14,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
+from .. import platform
 from ..files.hiding import has_secret
 from .looks import Look, Thing, shown
 
@@ -148,7 +149,7 @@ class Learned:
         self._save([item for item in self.items if item.id != key])
 
     def _save(self, items: list[Template]) -> None:
-        self.file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        platform.create_private_dir(self.file.parent)
         with tempfile.NamedTemporaryFile(dir=self.file.parent, mode="w", delete_on_close=False) as out:
             json.dump([item.model_dump() for item in items], out)
             out.close()

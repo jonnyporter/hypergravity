@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
-import os
+import sys
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
@@ -19,7 +19,7 @@ from starlette.types import Message
 
 from hypergravity_server import devices as devices_module
 from hypergravity_server import terminal_api as terminal_api_module
-from hypergravity_server import words
+from hypergravity_server import platform, words
 from hypergravity_server.config import load_or_create_config
 from hypergravity_server.db import Database
 from hypergravity_server.files.hiding import without_secrets
@@ -186,7 +186,7 @@ def env_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Pa
     db_path = tmp_path / "state" / "hypergravity.db"
     cfg_path = tmp_path / "state" / "config.json"
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("SHELL", "/bin/sh")
+    monkeypatch.setenv("SHELL", r"C:\Program Files\Git\bin\bash.exe" if sys.platform == "win32" else "/bin/sh")
     monkeypatch.setenv("PS1", "> ")
     monkeypatch.setenv("HYPERGRAVITY_CONFIG", str(cfg_path))
     set_global_values(None)
@@ -592,12 +592,13 @@ async def test_cap_delete_keep_log_and_session_delete_cleanup(
 
         # Deleting a session kills PTY process groups, closes sockets, and removes logs/rows.
         pid_file = project / "bg.pid"
+        number = "cat /proc/$!/winpid" if sys.platform == "win32" else "echo $!"
         async with _LoopbackWS(app, f"/ws/terminal/{ids[1]}", token) as ws:
             assert await ws.receive_json() == {"type": "ready", "is_history": False}
             await ws.send_json(
                 {
                     "type": "input",
-                    "data": _b64("stty -echo\nsleep 60 & echo $! > bg.pid; printf 'BG_%s\\n' UP\n"),
+                    "data": _b64(f"stty -echo\nsleep 60 & {number} > bg.pid; printf 'BG_%s\\n' UP\n"),
                 }
             )
             await _collect_output(ws.receive_json, lambda out, _f: "BG_UP" in out)
@@ -610,9 +611,7 @@ async def test_cap_delete_keep_log_and_session_delete_cleanup(
 
         deadline = time.monotonic() + 2.0
         while time.monotonic() < deadline:
-            try:
-                os.kill(bg_pid, 0)
-            except ProcessLookupError:
+            if not platform.is_process_alive(bg_pid):
                 break
             await asyncio.sleep(0.02)
         else:

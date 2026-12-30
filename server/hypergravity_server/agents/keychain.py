@@ -1,4 +1,4 @@
-"""macOS Keychain storage for custom endpoint API keys, bound via ctypes.
+"""macOS Keychain storage for custom endpoint API keys, bound via ctypes. DPAPI on Windows, and the keyring on Linux.
 
 Set `HYPERGRAVITY_KEYCHAIN=memory` in tests to keep keys in a process-local dictionary keyed
 by service name without touching Keychain.
@@ -8,10 +8,15 @@ from __future__ import annotations
 
 import ctypes
 import os
+import shutil
+import subprocess
 import sys
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
+
+from .. import platform
+from ..platform.names import here
 
 KEYCHAIN_SERVICE = "net.oovra.hypergravity.endpoints"
 KEYCHAIN_ENV = "HYPERGRAVITY_KEYCHAIN"
@@ -26,8 +31,17 @@ _SEC_LIB_PATH = "/System/Library/Frameworks/Security.framework/Security"
 
 _framework: _SecurityFramework | None = None
 _framework_lock = threading.Lock()
+_dpapi_store: object | None = None
 _memory_items: dict[str, dict[str, str]] = {}
 _memory_lock = threading.Lock()
+
+
+def _get_dpapi_store():
+    global _dpapi_store
+    with _framework_lock:
+        if _dpapi_store is None:
+            _dpapi_store = platform.DpapiSecretStore()
+        return _dpapi_store
 
 
 class KeychainError(RuntimeError):
@@ -188,6 +202,54 @@ def _get_security_framework() -> _SecurityFramework:
         return _framework
 
 
+class _Keyring:
+    """The keyring of a Linux desktop, through the small program of libsecret. A secret only ever goes through a pipe."""
+
+    def _ask(self, what: str, service: str, account: str, *more: str, given: str = "") -> tuple[int, bytes]:
+        program = shutil.which("secret-tool")
+        if program is None:
+            raise KeychainError(_NO_KEYRING)
+        try:
+            # It may first ask the person for the password of the keyring.
+            done = subprocess.run(
+                [program, what, *more, "service", service, "account", account],
+                input=given.encode(), capture_output=True, timeout=120, check=False,
+            )  # fmt: skip
+        except (OSError, subprocess.SubprocessError):
+            raise KeychainError(_NO_KEYRING) from None
+        if done.returncode and done.stderr.strip():
+            raise KeychainError(_NO_KEYRING)
+        return done.returncode, done.stdout
+
+    def set(self, service: str, account: str, secret: str) -> None:
+        if self._ask("store", service, account, "--label=Hypergravity", given=secret)[0]:
+            raise KeychainError(here("Couldn’t save API key to Keychain."))
+
+    def get(self, service: str, account: str) -> str | None:
+        code, found = self._ask("lookup", service, account)
+        try:
+            return None if code else found.decode("utf-8")
+        except UnicodeDecodeError:
+            pass
+        raise KeychainError(here("Couldn’t read API key from Keychain."))
+
+    def has(self, service: str, account: str) -> bool:
+        return self._ask("lookup", service, account)[0] == 0
+
+    def delete(self, service: str, account: str) -> bool:
+        if not self.has(service, account):
+            return False
+        self._ask("clear", service, account)
+        if self.has(service, account):
+            raise KeychainError(here("Couldn’t delete API key from Keychain."))
+        return True
+
+
+# words: draft
+_NO_KEYRING = "Couldn’t open the keyring of this computer. Install “secret-tool” (libsecret) and unlock the keyring, then try again."
+_keyring = _Keyring()
+
+
 class KeychainStore:
     """Stores generic password items under `KEYCHAIN_SERVICE` without logging or exposing secrets."""
 
@@ -199,7 +261,14 @@ class KeychainStore:
         self._use_memory = mode == "memory"
 
     def __repr__(self) -> str:
-        backend = "memory" if self._use_memory else "keychain"
+        if self._use_memory:
+            backend = "memory"
+        elif sys.platform == "win32":
+            backend = "dpapi"
+        elif sys.platform == "linux":
+            backend = "keyring"
+        else:
+            backend = "keychain"
         return f"KeychainStore(service={self.service!r}, backend={backend!r})"
 
     def set(self, account: str, secret: str) -> None:
@@ -211,6 +280,14 @@ class KeychainStore:
             with _memory_lock:
                 _memory_items.setdefault(self.service, {})[account] = secret
             return
+        if sys.platform == "win32":
+            try:
+                _get_dpapi_store().set(self.service, account, secret)
+            except (platform.DpapiError, OSError):
+                raise KeychainError(here("Couldn’t save API key to Keychain.")) from None
+            return
+        if sys.platform == "linux":
+            return _keyring.set(self.service, account, secret)
         mac = _get_security_framework()
         status = ERR_SEC_SUCCESS
         with (
@@ -261,6 +338,13 @@ class KeychainStore:
         if self._use_memory:
             with _memory_lock:
                 return _memory_items.get(self.service, {}).get(account)
+        if sys.platform == "win32":
+            try:
+                return _get_dpapi_store().get(self.service, account)
+            except (platform.DpapiError, OSError):
+                raise KeychainError(here("Couldn’t read API key from Keychain.")) from None
+        if sys.platform == "linux":
+            return _keyring.get(self.service, account)
         mac = _get_security_framework()
         with mac.cf_string(self.service) as svc_ref, mac.cf_string(account) as acct_ref:
             query = [
@@ -304,6 +388,13 @@ class KeychainStore:
         if self._use_memory:
             with _memory_lock:
                 return account in _memory_items.get(self.service, {})
+        if sys.platform == "win32":
+            try:
+                return bool(_get_dpapi_store().has(self.service, account))
+            except (platform.DpapiError, OSError):
+                raise KeychainError(here("Couldn’t check Keychain.")) from None
+        if sys.platform == "linux":
+            return _keyring.has(self.service, account)
         mac = _get_security_framework()
         with mac.cf_string(self.service) as svc_ref, mac.cf_string(account) as acct_ref:
             query = [
@@ -331,6 +422,13 @@ class KeychainStore:
                 if not bucket:
                     _memory_items.pop(self.service, None)
                 return removed
+        if sys.platform == "win32":
+            try:
+                return bool(_get_dpapi_store().delete(self.service, account))
+            except (platform.DpapiError, OSError):
+                raise KeychainError(here("Couldn’t delete API key from Keychain.")) from None
+        if sys.platform == "linux":
+            return _keyring.delete(self.service, account)
         mac = _get_security_framework()
         with mac.cf_string(self.service) as svc_ref, mac.cf_string(account) as acct_ref:
             query = [

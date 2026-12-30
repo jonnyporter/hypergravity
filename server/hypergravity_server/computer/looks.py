@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from .kinds import kind_of
+from .kinds import kind_of, shows_files
 
 Look = dict[str, Any]
 Thing = dict[str, Any]
@@ -216,7 +216,7 @@ def is_from_outside(look: Look, thing: Thing) -> bool:
     """Whether somebody else may have written it: a web page, or what stands in a mail or a chat."""
     app = look["app"]["id"]
     return bool(thing["is_web"]) or (
-        thing["role"] in _READ and (kind_of(app) in ("mail", "messages") or app.casefold() == "com.apple.finder")
+        thing["role"] in _READ and (kind_of(app) in ("mail", "messages") or shows_files(app))
     )
 
 
@@ -371,7 +371,7 @@ def outside_texts(look: Look) -> dict[str, list[str]]:
         if texts := [text for text in (thing["name"], thing.get("value")) if text and text.strip()]:
             place = thing.get("section") or look["title"]
             found.setdefault(f"{look['app']['name']}, {place}" if place else look["app"]["name"], []).append(": ".join(texts))
-    if kind_of(app["id"]) in ("mail", "messages", "browser") or app["id"].casefold() == "com.apple.finder":
+    if kind_of(app["id"]) in ("mail", "messages", "browser") or shows_files(app["id"]):
         titles = [look["title"], *(other["title"] for other in look["others"])]
         unseen = [title for title in titles if title and f"{app['name']}, {title}" not in found]
         if unseen or not found:

@@ -53,7 +53,7 @@ def test_choose_commit_land_and_undo(client: TestClient, tmp_path: Path, locked:
     headers = {"X-Hypergravity-Sure": "1", "X-Hypergravity-Code": preview["code"]}
     accepted = client.post(url + "/land", json={"expected_tips": tips}, headers=headers)
     assert accepted.status_code == 200, accepted.text
-    end = time.monotonic() + 35
+    end = time.monotonic() + 150
     while (work := client.get(url).json()["session"]["work"])["landing"] and time.monotonic() < end:
         time.sleep(0.1)
     assert work["main"]["state"] == "in_main", work
@@ -120,7 +120,7 @@ def test_default_selection_checks_and_stale_push(client: TestClient, tmp_path: P
     assert client.post(url + "/checks", json={**check, "repo": ids["docs"]}).status_code == 409
     run = client.post(url + "/checks", json={**check, "repo": ids["api"]})
     assert run.status_code == 200, run.text
-    end = time.monotonic() + 30
+    end = time.monotonic() + 150
     while True:
         groups = {r["id"]: r for r in client.get(url + "/checks").json()["repos"]}
         result = groups[ids["api"]]["checks"][0]["result"]

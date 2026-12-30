@@ -9,6 +9,7 @@ import unicodedata
 from pathlib import Path
 from urllib.parse import quote
 
+from .. import platform
 from . import words as hyg_words
 from .commands import DONE, Desk, _resolve_session
 from .mac import HygProblem, open_app
@@ -59,6 +60,10 @@ def _validate_line(raw: str) -> int:
 
 
 def _validate_file_path(raw: str, workspace: str | None) -> str:
+    if platform.IS_WINDOWS:
+        raw = raw.replace("\\", "/")
+        if ":" in raw:
+            raise HygProblem(hyg_words.LINK_BAD_FILE_PATH)
     if not raw or _has_bad_chars(raw) or "\\" in raw or raw.startswith("/"):
         raise HygProblem(hyg_words.LINK_BAD_FILE_PATH)
     if _BAD_ENCODED_RE.search(raw):

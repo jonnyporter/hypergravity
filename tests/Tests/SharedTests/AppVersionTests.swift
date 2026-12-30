@@ -3,10 +3,10 @@ import Testing
 
 @Suite("AppVersion")
 struct AppVersionTests {
-    @Test("combines marketing version and build number")
+    @Test("shows the public version and keeps build numbers internal")
     func shortAndBuild() {
-        #expect(AppVersion.format(short: "0.1.0", build: "3") == "0.1.0 (3)")
-        #expect(AppVersion.format(short: "0.9.2", build: "20261228.1540") == "0.9.2 (20261228.1540)")
+        #expect(AppVersion.format(short: "0.1.0", build: "3") == "0.1.0")
+        #expect(AppVersion.format(short: "0.9.2", build: "20261228.1540") == "0.9.2")
     }
 
     @Test("handles missing or blank components")
@@ -19,6 +19,6 @@ struct AppVersionTests {
 
     @Test("trims surrounding whitespace")
     func trimsWhitespace() {
-        #expect(AppVersion.format(short: " 0.1.0\n", build: " 7 ") == "0.1.0 (7)")
+        #expect(AppVersion.format(short: " 0.1.0\n", build: " 7 ") == "0.1.0")
     }
 }

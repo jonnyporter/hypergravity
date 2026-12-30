@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import sys
 import threading
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
@@ -47,6 +48,8 @@ from hypergravity_server.lmstudio import LMStudioClient, StreamEvent
 from hypergravity_server.models import ChatMessage, SessionSummary, ToolCallItem
 from hypergravity_server.tools import ToolExecutionResult
 from hypergravity_server.work import Agreed
+
+ROOT = "C:/" if sys.platform == "win32" else "/"
 
 
 class _Listener:
@@ -1785,14 +1788,14 @@ async def test_import_summary_reaches_model_without_changing_saved_message(
     session = await harness.session(
         agent_id=agent_id, model_id="local-model" if agent_id == "local" else "default",
         imported_from="pi:example", imported_summary="Review the blue invoices. rotated-value-1234",
-        imported_source_path="/archive/earlier.jsonl",
+        imported_source_path=f"{ROOT}archive/earlier.jsonl",
     )
     (harness.folder / ".env").write_text("SERVICE_KEY=rotated-value-1234\n")
     await harness.runner.handle_user_message(session.id, "Continue here")
     assert await harness.done(session) == "completed"
     prompt = json.dumps([item for item in seen if item["role"] == "user"])
     assert prompt.count("blue invoices") == 1
-    assert "file:///archive/earlier.jsonl" in prompt and "rotated-value-1234" not in prompt
+    assert f"file:///{ROOT.lstrip('/')}archive/earlier.jsonl" in prompt and "rotated-value-1234" not in prompt
     assert (await harness.runner.db.list_messages(session.id))[0].content == "Continue here"
 
 

@@ -12,14 +12,15 @@ import sys
 import threading
 import time
 
-try:
-    import termios
-except ImportError:  # pragma: no cover - Windows
-    termios = None  # type: ignore[assignment]
 from pathlib import Path
 from typing import Any
 
-from .. import words as texts
+from .. import platform, words as texts
+
+if not platform.IS_WINDOWS:
+    import termios
+else:
+    termios = None  # type: ignore[assignment]
 from ..files.env import may_be_new
 from . import words
 from .commands import DONE, Desk, in_own_copy
@@ -233,6 +234,13 @@ def _drain_tty(fd: int, awake: int) -> None:
 
 async def _read_piped() -> str:
     """Reads piped input without blocking Ctrl-C on the event loop."""
+    if platform.IS_WINDOWS:
+        from . import console
+
+        try:
+            return _decode_secret(await console.piped(_MAX_VALUE + 3))
+        except OSError as exc:
+            raise HygProblem(words.ENV_NOTHING_ENTERED) from exc
     fd = sys.stdin.fileno()
     awake, wake = os.pipe()
     loop = asyncio.get_running_loop()
@@ -279,8 +287,31 @@ async def _read_piped() -> str:
     return _decode_secret(raw)
 
 
+async def _read_secret_from_console(screen: Screen, prompt: str) -> str:
+    from . import console
+
+    def show(text: str) -> None:
+        screen.err.write(text)
+        screen.err.flush()
+
+    try:
+        raw = await console.secret(lambda: show(prompt), _MAX_VALUE + 2)
+    except (EOFError, OSError) as exc:
+        show("\n")
+        raise HygProblem(words.ENV_NOTHING_ENTERED) from exc
+    except asyncio.CancelledError:
+        show("\n")
+        raise
+    if raw is None:
+        raise HygProblem(words.ENV_NEEDS_TERMINAL)
+    show("\n")
+    return _decode_secret(raw)
+
+
 async def _read_secret(screen: Screen, prompt: str) -> str:
     """Reads a secret from the terminal without echoing it, restoring the terminal in every case."""
+    if platform.IS_WINDOWS:
+        return await _read_secret_from_console(screen, prompt)
     fd = sys.stdin.fileno()
     try:
         if os.tcgetpgrp(fd) != os.getpgrp():

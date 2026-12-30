@@ -17,11 +17,12 @@ PRIVATE = {
     "f78b1bbdaafa735f1912927e79c9e160bcf40c8a86c9c1507bb4427fdfd9f452",
 }
 # Sample homes in translated examples and path tests, including escaped accents.
-HOMES = set(b"""Example Ren Rene account alex ana bram camille carlos claire dev giulia jane kenji lukas
+HOMES = set(b"""Example Ren Rene account alex ana bram camille carlos claire dev giulia jane kenji linuxbrew lukas
 marco marek mateo me nora pieter private sam somebody someone x""".split())
 WORDS = re.compile(rb"jo[a-z]{3,12}|ma[a-z]{7}|po[a-z]{4}")
 PATTERNS = {
     "home": re.compile(rb"/(?:users|home)/([a-zA-Z0-9_.-]+)"),
+    "windows_home": re.compile(rb"(?<![a-z])[a-z]:\\+users\\+([a-z0-9_.-]+)"),
     "account": re.compile(rb"(?<![a-f0-9])[a-f0-9]{32}(?![a-f0-9])"),
     "email": re.compile(rb"@[a-z0-9.-]+\.[a-z]{2,}\b"),
     "address": re.compile(rb"\b(?:192\.168|10\.\d+|172\.(?:1[6-9]|2\d|3[01])|100\.(?:6[4-9]|[789]\d|1[01]\d|12[0-7]))\.\d+\.\d+\b"),
@@ -34,6 +35,7 @@ PATTERNS = {
 
 PREFIXES = {
     "home": (b"/users/", b"/home/"),
+    "windows_home": (b"\\users\\",),
     "email": (b"@",),
     "address": (b"192.", b"10.", b"172.", b"100."),
     "key": (b"-----begin", b"sk-", b"ghp_", b"github_pat_", b"akia", b"xox"),
@@ -73,7 +75,29 @@ d71efd592021 d7291006709e dcbd45ae523d dd680f1dc565 e15f33c0e43f e3014423e679 e4
 ede5f9c8f105 ee70464b4bd9 ef13157919f7 efcb21946e55 f0ad5e7b175e f1b89e5df9d3 f21d1de58005 f28797b67efb
 38b950c09249 e89a81ebf792
 3094dc215a3f 403dd45c5e49 ff25d2389ab7
+725b4c892984 77412bfe4a73 96ad4cc42109 ae519627e0cc b561751746c6 ea3b51fc1de2
 """.split())
+
+# Public BANKING77 links contain a key-like substring. The other matches are
+# deliberate redaction bait, invalid URLs, sample homes and the fictional
+# Harbor project. Check the entire line, including case, in the named file.
+# Editing even one byte or copying a line to a new file requires fresh review.
+REVIEWED_LINES = {
+    "engines/perigee-hip/bench/PERIGEE-BENCH.md": {"06733f6221b16103", "0869354b32255b0a", "e67957b2a097163a"},
+    "engines/perigee-hip/bench/PERIGEE-RESULTS.md": {"55d4c4e4ba658345"},
+    "hands/rust/examples/test_window.rs": {"9bfb50d8a360893c"},
+    "mac/Tests/OfflineDictationTests.swift": {"71fb3d64bb3aef25"},
+    "server/tests/test_agent_programs.py": {"103aa1fdf02c22d6"},
+    "server/tests/test_on_linux.py": {"1c40fbfe72596dd3", "d560a3eb9dfaef32"},
+    "tests/Tests/SharedTests/GetModelTests.swift": {"522fbb822fbaec81"},
+    "windows/dev/scenes/project.js": {"244e64a0e54f423d", "4af35adc0a48d995"},
+    "windows/dev/scenes/settings.js": {"7ef0917da2d49c56"},
+    "windows/src-tauri/src/desktop/mod.rs": {"8dff0b3f3033fa77"},
+    "windows/src-tauri/src/desktop/preview_rules.rs": {"600289d65bdf344c", "933fd00cc3cede38"},
+    "windows/tests/links.test.ts": {"b10e6ea5b238065a"},
+    "windows/tests/quoted-paths.test.ts": {"87cf6ed47557ca0c"},
+    "windows/tests/sandbox.test.ts": {"f42476eb73543182"},
+}
 
 NEWLINE = b"\n"
 HEX = bytes.maketrans(b"abcdef0123456789", b"0" * 16)
@@ -101,18 +125,28 @@ def findings(name: str, data: bytes) -> list[str]:
                 continue  # Fictional hostname used throughout the API examples.
             if kind == "home" and (data.startswith(b"/users/", match.start()) or data[match.start(1):match.end(1)] in HOMES):
                 continue
+            if kind == "windows_home" and match[1] in HOMES | {b"ada", b"alice", b"jo", b"nobody", b"robin", b"sam"}:
+                continue  # Windows process and path fixtures use case-insensitive home names.
             if kind == "email" and (re.search(rb"[@.]example(?:\.(?:com|net|org|invalid|jp|fr|com.br))?$", value) or value.endswith((b".test", b".png", b".md"))):
                 continue
             if kind == "email":
-                local = re.search(rb"[a-z0-9._+-]+$", lower[max(0, match.start()-64):match.start()])
+                local = re.search(rb"[a-z0-9._+-]+\Z", lower[max(0, match.start()-64):match.start()])
                 # Source control identity and random compressed icon bytes.
                 if not local or value == b"@oovra.local" or (name.endswith(".png") and len(local[0]) <= 2):
                     continue
                 value = local[0] + value
-            if kind == "address" and value in (b"192.168.1.24", b"100.64.0.0"):
-                continue  # Pairing prompt sample and carrier NAT range.
+            if kind == "address" and value in (b"192.168.1.24", b"100.64.0.0", b"192.168.0.0", b"10.0.0.0", b"172.16.0.0"):
+                continue  # Pairing prompt sample, carrier NAT range, and the ranges of home networks.
+            if kind == "address" and any(int(part) > 255 for part in value.split(b".")):
+                continue  # A version of Windows.
             if "test" in name.lower() and hashlib.sha256(value).hexdigest()[:12] in FIXTURES:
                 continue
+            if name in REVIEWED_LINES:
+                start = data.rfind(NEWLINE, 0, match.start()) + 1
+                end = data.find(NEWLINE, match.end())
+                line = data[start:end if end >= 0 else None].rstrip(b"\r")
+                if hashlib.sha256(line).hexdigest()[:16] in REVIEWED_LINES[name]:
+                    continue
             errors.append(f"{name}:{lower.count(NEWLINE, 0, match.start()) + 1} {kind}")
     return errors
 
@@ -147,6 +181,8 @@ def scan() -> list[str]:
     for entry in files():
         name = os.fsdecode(entry)
         path = ROOT / name
+        if not os.path.lexists(path):
+            continue  # Taken away, and Git hears of it with the next commit.
         data = os.readlink(path).encode() if path.is_symlink() else path.read_bytes()
         errors.extend(findings(name, entry + b" " + data))
     return errors

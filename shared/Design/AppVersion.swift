@@ -17,9 +17,7 @@ public enum AppVersion {
     public static func format(short: String?, build: String?) -> String {
         let short = short?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let build = build?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !short.isEmpty else { return build }
-        guard !build.isEmpty else { return short }
-        return "\(short) (\(build))"
+        return short.isEmpty ? build : short
     }
 
     private static func value(for key: String, in bundle: Bundle) -> String {

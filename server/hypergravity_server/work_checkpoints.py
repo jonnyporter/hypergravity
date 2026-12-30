@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field, field_validator
 from . import git_merge, words
 from .engine import Engine, EngineProblem
 from .files.hiding import looks_secret
-from .git_run import ask
+from .git_run import ask, is_plain
 from .git_work import project_of, unmerged
 
 if TYPE_CHECKING:
@@ -94,7 +94,7 @@ def _validate_files(files: list[str] | None) -> list[str] | None:
         return None
     for item in files:
         parsed = PurePosixPath(item)
-        if not item or "\0" in item or parsed.is_absolute() or ".." in parsed.parts or not parsed.parts:
+        if not item or "\0" in item or parsed.is_absolute() or ".." in parsed.parts or not parsed.parts or not is_plain(item):
             raise ValueError("File paths must be relative to the project.")
     return files
 
@@ -111,7 +111,7 @@ async def _ignored(root: str, names: list[str]) -> list[str]:
         if (
             not name or len(name) > 1024 or name != name.strip() or ".." in name or looks_secret(name)
             or any(ord(c) < 32 for c in name) or ".git" in name.lower().split("/")
-            or Path(name).is_absolute() or str(Path(name)) != name
+            or Path(name).is_absolute() or Path(name).as_posix() != name or not is_plain(name)
             or os.path.realpath(file) != str(file) or (file.exists() and not file.is_file())
         ):
             raise CheckpointConflict(words.CHECKPOINT_IGNORED)

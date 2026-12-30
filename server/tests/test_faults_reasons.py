@@ -31,6 +31,7 @@ from hypergravity_server.lmstudio import LMStudioClient, LMStudioError, parse_lo
 from hypergravity_server.localmodels.process import EngineError
 from hypergravity_server.models import LastRun
 from hypergravity_server.work_details import failure
+from support.programs import script_program
 
 SECRET = "sk-proj1234567890abcdefghij1234"
 
@@ -375,17 +376,16 @@ async def test_agent_in_words_wraps_untrusted_prefixes_and_lmstudio_load_failure
         "API_KEY=... 45%",
     )
 
-    fake_lms = tmp_path / "lms"
-    fake_lms.write_text(
+    fake_lms = script_program(
+        tmp_path / "lms",
         f"#!{sys.executable}\n"
         "import sys\n"
         "if sys.argv[1] == 'ps':\n"
         "    print('[]')\n"
         "elif sys.argv[1] == 'load':\n"
         f"    sys.stderr.write({osc_long!r} + '\\n')\n"
-        "    sys.exit(1)\n"
+        "    sys.exit(1)\n",
     )
-    fake_lms.chmod(0o755)
     monkeypatch.setattr("hypergravity_server.lmstudio.find_lms_binary", lambda: str(fake_lms))
     client = LMStudioClient("http://127.0.0.1:1234")
     with pytest.raises(LMStudioError) as caught:
@@ -510,6 +510,7 @@ def test_program_failed_strips_colon_sgr_charset_and_dcs_escapes() -> None:
 
 
 @pytest.mark.parametrize(("has_trash", "raw_name"), [(True, "trash"), (False, "osascript")])
+@pytest.mark.skipif(sys.platform != "darwin", reason="Only macOS starts a program for this")
 async def test_to_trash_timeout_names_trash_operation(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

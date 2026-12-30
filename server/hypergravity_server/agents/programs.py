@@ -4,6 +4,9 @@ An app started from the Dock has a short PATH and nothing of what the person set
 shell. The agents need more: node for some, and the tools of the project for all of them.
 
 Who has only an app of a maker may have the program as well, inside that app.
+
+On Windows the PATH of a new terminal is in the registry, and what npm installs is a batch file with the real program
+behind it.
 """
 
 from __future__ import annotations
@@ -12,14 +15,15 @@ import asyncio
 import os
 import re
 import shlex
-import signal
 import sys
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from .. import platform
 from ..config import get_config_path
+from ..starting import BATCH, each_once, find_program, own_group, path_in_registry, real_program
 from .adapters import ADAPTERS
 
 ACCOUNT_ENV_VARS = (
@@ -48,6 +52,19 @@ _USUAL_FOLDERS = (
     "~/.cargo/bin",
     "~/.claude/local",
 )
+_USUAL_ON_LINUX = ("~/.local/share/pnpm", "/home/linuxbrew/.linuxbrew/bin", "/snap/bin")
+# Where the installers of Windows put programs, after the folder that a variable names.
+_USUAL_ON_WINDOWS = (
+    ("USERPROFILE", (r".local\bin", r".bun\bin", r".cargo\bin", r".claude\local", r".opencode\bin", r".grok\bin", r"scoop\shims")),
+    ("APPDATA", ("npm",)),
+    ("LOCALAPPDATA", (
+        r"Programs\OpenAI\Codex\bin", r"agy\bin", "pnpm", r"Volta\bin", r"Yarn\bin", r"Programs\Git\cmd",
+        r"Microsoft\WinGet\Links", r"Microsoft\WindowsApps",
+    )),
+    ("ProgramFiles", ("nodejs", r"Git\cmd", "GitHub CLI", r"WinGet\Links")),
+    ("ProgramData", (r"chocolatey\bin",)),
+    ("SystemRoot", ("System32", r"System32\OpenSSH", r"System32\WindowsPowerShell\v1.0")),
+)  # fmt: skip
 _SYSTEM_FOLDERS = ("/usr/bin", "/bin", "/usr/sbin", "/sbin")
 _KNOWN_SHELLS = {"zsh", "bash", "fish", "sh"}
 
@@ -67,6 +84,9 @@ _IN_APPS = {
 _FORMERLY_IN_APPS = {
     "codex": (("ChatGPT", "Contents/Resources/codex"), ("Codex", "Contents/Resources/codex")),
 }
+# On Windows the apps of the makers lie where nobody else may start anything. They put their programs into the folder
+# of the person, for others too: ChatGPT in a folder for each release, Claude as on the Mac.
+_CLAUDE_PACKAGE, _CHATGPT_PACKAGE = "Claude_pzs8sxrjxfjjc", "OpenAI.Codex_2p2nqsd0c76g0"
 _MARK = "__HYPERGRAVITY_PATH__"
 
 _login_path: str | None = None
@@ -75,9 +95,9 @@ _login_path_lock = asyncio.Lock()
 
 async def _ask_shell_for_path() -> str:
     """The PATH the person has in Terminal. Empty if their shell does not say it in time."""
-    if os.name == "nt":
-        return ""
-    shell = os.environ.get("SHELL") or "/bin/zsh"
+    if platform.IS_WINDOWS:
+        return await asyncio.to_thread(path_in_registry)
+    shell = os.environ.get("SHELL") or ("/bin/zsh" if sys.platform == "darwin" else "/bin/bash")
     if Path(shell).name not in _KNOWN_SHELLS or not Path(shell).exists():
         return ""
     try:
@@ -89,17 +109,14 @@ async def _ask_shell_for_path() -> str:
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
-            start_new_session=True,
+            **own_group(),
         )
     except OSError:
         return ""
     try:
         out, _ = await asyncio.wait_for(proc.communicate(), 6)
     except BaseException as exc:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except OSError:
-            pass
+        platform.signal_process_group(proc.pid, force=True)
         await proc.wait()
         if not isinstance(exc, TimeoutError):
             raise
@@ -123,21 +140,11 @@ def _node_folders() -> list[str]:
 
 
 def _windows_usual_folders() -> list[str]:
-    folders = [
-        str(Path("~/.local/bin").expanduser()),
-        str(Path("~/.bun/bin").expanduser()),
-        str(Path("~/.cargo/bin").expanduser()),
+    # These two name folders themselves: where pnpm puts programs, and the node that nvm has chosen.
+    chosen = [folder for name in ("PNPM_HOME", "NVM_SYMLINK") if (folder := os.environ.get(name))]
+    return chosen + [
+        os.path.join(root, folder) for name, folders in _USUAL_ON_WINDOWS if (root := os.environ.get(name)) for folder in folders
     ]
-    if appdata := os.environ.get("APPDATA"):
-        folders.append(str(Path(appdata) / "npm"))
-    if local_appdata := os.environ.get("LOCALAPPDATA"):
-        folders.extend(
-            [
-                str(Path(local_appdata) / "Programs" / "Git" / "cmd"),
-                str(Path(local_appdata) / "Microsoft" / "WinGet" / "Links"),
-            ]
-        )
-    return folders
 
 
 async def search_path() -> str:
@@ -149,6 +156,7 @@ async def search_path() -> str:
     sep = os.pathsep
     if os.name == "nt":
         folders = [
+            *_login_path.split(sep),
             *os.environ.get("PATH", "").split(sep),
             *_windows_usual_folders(),
         ]
@@ -157,14 +165,11 @@ async def search_path() -> str:
             *_login_path.split(sep),
             *os.environ.get("PATH", "").split(sep),
             *(str(Path(f).expanduser()) for f in _USUAL_FOLDERS),
+            *(str(Path(f).expanduser()) for f in _USUAL_ON_LINUX if sys.platform == "linux"),
             *_node_folders(),
             *_SYSTEM_FOLDERS,
         ]
-    seen: dict[str, None] = {}
-    for folder in folders:
-        if folder and os.path.isabs(folder):
-            seen.setdefault(folder)
-    return sep.join(seen)
+    return sep.join(each_once(folders))
 
 
 def has_agents_override() -> bool:
@@ -178,31 +183,6 @@ def forget_search_path() -> None:
     _login_path = None
 
 
-def _windows_pathext() -> tuple[str, ...]:
-    raw = os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD")
-    exts = tuple(ext.strip().lower() for ext in raw.split(";") if ext.strip())
-    return exts or (".com", ".exe", ".bat", ".cmd")
-
-
-def find_program(name: str, path: str) -> str | None:
-    if not name or "/" in name or "\\" in name or name in (".", ".."):
-        return None
-    exts = _windows_pathext() if os.name == "nt" else ()
-    has_ext = os.name == "nt" and any(name.lower().endswith(ext) for ext in exts)
-    for folder in path.split(os.pathsep):
-        if not folder:
-            continue
-        names = (name,) if (os.name != "nt" or has_ext) else (name, *(f"{name}{ext}" for ext in exts))
-        for candidate_name in names:
-            candidate = Path(folder) / candidate_name
-            try:
-                if candidate.is_file() and os.access(candidate, os.X_OK):
-                    return str(candidate)
-            except PermissionError:
-                continue
-    return None
-
-
 @dataclass(frozen=True)
 class Place:
     """Where a program of an agent is."""
@@ -212,7 +192,25 @@ class Place:
     app: str | None = None
 
 
+def _windows_homes(package: str) -> list[str]:
+    """The folder in which every app keeps what belongs to this person, if they have this one. Windows holds on to the
+    second folder for as long as it is installed."""
+    homes = os.environ.get(_ONLY_IN, os.environ.get("LOCALAPPDATA", "")).split(os.pathsep)
+    return [home for home in homes if home and os.path.isdir(os.path.join(home, "Microsoft", "WindowsApps", package))]
+
+
+def _chatgpt_on_windows() -> list[Place]:
+    found = [
+        (program.stat().st_mtime_ns, str(program))
+        for home in _windows_homes(_CHATGPT_PACKAGE)
+        for program in Path(home, "OpenAI", "Codex", "bin").glob("*/codex.exe")
+    ]
+    return [Place(max(found)[1], "ChatGPT")] if found else []
+
+
 def _in_apps(table: dict[str, tuple[tuple[str, str], ...]], name: str) -> list[Place]:
+    if sys.platform == "win32":
+        return _chatgpt_on_windows() if name == "codex" and table is _IN_APPS else []
     if sys.platform != "darwin":
         return []
     only = os.environ.get(_ONLY_IN)
@@ -226,8 +224,22 @@ def _in_apps(table: dict[str, tuple[tuple[str, str], ...]], name: str) -> list[P
     ]
 
 
+def _claude_on_windows() -> list[Place]:
+    """The data of the app has had more than one place there, and the last one counts."""
+    roots = []
+    for home in _windows_homes(_CLAUDE_PACKAGE):
+        roots.append(Path(home, "Claude-Data", _CLAUDE_PACKAGE.lower()))
+        roots.append(Path(home, "Packages", _CLAUDE_PACKAGE, "LocalCache", "Roaming", "Claude"))
+    if _ONLY_IN not in os.environ and (roaming := os.environ.get("APPDATA")):
+        if roots or os.path.isdir(os.path.join(os.environ.get("LOCALAPPDATA", ""), "AnthropicClaude")):
+            roots.append(Path(roaming, "Claude"))
+    return next((found for root in roots if (found := _claude_in(root, "claude.exe"))), [])
+
+
 def _claude_desktop() -> list[Place]:
     """Claude keeps its Mac runtime in Application Support, separate from the VM and downloads."""
+    if sys.platform == "win32":
+        return _claude_on_windows()
     if sys.platform != "darwin":
         return []
     only = os.environ.get(_ONLY_IN)
@@ -237,7 +249,10 @@ def _claude_desktop() -> list[Place]:
     if not any((Path(folder).expanduser() / f"Claude{_APP_SUFFIX}").is_dir() for folder in folders):
         return []
     root = (Path(only) if only else Path.home()) / "Library/Application Support/Claude"
-    binary = f"claude{_APP_SUFFIX}/Contents/MacOS/claude"
+    return _claude_in(root, f"claude{_APP_SUFFIX}/Contents/MacOS/claude")
+
+
+def _claude_in(root: Path, binary: str) -> list[Place]:
     fixed = root / "claude-code-fixed"
     slots: list[tuple[int, Path]] = []
     for program in fixed.glob(f"*/{binary}"):
@@ -264,7 +279,8 @@ def _claude_desktop() -> list[Place]:
     except (OSError, UnicodeError):
         pass
     native: list[tuple[tuple[int, ...], Path]] = []
-    for program in versions.glob(f"*/*/{binary}"):
+    kept = [*versions.glob(f"*/*/{binary}"), *(versions.glob(f"*/{binary}") if os.name == "nt" else ())]
+    for program in kept:
         version = program.relative_to(versions).parts[0]
         if version == staged or not re.fullmatch(r"[0-9]{1,6}(\.[0-9]{1,6}){2}", version):
             continue
@@ -280,7 +296,7 @@ def find_places(name: str, path: str) -> list[Place]:
     links: dict[Path, str] = {}
     for folder in os.environ.get(_ONLY_IN, path).split(os.pathsep):
         if folder and (program := find_program(name, folder)):
-            links.setdefault(Path(program).resolve(), program)
+            links.setdefault(real_program(program, path), program)
     places: dict[Path, Place] = {}
     for place in apps:
         real = Path(place.program).resolve()
@@ -305,27 +321,52 @@ def marks_of(name: str, path: str) -> tuple[tuple[str, str | None, int, int], ..
         if place.app == "ChatGPT" and launcher.resolve().parent.name == "bin":
             # ChatGPT can replace Codex without changing the launcher script.
             files.append(launcher.resolve().parents[1] / f"CodexCLI{_APP_SUFFIX}/Contents/MacOS/codex")
+        if place.program.lower().endswith(BATCH):
+            # npm leaves its batch file alone when it only replaces what is behind it.
+            files.append(real_program(place.program, path))
         for file in files:
             try:
                 about = file.stat()
             except OSError:
                 continue
             # An installer can keep the old date of a file. When it came onto this disk stays true.
-            marks.append((str(file), place.app, about.st_ino, about.st_ctime_ns))
+            marks.append((str(file), place.app, about.st_ino, _came(about)))
     return tuple(marks)
+
+
+def _came(about: os.stat_result) -> int:
+    """On Windows this is when the file was made, which stays when somebody writes over it."""
+    return about.st_ctime_ns + about.st_mtime_ns if os.name == "nt" else about.st_ctime_ns
 
 
 def opener() -> str | None:
     """The program that opens a page in the browser of this Mac."""
     only = os.environ.get(_ONLY_IN)
+    if only is None and sys.platform != "darwin":
+        return None  # See `desktop.open_page`.
     return find_program("open", only if only is not None else "/usr/bin")
 
 
 def typed(place: Place, *arguments: str) -> str:
     """What the person types in Terminal to start it. The name is enough if their shell knows it."""
-    name = Path(place.program).name
-    is_known = find_program(name, _login_path or "") == place.program
-    return shlex.join([name if is_known else place.program, *arguments])
+    name = Path(place.program).stem if os.name == "nt" else Path(place.program).name
+    known = find_program(name, _login_path or "")
+    is_known = known == place.program or bool(os.name == "nt" and known and os.path.normcase(known) == os.path.normcase(place.program))
+    return line_for_terminal([name if is_known else place.program, *arguments])
+
+
+def line_for_terminal(argv: Sequence[str], env_vars: Mapping[str, str] | None = None) -> str:
+    """A line to type or to paste. Terminal on Windows starts PowerShell, which has other marks for the same."""
+    if sys.platform != "win32":
+        return shlex.join(argv) if not env_vars else f"{env_prefix(env_vars)} {shlex.join(argv)}"
+    words = [_for_powershell(word) for word in argv]
+    if words[0].startswith("'"):
+        words.insert(0, "&")
+    return " ".join([*([env_prefix(env_vars)] if env_vars else []), *words])
+
+
+def _for_powershell(word: str) -> str:
+    return word if re.fullmatch(r"[\w:\\/.+=-]+", word) else "'" + word.replace("'", "''") + "'"
 
 
 def path_marks(program: str) -> tuple[tuple[str, int, int], ...]:
@@ -334,7 +375,7 @@ def path_marks(program: str) -> tuple[tuple[str, int, int], ...]:
         about = os.stat(program)
     except OSError:
         return ()
-    return ((program, about.st_ino, about.st_ctime_ns),)
+    return ((program, about.st_ino, _came(about)),)
 
 
 def _slug_part(raw: str, fallback: str, max_len: int = 32) -> str:
@@ -406,6 +447,8 @@ def account_env_for(kind: str, env_dir: str | Path) -> dict[str, str]:
 
 def env_prefix(env_vars: Mapping[str, str]) -> str:
     """Shell-quoted environment variable prefix for a Terminal command."""
+    if sys.platform == "win32":
+        return " ".join(f"$env:{key}='{value.replace(chr(39), chr(39) * 2)}';" for key, value in env_vars.items())
     return " ".join(f"{key}={shlex.quote(value)}" for key, value in env_vars.items())
 
 

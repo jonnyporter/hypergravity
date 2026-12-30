@@ -11,20 +11,22 @@ import contextlib
 import os
 import select
 import shutil
+import signal
 import sys
 import time
-
-try:
-    import termios
-    import tty
-except ImportError:  # pragma: no cover - Windows
-    termios = None  # type: ignore[assignment]
-    tty = None  # type: ignore[assignment]
 from collections.abc import Callable
 from typing import Self, TextIO
 
+from .. import platform
 from .prose import Prose
 from .words import lines_changed, plain, span
+
+if not platform.IS_WINDOWS:
+    import termios
+    import tty
+else:
+    termios = None  # type: ignore[assignment]
+    tty = None  # type: ignore[assignment]
 
 _CLEAR = "\r\x1b[2K"
 _TURNS = "◜◝◞◟"
@@ -198,6 +200,15 @@ class Screen:
         return f"{self.bold(plain(path, strict=True))}  {rest}".rstrip()
 
 
+def on_interrupt(loop: asyncio.AbstractEventLoop, act: Callable[[], None]) -> Callable[[], None]:
+    """Calls `act` for every Ctrl-C, until what this returns is called."""
+    if not platform.IS_WINDOWS:
+        loop.add_signal_handler(signal.SIGINT, act)
+        return lambda: loop.remove_signal_handler(signal.SIGINT) and None
+    before = signal.signal(signal.SIGINT, lambda *_: loop.call_soon_threadsafe(act))
+    return lambda: signal.signal(signal.SIGINT, before) and None
+
+
 class Keyboard:
     """The keys of the person in front of the terminal, also when something else is piped in."""
 
@@ -206,8 +217,10 @@ class Keyboard:
 
     @classmethod
     def find(cls) -> Self | None:
-        if os.name == "nt" or not hasattr(os, "tcgetpgrp") or not hasattr(os, "O_NOCTTY"):
-            return None
+        if platform.IS_WINDOWS:
+            from .console import ConsoleKeyboard
+
+            return ConsoleKeyboard.find()  # type: ignore[return-value]
         # Confirm only on a foreground terminal. An inherited terminal can still
         # report its foreground group when the device file cannot.
         for inherited in (False, True):

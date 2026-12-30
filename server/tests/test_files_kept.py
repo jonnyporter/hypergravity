@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import stat
 import threading
 import time
 from typing import Any
 
 import pytest
+from support.rights import has_rights, open_to_others
 from test_files import Mac, mac
 
 __all__ = ["mac"]
@@ -57,11 +57,12 @@ def test_a_file_that_was_deleted_comes_back_as_it_was(mac: Mac) -> None:  # noqa
     file.chmod(0o600)
     run(mac, "before", mac.session, "run-1", str(mac.repo))
     file.unlink()
+    open_to_others(mac.repo)
     run(mac, "after", mac.session, "run-1", "Codex")
     [one] = kept(mac)
     assert one["is_gone"] is True and one["names"] == ["A", "B", "C"]
     back(mac, one["id"], None)
-    assert file.read_bytes() == FILE.replace("\n", "\r\n").encode() and stat.S_IMODE(file.stat().st_mode) == 0o600
+    assert file.read_bytes() == FILE.replace("\n", "\r\n").encode() and has_rights(file, 0o600)
     back(mac, "not-there", None, 404)
 
 

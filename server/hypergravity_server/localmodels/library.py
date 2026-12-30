@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config import _write_private_file
-from . import drives, families, helpers, words
+from . import drives, families, helpers, perigee_hip, words
 from .find import (
     CHAT,
     DRIVE_MISSING,
@@ -96,6 +96,7 @@ class Engines:
     mlx: str = ""
     mlx_families: frozenset[str] = frozenset()
     mlx_macos: str = "15.0"
+    perigee_hip: str = "no_engine"
 
 
 def tidy(name: str) -> str:
@@ -341,6 +342,8 @@ class Library:
         if found.why:
             return found.why
         if found.form == "gguf":
+            if not self.engines.perigee_hip and perigee_hip.supports_model(found):
+                return ""
             if self.engines.llama:
                 return self.engines.llama
             return "" if found.family in families.LLAMA_FAMILIES else "unknown"

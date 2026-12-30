@@ -26,6 +26,7 @@ from . import words
 from .db import Database, utc_now
 from .files import text as texts
 from .files.hiding import Values, looks_secret, without_secrets
+from .platform import is_elsewhere
 
 if TYPE_CHECKING:
     from .agents.turn import AgentTurn, Ending
@@ -35,7 +36,6 @@ logger = logging.getLogger(__name__)
 # Same cap as `files/where.py` and `files/net.py`.
 _LARGEST_SECRET_BYTES = 256 * 1024
 _MOST_SECRET_FOLDERS = 40
-_IS_ELSEWHERE = 0x40000000
 _RECORD_TIMEOUT_SECONDS = 8.0
 _DATE_SUFFIX_RE = re.compile(r"(?:-\d{8}|-\d{4}-\d{2}-\d{2}|@\d{8})$")
 _DEFAULT_MODEL_IDS = frozenset({"", "default"})
@@ -224,7 +224,7 @@ def _learn_secret_file(values: Values, seen: set[str], path: str) -> None:
         found = os.stat(real)
         if not stat.S_ISREG(found.st_mode) or found.st_size > _LARGEST_SECRET_BYTES:
             return
-        if found.st_flags & _IS_ELSEWHERE:
+        if is_elsewhere(found):
             return
         with open(real, "rb") as file:
             data = file.read(_LARGEST_SECRET_BYTES)

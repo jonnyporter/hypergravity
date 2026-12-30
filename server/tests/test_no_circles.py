@@ -87,5 +87,13 @@ def test_tracked_source_is_public_safe() -> None:
                    b"home-" + b"MacBook-Air", b"tail." + b"ts.net", b'ssid' + b'=' + b'"HomeWiFi"',
                    b"account_" + b"f1" * 16):
         assert findings("sample", b"first\n" + sample)[0].startswith("sample:2 ")
+    for sample in (b"C:\\Users\\" + b"Unlisted", b"z:\\\\USERS\\\\" + b"Unlisted"):
+        assert findings("sample", sample) == ["sample:1 windows_home"]
+    # A reviewed example cannot mask new material in the same file or line.
+    scene = "windows/dev/scenes/project.js"
+    example = next(line for line in (Path(__file__).parents[2] / scene).read_bytes().splitlines() if b"harbor.git" in line)
+    assert not findings(scene, example)
+    assert findings("elsewhere.js", example)
+    assert findings(scene, example + b" " + b"ghp_" + b"x" * 36)[-1].endswith(" key")
     problems = scan()
     assert not problems, "\n".join(problems)

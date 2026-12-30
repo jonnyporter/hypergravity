@@ -16,6 +16,7 @@ import os
 import re
 import sqlite3
 import subprocess
+import sys
 import time
 import uuid
 import weakref
@@ -26,6 +27,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from .. import tools_web, update_paths, words
+from ..computer.commands import steers_apps
 from ..computer.local import do_in_apps
 from ..computer.record import Timeline
 from ..computer.tools import COMPUTER_TOOLS, PROMPT
@@ -49,6 +51,8 @@ from ..models import (
     ToolCallItem,
     UserQuestion,
 )
+from ..platform.names import here
+from ..starting import of_powershell
 from ..skills import SkillSecurityError, SkillSummary, discover_skills, use_skill
 from ..tools import (
     origin_bytes, MAX_OUTPUT_CHARS, is_rule_protected_path, SKIP_DIRS, find_git_binary, read_file, starts_programs, truncate_output,
@@ -67,13 +71,12 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 _OPEN = ("running", "pending_approval", "waiting_answer")
 _CHANGES = ("edit_file", "write_file")
+# A small file of its own, in full, wherever it is. On Windows such a name begins with the drive.
+_MAKES_A_FILE = re.compile(rf"(?:touch +|(?:echo|printf) +[\w .-]+> *){'[A-Za-z]:' if sys.platform == 'win32' else ''}/[\w./-]+")
 _MAC_TOOLS = COMPUTER_TOOLS | {"computer", "computer_use", "computeruse"}
 _MAC_SERVERS = frozenset({"computer_use", "cua_repl"})
-# Refuse direct requests for other ways into apps before considering Auto or a saved yes.
-_MAC_COMMAND = re.compile(
-    r"""(?:^|[;&|(\s/'"])(?:osascript|hypergravity-hands|screencapture|cliclick|automator|shortcuts\s+run)(?=$|[;&|)\s'"])""",
-    re.IGNORECASE,
-)
+_REMOVES = re.compile(r"(?:remove-item|ri|rm|del|erase)(?: +-(?:path|literalpath|force|fo))* +([\w.\\/][\w.\\/-]*)(?: +-fo(?:rce)?)?", re.IGNORECASE)
+_STOPS = ("kill ", "pkill ") if sys.platform != "win32" else ("taskkill", "stop-process ")
 
 
 def _steers_apps(server: Any, tool: Any) -> bool:
@@ -1254,18 +1257,20 @@ class AgentTurn:
         message, tool = known
         given = json.loads(tool.arguments_json)
         paths = [given.get("path"), *(given.get("others") or [])]
+        typed = of_powershell(command) or command
         if self.is_given(tool.name, paths):
             return True
         if session.agent_mode in ("ask", "plan"):
             await self.refuse_step(id, "Blocked: this session may only look.")
             return False
-        if ((command and update_paths.mentions(command, folder or self.folder))
+        if ((typed and update_paths.mentions(typed, folder or self.folder))
                 or any(path and update_paths.protected(str(path), self.folder, parents=tool.name in _CHANGES)
                        for path in paths)):
             await self.refuse_step(id, words.UPDATE_PRIVATE)
             return False
         other = given.get("tool") if tool.name == "other_tool" else None
-        if _steers_apps(given.get("from") if other else None, other) or (command and _MAC_COMMAND.search(command)):
+        # Refuse other ways into apps before considering Auto or a saved yes.
+        if _steers_apps(given.get("from") if other else None, other) or (command and steers_apps(command)):
             await self.refuse_step(id, "Use this session's app tools instead.")  # words: draft
             return False
         is_change = tool.name in _CHANGES
@@ -1288,18 +1293,19 @@ class AgentTurn:
             touches_protected, serious = is_rule and is_change and self._is_rule_protected(tool), False
             if review == "helper":
                 why = await self._runner.auto_question(session, tool.name, given, command, folder) or ""
-                if why and command and command.startswith(("kill ", "pkill ")) and self.process and (root := self.process.live_pid):
-                    others = await asyncio.to_thread(other_targets, command, root)
+                if why and typed and (typed.lower() if sys.platform == "win32" else typed).startswith(_STOPS) and self.process and (root := self.process.live_pid):
+                    others = await asyncio.to_thread(other_targets, typed, root)
                     if others == [] and self.process.live_pid == root:
                         why = ""
                 if not why and not touches_protected:
-                    if command and folder and re.fullmatch(r"(?:touch +|(?:echo|printf) +[\w .-]+> *)/[\w./-]+", command):
+                    if command and folder and _MAKES_A_FILE.fullmatch(command):
                         from ..stakes import of_command
                         effects = await asyncio.to_thread(of_command, command, folder, session.workspace_path)
                         if effects.sure and len(effects.commands) == 1 and effects.made:
                             self._created[id] = {p for p in effects.made if not Path(p).is_relative_to(session.workspace_path)}
-                    if command and command.startswith("rm "):
-                        await self._kept_removal(session, command, folder or self.folder)
+                    removes = _REMOVES.fullmatch(typed) if typed and sys.platform == "win32" else None
+                    if removal := f"rm {removes[1]}".replace("\\", "/") if removes else typed if typed and typed.startswith("rm ") else "":
+                        await self._kept_removal(session, removal, folder or self.folder)
                     fresh = await self.session_now()
                     if (fresh.agent_mode != "auto" or fresh.workspace_path != session.workspace_path
                             or fresh.sandbox_policy != session.sandbox_policy):
@@ -2257,7 +2263,7 @@ class AgentTurn:
         client = store._clients.get(server.id)
         if client is None:
             return (
-                f"MCP server “{self.scrub_text(server.name)}” isn’t ready. Retry it under This Mac, Tools.",  # words: draft
+                here(f"MCP server “{self.scrub_text(server.name)}” isn’t ready. Retry it under This Mac, Tools."),  # words: draft
                 True,
             )
         orig_schema_hash = tool.schema_hash
@@ -2467,11 +2473,11 @@ def _in_short(tool: ToolCallItem) -> str:
 def short_path(path: str, folder: str) -> str:
     """The path as seen from the session's folder, or whole if it lies elsewhere."""
     try:
-        return str(Path(path).relative_to(folder))
+        return Path(path).relative_to(folder).as_posix()
     except ValueError:
         pass
     try:
-        return str(Path(path).resolve().relative_to(Path(folder).resolve()))
+        return Path(path).resolve().relative_to(Path(folder).resolve()).as_posix()
     except (OSError, ValueError):
         return path
 

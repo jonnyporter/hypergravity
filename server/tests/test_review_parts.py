@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -587,6 +588,21 @@ async def test_work_lander_aborts_cleanly_on_excluded_parts(
     assert landed.state == "done" and landed.why == "in_main"
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="How Windows spells names")
+def test_names_of_windows_stay_in_the_folder_and_out_of_git(tmp_path: Path) -> None:
+    from hypergravity_server.work_keeper import _below
+    from hypergravity_server.work_review import ReviewForbidden, clean_rel_path
+
+    (tmp_path / "apps" / "web").mkdir(parents=True)
+    assert clean_rel_path(tmp_path, "apps/web/app.py") == clean_rel_path(tmp_path, "apps\\web\\app.py") == "apps/web/app.py"
+    for bad in ("..\\a", "apps\\..\\..\\a", "C:\\a", "C:a", "a.py:hidden", "\\a", ".git\\config", ".GIT./config", ".git /config",
+                "git~1/config", "apps/.. /a", "apps/.../a"):
+        with pytest.raises(ReviewForbidden):
+            clean_rel_path(tmp_path, bad)
+    root = os.path.realpath(tmp_path)
+    assert _below(root, root, "apps\\web\\app.py") == "apps/web/app.py" and _below(root, root, "../a") is None
+
+
 def test_part_and_fine_routes_reject_invalid_and_secret_paths(client: TestClient, tmp_path: Path) -> None:
     repo = make_repo(tmp_path / "repo")
     made = client.post("/api/sessions", json={"workspace_path": str(repo), "own_copy": True}).json()
@@ -799,13 +815,14 @@ async def test_git_path_field_preserves_utf8_when_quoted(tmp_path: Path) -> None
     assert git_work._git_path_field("b", "café\t.txt") == '"b/café\\t.txt"'
 
     repo = make_repo(tmp_path / "repo")
-    (repo / "café\t.txt").write_text("hello\n")
-    parsed = git_work._untracked_diff_file(str(repo), "café\t.txt")
-    assert parsed is not None and parsed.path == "café\t.txt"
+    name = "café.txt" if sys.platform == "win32" else "café\t.txt"  # No file there can have a tab in its name.
+    (repo / name).write_text("hello\n")
+    parsed = git_work._untracked_diff_file(str(repo), name)
+    assert parsed is not None and parsed.path == name
     assert "Ã©" not in parsed.path
 
-    expected_id = git_work._part_id(git_work._part_key("café\t.txt", (), ("hello",)), 0)
-    assert await git_work.canonical_part_ids(str(repo), "café\t.txt") == {expected_id}
+    expected_id = git_work._part_id(git_work._part_key(name, (), ("hello",)), 0)
+    assert await git_work.canonical_part_ids(str(repo), name) == {expected_id}
 
     rename_entry = git_work._ParsedDiffFile(
         path="thé\t.txt",
@@ -1027,6 +1044,12 @@ async def test_partial_commit_stages_recreated_rename_source(tmp_path: Path) -> 
         await git_work.commit(str(repo), "Should refuse secret", excluded_parts={"moved.txt": [drop_id]})
 
 
+def _may_run(repo: Path, name: str) -> None:
+    os.chmod(repo / name, 0o755)
+    if sys.platform == "win32":
+        git(repo, "update-index", "--chmod=+x", name)  # Only Git keeps that there.
+
+
 async def test_partial_commit_preserves_file_mode_changes(tmp_path: Path) -> None:
     repo = make_repo(tmp_path / "repo")
     body = "".join(f"echo {i}\n" for i in range(1, 21))
@@ -1039,7 +1062,7 @@ async def test_partial_commit_preserves_file_mode_changes(tmp_path: Path) -> Non
     lines[1] = "echo kept"
     lines[17] = "echo dropped"
     (repo / "run.sh").write_text("\n".join(lines) + "\n")
-    os.chmod(repo / "run.sh", 0o755)
+    _may_run(repo, "run.sh")
     diff_files = git_work._parse_unified_diff_bytes(await git_work._canonical_diff_bytes(str(repo), "HEAD"))
     drop_id = git_work._assign_part_ids(diff_files)["run.sh"][1][2]
     await git_work.commit(str(repo), "Executable partial edit", excluded_parts={"run.sh": [drop_id]})
@@ -1049,7 +1072,7 @@ async def test_partial_commit_preserves_file_mode_changes(tmp_path: Path) -> Non
 
     git(repo, "mv", "old.sh", "new.sh")
     (repo / "new.sh").write_text("\n".join(lines) + "\n")
-    os.chmod(repo / "new.sh", 0o755)
+    _may_run(repo, "new.sh")
     diff_files = git_work._parse_unified_diff_bytes(await git_work._canonical_diff_bytes(str(repo), "HEAD"))
     drop_id = git_work._assign_part_ids(diff_files)["new.sh"][1][2]
     await git_work.commit(str(repo), "Executable partial rename", excluded_parts={"new.sh": [drop_id]})
@@ -1114,7 +1137,7 @@ async def test_set_part_included_rejected_while_landing_and_rechecked_before_mer
     monkeypatch.setattr(office.keeper.lander, "_checked", exclude_during_checked)
     main_before = git(office.repo, "rev-parse", "main")
     await office.do(session, "land")
-    work = await office.until(session, lambda w: w.landing is None and w.why == "not_landed", 20)
+    work = await office.until(session, lambda w: w.landing is None and w.why == "not_landed")
     assert work.line == words.part_excluded("main", 1, ["a.txt"])
     assert git(office.repo, "rev-parse", "main") == main_before
 

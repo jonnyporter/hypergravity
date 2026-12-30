@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import subprocess
+import sys
+import time
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -186,18 +189,26 @@ async def without_project(desk: Desk, agent: str = "claude", **more: Any) -> Ses
     return await desk.session(agent, **more)
 
 
+async def is_gone(*folders: Path) -> bool:
+    """Windows keeps the folder of a program until it has ended, which is right after the run."""
+    end = time.monotonic() + (10 if sys.platform == "win32" else 0)
+    while any(folder.exists() for folder in folders) and time.monotonic() < end:
+        await asyncio.sleep(0.05)
+    return not any(folder.exists() for folder in folders)
+
+
 async def test_a_question_leaves_nothing_behind(desk: Desk) -> None:  # noqa: F811
     session = await without_project(desk)
     home = desk.folder.parent
     for words_said in ("hello", "and again"):
         assert await desk.says(session, words_said) == "completed"
         # The program couldn't even have started without it.
-        assert not desk.folder.exists() and not home.exists()
+        assert await is_gone(desk.folder, home)
 
 
 async def test_what_was_made_stays_and_can_be_made_again(desk: Desk) -> None:  # noqa: F811
     session = await without_project(desk, agent_mode="agent")
-    assert await desk.says(session, "hello") == "completed" and not desk.folder.exists()
+    assert await desk.says(session, "hello") == "completed" and await is_gone(desk.folder)
     await desk.runner.handle_user_message(session.id, "write")
     asked = await desk.until(lambda: desk.event("approval_required"), "a question")
     await desk.runner.resolve_approval(asked["approval"]["id"], "approve")
@@ -238,7 +249,7 @@ async def test_agents_know_that_the_folder_is_theirs(desk: Desk) -> None:  # noq
 async def test_a_folder_that_cannot_be_made_is_said(desk: Desk) -> None:  # noqa: F811
     session = await without_project(desk)
     home = desk.folder.parent
-    assert await desk.says(session, "hello") == "completed" and not home.exists()
+    assert await desk.says(session, "hello") == "completed" and await is_gone(home)
     home.write_text("a file where the folders go")
     assert await desk.says(session, "hello") == "error"
     assert (desk.event("error") or {})["message"] == words.NO_OWN_FOLDER

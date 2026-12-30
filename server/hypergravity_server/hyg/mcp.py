@@ -19,10 +19,12 @@ from typing import Any, BinaryIO
 
 import httpx
 
+from .. import platform
 from ..config import get_config_path
+from ..platform.names import here
 from .commands import DONE, FAILED
 from .mac import HygProblem
-from .screen import Screen
+from .screen import Screen, on_interrupt
 
 MCP_JSON_NAME = "mcp.json"
 MCP_TOKEN_NAME = "mcp-token"
@@ -54,7 +56,7 @@ _STREAM_CLOSED = "Connection closed before a response arrived."
 _UNEXPECTED_REPLY = "Hypergravity returned an unexpected response."
 
 # words: draft
-SKILL_TEXT = """\
+SKILL_TEXT = here("""\
 # Hypergravity over MCP
 
 Connect an external coding agent to Hypergravity on this Mac.
@@ -109,7 +111,7 @@ Never put access keys in your setup file or prompts.
 - Only checks chosen by the person can run.
 - Merges never start without approval from the person on Mac or iPhone.
 - Hypergravity’s own child agents can’t use this connection.
-"""
+""")
 
 
 def _is_valid_token(token: str) -> bool:
@@ -409,6 +411,10 @@ async def serve_stdio(
         with contextlib.suppress(NotImplementedError, RuntimeError, ValueError):
             loop.add_signal_handler(sig, on_signal, code)
             installed.append(sig)
+    stop_waiting = None
+    if platform.IS_WINDOWS:
+        with contextlib.suppress(RuntimeError, ValueError):
+            stop_waiting = on_interrupt(loop, lambda: on_signal(130))
 
     async def write_message(payload: dict[str, Any]) -> None:
         nonlocal broken_pipe, exit_code
@@ -567,6 +573,8 @@ async def serve_stdio(
         if not stop_future.done():
             stop_future.set_result(None)
         out_queue.put(None)
+        if stop_waiting:
+            stop_waiting()
         for sig in installed:
             with contextlib.suppress(NotImplementedError, RuntimeError, ValueError):
                 loop.remove_signal_handler(sig)

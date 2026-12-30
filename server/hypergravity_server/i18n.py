@@ -17,6 +17,8 @@ from pathlib import Path
 from string import Formatter
 from typing import Any
 
+from .platform.names import here
+
 LANGUAGES = ("en", "de", "es", "fr", "ja", "ko", "pl", "pt-BR", "ru", "sv", "zh")
 CURRENT_LOCALE = ContextVar("locale", default="en")
 DIRECTORY = Path(__file__).with_name("locales")
@@ -170,13 +172,13 @@ class Phrase(str):
 
 def t(key: str, default: str, /, **values: Any) -> str:
     lang = CURRENT_LOCALE.get()
-    text = _render(default, catalog(lang).get(key) if lang != "en" else None, values)
+    text = _render(here(default), catalog(lang).get(key) if lang != "en" else None, values)
     return Phrase(text, key, values)
 
 
 def tn(key: str, n: int | float, forms: dict[str, str], /, **values: Any) -> str:
     lang = CURRENT_LOCALE.get()
-    default = forms.get("one" if n == 1 else "other", forms["other"])
+    default = here(forms.get("one" if n == 1 else "other", forms["other"]))
     entries = catalog(lang).get(key) if lang != "en" else None
     translated = entries.get(plural(n)) if isinstance(entries, dict) else None
     values.setdefault("n", number(n))
@@ -193,7 +195,7 @@ class Word(str):
     source: str
 
     def __new__(cls, key: str, source: str, *, resolve: bool = False) -> Word:
-        item = super().__new__(cls, t(key, source) if resolve else source)
+        item = super().__new__(cls, t(key, source) if resolve else here(source))
         item.key, item.source = key, source
         return item
 

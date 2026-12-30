@@ -1,6 +1,7 @@
 """The Mac, phone and terminal send the same snapshots for a project merge."""
 
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -110,6 +111,7 @@ def test_hook_decision_reaches_the_waiting_git_route(client: TestClient, tmp_pat
     assert client.patch("/api/project", params={"path": str(root)}, json={"revoke_hooks": [hook.name]}).status_code == 200
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no foreground group. Its console is in test_hyg_console")
 def test_a_confirmation_needs_a_foreground_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
     import os
 

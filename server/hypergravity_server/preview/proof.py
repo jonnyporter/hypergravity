@@ -19,9 +19,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
+from .. import platform
 from ..config import get_db_path
 from ..git_work import TOOL_FOLDERS
 from ..models import ProofSummary
+from ..platform import at
 from ..work import ProofRecord, is_proof_stale
 
 ProofKind = Literal["before", "after", "recording"]
@@ -173,12 +175,12 @@ def _write_private_bytes(dest: Path, data: bytes) -> None:
     )
     tmp_path = Path(tmp_name)
     try:
-        os.fchmod(fd, 0o600)
+        platform.fchmod(fd, 0o600)
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(tmp_path, dest)
+        at.replace(tmp_path, dest)
         os.chmod(dest, 0o600)
     except BaseException:
         tmp_path.unlink(missing_ok=True)
@@ -394,9 +396,8 @@ def read_artifact(
     path = artifact_path(session_id, artifact_id, root=root)
     if path is None:
         return None
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     try:
-        fd = os.open(path, flags)
+        fd = at.open(path, os.O_RDONLY | at.O_NOFOLLOW)
     except FileNotFoundError:
         return None
     with os.fdopen(fd, "rb") as handle:

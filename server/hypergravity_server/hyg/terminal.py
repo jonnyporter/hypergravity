@@ -16,26 +16,29 @@ import select
 import shutil
 import signal
 import sys
-
-try:
-    import termios
-    import tty
-except ImportError:  # pragma: no cover - Windows
-    termios = None  # type: ignore[assignment]
-    tty = None  # type: ignore[assignment]
 from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import quote
 
 from websockets.exceptions import ConnectionClosed, InvalidStatus, WebSocketException
 
+from .. import platform
+
+if not platform.IS_WINDOWS:
+    import termios
+    import tty
+else:
+    termios = None  # type: ignore[assignment]
+    tty = None  # type: ignore[assignment]
+
+from ..platform.names import here
 from . import words as hyg_words
 from .commands import DONE, FAILED, Desk, reviews
 from .mac import KEY_CHANGED, HygProblem
 from .screen import Screen
 from .words import count, plain, short_path
 
-_OLD_HELPER = "Update Hypergravity on your Mac to use this command."
+_OLD_HELPER = here("Update Hypergravity on your Mac to use this command.")
 _DEFAULT_COLS = 80
 _DEFAULT_ROWS = 24
 _MIN_COLS = 1
@@ -274,7 +277,84 @@ async def _safe_send(send_frame: Callable[[dict[str, Any]], Awaitable[None]], fr
         await send_frame(frame)
 
 
+async def _show_output(desk: Desk, ws: Any) -> tuple[bool, int | None]:
+    """Until the shell ends or the connection does. Gives which of them it was, and with what the shell ended."""
+    async for raw in ws:
+        if not isinstance(raw, str):
+            continue
+        try:
+            frame = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(frame, dict):
+            continue
+        kind = frame.get("type")
+        if kind == "output":
+            if (chunk := _decode_output(frame)) is not None:
+                _write_out(desk.screen, chunk)
+        elif kind == "exit":
+            raw_code = frame.get("code")
+            return True, raw_code if isinstance(raw_code, int) and not isinstance(raw_code, bool) else None
+        elif kind == "error":
+            message = plain(str(frame.get("message") or ""), strict=True)
+            if message:
+                desk.screen.err.write(f"\r\n{message}\r\n")
+                desk.screen.err.flush()
+    return False, None
+
+
+async def _attach_console(desk: Desk, ws: Any, *, cols: int, rows: int) -> int:
+    """The same in the console of Windows."""
+    from .console import Keys
+
+    keys = Keys.open()
+    if keys is None:
+        return await _drain_snapshot(desk, ws)
+    loop = asyncio.get_running_loop()
+    # Everything goes one after the other, in the order in which it was typed.
+    waiting: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+
+    def send(frame: dict[str, Any]) -> None:
+        with contextlib.suppress(RuntimeError):
+            loop.call_soon_threadsafe(waiting.put_nowait, frame)
+
+    def on_resize() -> None:
+        now_cols, now_rows = _terminal_size()
+        send({"type": "resize", "cols": now_cols, "rows": now_rows})
+
+    def read() -> None:
+        with contextlib.suppress(EOFError, OSError):
+            while typed := keys.read():
+                send({"type": "input", "data": base64.b64encode(typed.encode("utf-8", "replace")).decode("ascii")})
+
+    async def pump() -> None:
+        while True:
+            await ws.send(json.dumps(await waiting.get()))
+
+    keys.on_resize = on_resize
+    try:
+        with keys.one_by_one(everything=True):
+            send({"type": "resize", "cols": cols, "rows": rows})
+            reading = loop.run_in_executor(None, read)
+            showing, sending = asyncio.create_task(_show_output(desk, ws)), asyncio.create_task(pump())
+            try:
+                await asyncio.wait({showing, sending, reading}, return_when=asyncio.FIRST_COMPLETED)
+                if sending.done() and (problem := sending.exception()):
+                    raise problem
+                saw_exit, code = showing.result() if showing.done() else (False, None)
+                return _exit_code_of(code) if saw_exit else DONE
+            finally:
+                keys.stop()
+                showing.cancel()
+                sending.cancel()
+                await asyncio.gather(showing, sending, reading, return_exceptions=True)
+    finally:
+        keys.close()
+
+
 async def _attach_live(desk: Desk, ws: Any, *, cols: int, rows: int) -> int:
+    if platform.IS_WINDOWS:
+        return await _attach_console(desk, ws, cols=cols, rows=rows)
     fd = sys.stdin.fileno()
     before = termios.tcgetattr(fd)
     awake, wake = os.pipe()
@@ -324,29 +404,7 @@ async def _attach_live(desk: Desk, ws: Any, *, cols: int, rows: int) -> int:
 
     async def pump_ws() -> None:
         nonlocal exit_code, saw_exit
-        async for raw in ws:
-            if not isinstance(raw, str):
-                continue
-            try:
-                frame = json.loads(raw)
-            except ValueError:
-                continue
-            if not isinstance(frame, dict):
-                continue
-            kind = frame.get("type")
-            if kind == "output":
-                if (chunk := _decode_output(frame)) is not None:
-                    _write_out(desk.screen, chunk)
-            elif kind == "exit":
-                saw_exit = True
-                raw_code = frame.get("code")
-                exit_code = raw_code if isinstance(raw_code, int) and not isinstance(raw_code, bool) else None
-                return
-            elif kind == "error":
-                message = plain(str(frame.get("message") or ""), strict=True)
-                if message:
-                    desk.screen.err.write(f"\r\n{message}\r\n")
-                    desk.screen.err.flush()
+        saw_exit, exit_code = await _show_output(desk, ws)
 
     tty.setraw(fd, termios.TCSANOW)
     with contextlib.suppress(NotImplementedError, RuntimeError, ValueError):

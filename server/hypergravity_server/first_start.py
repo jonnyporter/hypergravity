@@ -6,10 +6,12 @@ import asyncio
 import json
 import os
 import stat
+import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
 
@@ -26,11 +28,14 @@ from .localmodels.find import (
     fold_path_part,
     is_guarded_path,
     resolve_links_no_volumes,
+    split_windows,
     strip_data_prefix,
     tcc_roots_for,
     walk_links_no_volumes,
 )
 from .models import SessionSummary
+from .platform import at
+from .own_folders import is_own_home, own_disks, personal
 from .work_keeper import WorkKeeper
 
 FolderKind = Literal["web", "code", "docs", "empty", "other"]
@@ -44,6 +49,15 @@ DEV_ROOT_NAMES = (
     "Sites",
     "Workspace",
     "work",
+)
+
+_IDE_ROOT_NAMES = (
+    "PycharmProjects",
+    "IdeaProjects",
+    "WebstormProjects",
+    "RiderProjects",
+    "AndroidStudioProjects",
+    "StudioProjects",
 )
 
 SUGGESTED_LIMIT = 200
@@ -189,11 +203,16 @@ class _Candidate:
 def _clean_exact(path: str) -> str:
     """Normalizes slashes and `.` segments without collapsing `..` across symlinks."""
     cleaned = collapse_leading_slashes(os.path.expanduser(path))
+    if sys.platform == "win32":
+        top, parts = split_windows(cleaned)
+        return "\\".join([top, *(p for p in parts if p != ".")])
     parts = [p for p in cleaned.split("/") if p and p != "."]
     return "/" + "/".join(parts)
 
 
 def _unfirmlink_path(path: str) -> Path:
+    if sys.platform == "win32":
+        return Path(path)
     parts = [p for p in path.split("/") if p]
     folded = tuple(fold_path_part(p) for p in parts)
     if len(folded) >= 3 and folded[:3] == ("system", "volumes", "data"):
@@ -202,6 +221,8 @@ def _unfirmlink_path(path: str) -> Path:
 
 
 def _volume_name_from_resolved(resolved: str) -> str:
+    if sys.platform != "darwin" and (name := drives.outside(resolved)):
+        return name
     parts = [p for p in resolved.split("/") if p]
     folded = strip_data_prefix(tuple(fold_path_part(p) for p in parts))
     offset = len(parts) - len(folded)
@@ -241,7 +262,7 @@ def _drive_state(path: str) -> tuple[str, bool, bool]:
     if matched is not None:
         key, volume, retry_at = matched
         drive_key = fold_path_part(drive)
-        if drives.connected().get(drive_key) == volume:
+        if drives.volume_of(drive) == volume:
             if time.monotonic() < retry_at:
                 return key, True, False
             return key, False, True
@@ -257,10 +278,27 @@ def _drive_unavailable(path: str, *, consume_retry: bool = True) -> bool:
     if retry_ready and not consume_retry:
         return True
     try:
-        drives.at(f"/Volumes/{volume_key}")
+        drives.at(drives.folder_of(volume_key))
     except OSError:
         return True
     return False
+
+
+def _is_link(entry: os.DirEntry[str]) -> bool:
+    """Also a junction, which is how most people link folders on Windows."""
+    return entry.is_symlink() or entry.is_junction()
+
+
+def _is_guarded(path: str, home: Path) -> bool:
+    """For a folder in one that was already looked at. Only macOS guards some of them."""
+    return sys.platform == "darwin" and is_guarded_path(path, home)
+
+
+def _is_kept_out(path: str, home: Path) -> bool:
+    """Whether nobody may look into what lies in a folder that was already looked at and is no link itself."""
+    if sys.platform != "darwin":
+        return bool(drives.outside(path))
+    return is_guarded_path(path, home) or _drive_unavailable(path, consume_retry=False)
 
 
 def _is_phone(request: Request) -> bool:
@@ -269,8 +307,18 @@ def _is_phone(request: Request) -> bool:
     )
 
 
+@lru_cache(maxsize=4)
+def _real(home: str) -> str:
+    return os.path.realpath(home)
+
+
 def _short_path(path: str, home: Path) -> str:
     home_str = str(home)
+    if sys.platform == "win32":
+        for base in (_real(home_str), home_str):
+            if os.path.normcase(path + "\\").startswith(os.path.normcase(base + "\\")):
+                return plain("~" + path[len(base) :].replace("\\", "/"), strict=True)
+        return plain(path, strict=True)
     home_real = os.path.realpath(home_str)
     for prefix in (home_real, home_str):
         base = prefix.rstrip("/")
@@ -296,9 +344,9 @@ def _parse_iso(stamp: str) -> float:
 
 def _read_small_text(path: str) -> str:
     """Reads a regular non-symlink file up to _MAX_MANIFEST_BYTES without following links."""
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDONLY | at.O_NOFOLLOW
     try:
-        fd = os.open(path, flags)
+        fd = at.open(path, flags)
     except OSError:
         return ""
     try:
@@ -372,7 +420,7 @@ def _parse_gitdir(dot_git_file: str, folder: str) -> str | None:
     raw = first[7:].strip()
     if not raw or "\0" in raw:
         return None
-    return raw if raw.startswith("/") else os.path.join(folder, raw)
+    return raw if os.path.isabs(raw) else os.path.join(folder, raw)
 
 
 def _git_config_is_safe(config_path: str) -> bool:
@@ -467,7 +515,7 @@ def _is_safe_git_entry(
     dev_roots: list[str] | None = None,
 ) -> bool:
     """True only when `.git` and its config avoid TCC folders, volumes, and external worktrees."""
-    if entry.is_symlink():
+    if _is_link(entry):
         return False
     try:
         is_dir = entry.is_dir(follow_symlinks=False)
@@ -510,7 +558,7 @@ def _is_safe_git_entry(
     if not common_raw or "\0" in common_raw:
         return False
     common_path = (
-        common_raw if common_raw.startswith("/") else os.path.join(gitdir_real, common_raw)
+        common_raw if os.path.isabs(common_raw) else os.path.join(gitdir_real, common_raw)
     )
     common_real = _resolve_safe_git_dir(
         common_path, folder, home, is_phone=is_phone, dev_roots=dev_roots
@@ -526,7 +574,7 @@ def _note_dotfile_check(
     *,
     check_scripts: bool,
 ) -> None:
-    if not check_scripts or entry.is_symlink():
+    if not check_scripts or _is_link(entry):
         return
     low = entry.name.lower()
     if low in _CHECK_CONFIG_FILES or low.startswith(_CHECK_CONFIG_PREFIXES):
@@ -627,10 +675,10 @@ def _inspect_folder(
                         info.has_git = True
                         info.has_marker = True
                     continue
-                if check_scripts and name == ".github" and not entry.is_symlink():
+                if check_scripts and name == ".github" and not _is_link(entry):
                     workflows = os.path.join(entry.path, "workflows")
                     try:
-                        if stat.S_ISDIR(os.lstat(workflows).st_mode):
+                        if stat.S_ISDIR(at.lstat(workflows).st_mode):
                             info.has_checks = True
                     except OSError:
                         pass
@@ -640,7 +688,7 @@ def _inspect_folder(
                 if name.startswith("."):
                     _note_dotfile_check(entry, info, check_scripts=check_scripts)
                     continue
-                if entry.is_symlink():
+                if _is_link(entry):
                     continue
                 try:
                     is_dir = entry.is_dir(follow_symlinks=False)
@@ -651,7 +699,7 @@ def _inspect_folder(
                 if mtime > info.mtime:
                     info.mtime = mtime
                 note_entry(name, entry.path, is_dir, is_file, depth=1)
-                if is_dir and name not in _SKIP_DIRS and not is_guarded_path(entry.path, base_home):
+                if is_dir and name not in _SKIP_DIRS and not _is_guarded(entry.path, base_home):
                     assert info.subdirs is not None
                     info.subdirs.append(entry.path)
                     depth2_dirs.append(entry.path)
@@ -675,7 +723,7 @@ def _inspect_folder(
                     if name.startswith("."):
                         _note_dotfile_check(entry, info, check_scripts=check_scripts)
                         continue
-                    if entry.is_symlink():
+                    if _is_link(entry):
                         continue
                     try:
                         is_dir = entry.is_dir(follow_symlinks=False)
@@ -704,12 +752,32 @@ def _inspect_folder(
     return info, truncated
 
 
+def _usual_folders(home: Path) -> list[Path]:
+    """Where projects usually are. On Windows and Linux that is also where Visual Studio, JetBrains and GitHub Desktop
+    put them, in Documents, and on Windows at the top of a disk, which macOS allows nobody."""
+    usual = [home / name for name in DEV_ROOT_NAMES]
+    if sys.platform == "darwin":
+        return usual
+    names = (*DEV_ROOT_NAMES, "dev", "git", "GitHub")
+    documents = personal("Documents", home)
+    usual = [home / "source" / "repos", *(home / name for name in (*names, *_IDE_ROOT_NAMES))]
+    usual += [documents / name for name in names]
+    if is_own_home(home):
+        usual += [top / name for top in own_disks() for name in names]
+    if sys.platform != "win32":
+        # There `Projects` and `projects` are two folders.
+        usual += [folder.with_name(folder.name.lower()) for folder in usual]
+    return usual
+
+
 def _dev_roots(home: Path) -> list[str]:
     roots: list[str] = []
     seen: set[str] = set()
     home_unfirmlinked = _unfirmlink_path(os.path.realpath(str(home)))
-    for name in DEV_ROOT_NAMES:
-        raw = home / name
+    for raw in _usual_folders(home):
+        if sys.platform != "darwin" and not drives.outside(str(raw)) and not os.path.lexists(raw):
+            # Most of them are nowhere, and this is the quickest way to see that.
+            continue
         if is_guarded_path(raw, home) or _drive_unavailable(str(raw), consume_retry=False):
             continue
         try:
@@ -790,13 +858,13 @@ def _cheap_entry_scan(path: str, home: Path, deadline: float) -> tuple[float, li
                     break
                 name = entry.name
                 if name == ".git":
-                    if not entry.is_symlink() and (
+                    if not _is_link(entry) and (
                         entry.is_dir(follow_symlinks=False) or entry.is_file(follow_symlinks=False)
                     ):
                         has_git = True
                         has_marker = True
                     continue
-                if name in _IGNORED_ENTRIES or name.startswith(".") or entry.is_symlink():
+                if name in _IGNORED_ENTRIES or name.startswith(".") or _is_link(entry):
                     continue
                 try:
                     is_dir = entry.is_dir(follow_symlinks=False)
@@ -810,7 +878,7 @@ def _cheap_entry_scan(path: str, home: Path, deadline: float) -> tuple[float, li
                 if is_dir:
                     if low in _TEST_DIRS or low.endswith((".xcodeproj", ".xcworkspace")):
                         has_marker = True
-                    if name not in _SKIP_DIRS and not is_guarded_path(entry.path, home):
+                    if name not in _SKIP_DIRS and not _is_guarded(entry.path, home):
                         subdirs.append(entry.path)
                 elif is_file:
                     direct_files += 1
@@ -957,7 +1025,7 @@ def _collect_candidates(
                         break
                     if entry.name.startswith(".") or entry.name in _SKIP_DIRS:
                         continue
-                    if entry.is_symlink():
+                    if _is_link(entry):
                         continue
                     try:
                         if not entry.is_dir(follow_symlinks=False):
@@ -965,7 +1033,7 @@ def _collect_candidates(
                     except OSError:
                         continue
                     child = entry.path
-                    if is_guarded_path(child, home) or _drive_unavailable(child, consume_retry=False):
+                    if _is_kept_out(child, home):
                         continue
                     mtime, container_subs, part_cut = _cheap_entry_scan(child, home, deadline)
                     truncated = truncated or part_cut
@@ -974,7 +1042,7 @@ def _collect_candidates(
                             if time.monotonic() >= deadline:
                                 truncated = True
                                 break
-                            if is_guarded_path(sub, home) or _drive_unavailable(sub, consume_retry=False):
+                            if _is_kept_out(sub, home):
                                 continue
                             if sub in seen or sub in seen_recent:
                                 continue
@@ -1084,7 +1152,7 @@ def _is_under_dev_roots(target_real: str, dev_roots_real: list[str]) -> bool:
 def _safe_realpath_and_isdir(path: str, *, volume_key: str = "") -> tuple[str, bool]:
     """Resolves a path and checks isdir, guarding /Volumes/* with drives.watch."""
     drive = volume_key or _volume_name(path)
-    watch_path = f"/Volumes/{drive}" if drive else ""
+    watch_path = drives.folder_of(drive) if drive else ""
 
     def check() -> tuple[str, bool]:
         if watch_path:
@@ -1093,7 +1161,7 @@ def _safe_realpath_and_isdir(path: str, *, volume_key: str = "") -> tuple[str, b
         if watch_path:
             resolved_drive = _volume_name_from_resolved(resolved)
             if resolved_drive and fold_path_part(resolved_drive) != fold_path_part(drive):
-                drives.at(f"/Volumes/{resolved_drive}")
+                drives.at(drives.folder_of(resolved_drive))
         return resolved, os.path.isdir(resolved)
 
     if watch_path:
@@ -1175,7 +1243,7 @@ def _resolve_for_starters(
                         r_key, r_unavailable, _ = _drive_state(root)
                         if r_unavailable:
                             continue
-                        watch_root = f"/Volumes/{r_key or root_vol}"
+                        watch_root = drives.folder_of(r_key or root_vol)
                         try:
                             root_real = drives.watch(
                                 lambda r=root, w=watch_root: (drives.at(w), os.path.realpath(r))[1],
@@ -1349,7 +1417,7 @@ def register_first_start_routes(app: FastAPI, require_auth: Callable[..., Any]) 
 
         def inspect() -> tuple[_Inspection, bool]:
             if target_vol:
-                drives.at(f"/Volumes/{target_vol}")
+                drives.at(drives.folder_of(target_vol))
             return _inspect_folder(
                 target,
                 deadline=deadline,
@@ -1361,7 +1429,7 @@ def register_first_start_routes(app: FastAPI, require_auth: Callable[..., Any]) 
 
         try:
             info, truncated = await asyncio.to_thread(
-                lambda: drives.watch(inspect, path=f"/Volumes/{target_vol}") if target_vol else inspect()
+                lambda: drives.watch(inspect, path=drives.folder_of(target_vol)) if target_vol else inspect()
             )
         except drives.DriveSilent:
             return {

@@ -28,6 +28,22 @@ APP = "Hypergravity Hands.app"
 _MOST_ENDS = 3
 _PAUSE_SECONDS = 60.0
 _SURROUNDINGS = ("HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "__CF_USER_TEXT_ENCODING")
+if sys.platform == "win32":
+    # Without the first of them not even a socket opens.
+    _SURROUNDINGS = (
+        "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "USERPROFILE", "USERNAME", "USERDOMAIN", "LOCALAPPDATA", "APPDATA",
+        "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "TEMP", "TMP", "PATHEXT",
+    )  # fmt: skip
+elif sys.platform != "darwin":
+    # Where the screen of the person is, and the way to its windows.
+    _SURROUNDINGS += ("DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "DBUS_SESSION_BUS_ADDRESS")  # fmt: skip
+
+
+def _path() -> str:
+    if sys.platform != "win32":
+        return "/usr/bin:/bin"
+    root = os.environ.get("SYSTEMROOT", r"C:\Windows")
+    return rf"{root}\System32;{root}"
 
 
 class HandsProblem(RuntimeError):
@@ -50,14 +66,25 @@ class HandsGone(HandsProblem):
 
 
 def find_hands() -> Path | None:
-    """In the app that holds the helper, or explicitly chosen via HYPERGRAVITY_HANDS."""
+    """In the app that holds the helper, or explicitly chosen via HYPERGRAVITY_HANDS.
+
+    Only macOS ties its permissions to the app around the hands. Elsewhere the newest one that was built in the checkout works too.
+    """
     chosen = os.environ.get("HYPERGRAVITY_HANDS")
     if chosen is not None:
         return Path(chosen) if Path(chosen).is_file() else None
     inside = Path(sys.executable).parents
     if len(inside) > 3 and (packed := inside[3] / "Helpers" / APP / "Contents" / "MacOS" / NAME).is_file():
         return packed
-    return None
+    if sys.platform == "darwin":
+        return None
+    name = f"{NAME}.exe" if sys.platform == "win32" else NAME
+    for folder in inside[:4]:
+        if (beside := folder / name).is_file():
+            return beside
+    built = Path(__file__).resolve().parents[3] / "hands" / "rust" / "target"
+    found = [path for place in ("release", "debug") if (path := built / place / name).is_file()]
+    return max(found, key=lambda path: path.stat().st_mtime, default=None)
 
 
 class Hands:
@@ -214,7 +241,7 @@ class Hands:
             env = {name: os.environ[name] for name in _SURROUNDINGS if name in os.environ}
             try:
                 process = await AgentProcess.start(
-                    [str(self._program), *self._arguments], cwd="/", env={**env, "PATH": "/usr/bin:/bin"}
+                    [str(self._program), *self._arguments], cwd=self._program.anchor or "/", env={**env, "PATH": _path()}
                 )
             except AgentProblem as exc:
                 self._ends.append(time.monotonic())

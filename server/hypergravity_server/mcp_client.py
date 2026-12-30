@@ -11,6 +11,7 @@ import os
 import re
 import socket
 import subprocess
+import sys
 import time
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
@@ -22,9 +23,12 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
 
+from .platform.tls import trusted
 from . import __version__
 from .files.env import is_risky
 from .lifecycle import CommandRegistry
+from .platform.names import here
+from .starting import newest_path, own_group, startable, system_reason
 from .tools import MAX_OUTPUT_CHARS, _terminate_process_group, truncate_output, without_secrets
 
 MCP_PROTOCOL_VERSION = "2025-06-18"
@@ -250,9 +254,10 @@ def make_http_client(
 ) -> httpx.AsyncClient:
     """Create an httpx client that rejects cookies and disables cross-request keep-alive pooling."""
     limits = httpx.Limits(max_keepalive_connections=0)
-    inner = transport if transport is not None else httpx.AsyncHTTPTransport(trust_env=False, limits=limits)
+    inner = transport if transport is not None else httpx.AsyncHTTPTransport(verify=trusted(), trust_env=False, limits=limits)
     return httpx.AsyncClient(
         transport=_NoCookieTransport(inner),
+        verify=trusted(),
         trust_env=False,
         follow_redirects=False,
         timeout=httpx.Timeout(timeout),
@@ -281,7 +286,7 @@ def _check_ip(raw_ip: str, *, allow_loopback: bool) -> ipaddress.IPv4Address | i
     if addr.is_loopback:
         if allow_loopback:
             return addr
-        raise McpSsrfError("Addresses on this Mac aren’t allowed here.")  # words: draft
+        raise McpSsrfError(here("Addresses on this Mac aren’t allowed here."))  # words: draft
     if (
         addr.is_private
         or addr.is_link_local
@@ -356,7 +361,7 @@ async def validate_outbound_url(
         checked_ips = [_check_ip(host, allow_loopback=allow_loopback)]
     else:
         if host == "localhost" and not allow_loopback:
-            raise McpSsrfError("Addresses on this Mac aren’t allowed here.")  # words: draft
+            raise McpSsrfError(here("Addresses on this Mac aren’t allowed here."))  # words: draft
         raw_ips = await _resolve_host(host, resolved_port, resolver)
         checked_ips = [_check_ip(raw_ip, allow_loopback=allow_loopback) for raw_ip in raw_ips]
 
@@ -601,7 +606,30 @@ def _rpc_error(message: dict[str, Any], scrubber: Scrubber | None) -> McpError:
     return McpError(f"MCP server error: {cleaned}." if cleaned else "The MCP server returned an error.")  # words: draft
 
 
+def _rss_on_windows(pid: int) -> int | None:
+    import ctypes
+    from ctypes import wintypes
+
+    class Counters(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("faults", wintypes.DWORD), *((f"size{n}", ctypes.c_size_t) for n in range(8))]
+
+    system = ctypes.WinDLL("kernel32")
+    system.OpenProcess.restype = wintypes.HANDLE
+    system.K32GetProcessMemoryInfo.argtypes = (wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD)
+    system.CloseHandle.argtypes = (wintypes.HANDLE,)
+    if not (process := system.OpenProcess(0x1000, False, pid)):
+        return None
+    try:
+        counters = Counters(cb=ctypes.sizeof(Counters))
+        # The second size is what it has in memory now. The first is the most it ever had.
+        return counters.size1 if system.K32GetProcessMemoryInfo(process, ctypes.byref(counters), counters.cb) else None
+    finally:
+        system.CloseHandle(process)
+
+
 def _read_rss_bytes(pid: int) -> int | None:
+    if sys.platform == "win32":
+        return _rss_on_windows(pid)
     try:
         proc = subprocess.run(
             ["/bin/ps", "-o", "rss=", "-p", str(pid)],
@@ -678,7 +706,7 @@ class StdioMcpClient:
         for key in self._extra_env:
             if is_risky(key):
                 raise McpError(f"Environment key {key} isn’t allowed.")  # words: draft
-        source = os.environ if self._base_env is None else self._base_env
+        source = {**os.environ, "PATH": newest_path()} if self._base_env is None else self._base_env
         return {**without_secrets(source), **self._extra_env}
 
     async def connect(self) -> dict[str, Any]:
@@ -734,19 +762,18 @@ class StdioMcpClient:
         self._idle_stopped = False
         try:
             proc = await asyncio.create_subprocess_exec(
-                self.command,
-                *self.args,
+                *startable([self.command, *self.args], env.get("PATH", "")),
                 cwd=self._cwd,
                 env=env,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 limit=MAX_STDIO_LINE_BYTES,
-                start_new_session=True,
+                **own_group(),
             )
         except OSError as exc:
             self.state = "failed"
-            detail = sanitize_error(exc.strerror or str(exc), self._scrub)
+            detail = sanitize_error(system_reason(exc), self._scrub)
             self.last_error = f"Couldn’t start the MCP server: {detail}."  # words: draft
             raise McpError(self.last_error) from exc
         self._proc = proc

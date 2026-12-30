@@ -1,12 +1,12 @@
 """What ends early on the other side is no fault of the helper: a program that doesn't read, an app that has gone."""
 
 import asyncio
+import sys
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
-import uvloop
 from fastapi import WebSocket
 from fastapi.testclient import TestClient
 
@@ -15,6 +15,14 @@ from hypergravity_server.callers import Callers
 from hypergravity_server.config import ServerConfig
 from hypergravity_server.files import api as files_api
 from hypergravity_server.main import create_app
+
+if sys.platform == "win32":  # The loop that the helper has there.
+    new_event_loop = asyncio.ProactorEventLoop
+    CAT = [sys.executable, "-c", "import shutil, sys; shutil.copyfileobj(sys.stdin.buffer, sys.stdout.buffer)"]
+else:
+    from uvloop import new_event_loop
+
+    CAT = ["/bin/cat"]
 
 
 def test_a_program_that_ends_before_it_reads_is_no_fault(tmp_path: Path) -> None:
@@ -31,14 +39,14 @@ def test_a_program_that_ends_before_it_reads_is_no_fault(tmp_path: Path) -> None
             codes.add(process.returncode or 0)
         return codes
 
-    with asyncio.Runner(loop_factory=uvloop.new_event_loop) as runner:
+    with asyncio.Runner(loop_factory=new_event_loop) as runner:
         assert runner.run(ask_often()) == {128}
 
 
 def test_everything_that_is_given_is_read(tmp_path: Path) -> None:
     text = "one line\n" * 50_000
-    with asyncio.Runner(loop_factory=uvloop.new_event_loop) as runner:
-        code, out, err = runner.run(git_run.run(["/bin/cat"], tmp_path, given=text))
+    with asyncio.Runner(loop_factory=new_event_loop) as runner:
+        code, out, err = runner.run(git_run.run(CAT, tmp_path, given=text))
     assert (code, out, err) == (0, text, "")
 
 

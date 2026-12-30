@@ -34,6 +34,21 @@ xcuserdata/
 relay/node_modules/
 relay/.wrangler/
 
+# Windows Desktop (Tauri 2 + Vite)
+windows/node_modules/
+windows/dist/
+windows/src-tauri/target/
+windows/src-tauri/gen/
+windows/src-tauri/pack/
+windows/pack/out/
+windows/src/generated/
+
+# Native Inference Engines (build artifacts)
+engines/perigee-hip/bin/
+engines/perigee-hip/*.obj
+engines/perigee-hip/*.pdb
+engines/perigee-hip/*.exe
+
 /vendor/*
 !/vendor/README.md
 !/vendor/get.sh

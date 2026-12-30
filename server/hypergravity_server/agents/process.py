@@ -10,12 +10,16 @@ import signal
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
+from .. import platform
 from ..files.hiding import without_secrets
 from ..lifecycle import CommandRegistry
+from ..starting import end_those, own_group, runs_under, startable, system_reason
 from ..words import clean_error, program_failed, strip_escapes
 
 # One line can hold a whole file, or a picture.
 _LONGEST_LINE = 64 * 1024 * 1024
+# What Windows says when there is no folder to start something in.
+_NO_SUCH_FOLDER = 267
 
 
 class AgentProblem(RuntimeError):
@@ -33,21 +37,18 @@ class SessionGone(Exception):
 async def run(argv: list[str], env: dict[str, str], limit: float = 20, *, cwd: str | None = None) -> tuple[int, str, str]:
     """For a program that says something and ends: its number, what it said, and its problems."""
     process = await asyncio.create_subprocess_exec(
-        *argv,
+        *startable(argv, env.get("PATH", "")),
         cwd=cwd,
         env=env,
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
-        start_new_session=True,
+        **own_group(),
     )
     try:
         out, err = await asyncio.wait_for(process.communicate(), limit)
     except BaseException:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except OSError:
-            pass
+        platform.signal_process_group(process.pid, force=True)
         await process.wait()
         raise
     return process.returncode or 0, *(text.decode("utf-8", "replace").strip() for text in (out, err))
@@ -65,19 +66,20 @@ class AgentProcess:
     async def start(cls, argv: list[str], *, cwd: str, env: dict[str, str]) -> AgentProcess:
         try:
             process = await asyncio.create_subprocess_exec(
-                *argv,
+                *startable(argv, env.get("PATH", "")),
                 cwd=cwd,
                 env=env,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 limit=_LONGEST_LINE,
-                start_new_session=True,
+                **own_group(),
             )
         except OSError as exc:
-            if exc.errno == errno.ENOENT and cwd and not os.path.isdir(cwd) and os.path.isfile(argv[0]):
+            is_folder = exc.errno == errno.ENOENT or getattr(exc, "winerror", None) == _NO_SUCH_FOLDER
+            if is_folder and cwd and not os.path.isdir(cwd) and os.path.isfile(argv[0]):
                 raise AgentProblem(f"The folder {cwd} doesn’t exist.") from exc
-            raise AgentProblem(f"{argv[0]} couldn’t start: {exc.strerror}.") from exc
+            raise AgentProblem(f"{argv[0]} couldn’t start: {system_reason(exc)}.") from exc
         # So that the next helper can end it if this one crashes.
         child = cls(process)
         registered = asyncio.create_task(asyncio.to_thread(CommandRegistry.shared().started, process.pid))
@@ -136,15 +138,21 @@ class AgentProcess:
                 return message
         return None
 
-    def interrupt(self) -> None:
-        if self.is_running:
+    def interrupt(self, *, in_its_words: dict[str, Any]) -> None:
+        """What Ctrl-C does. Windows cannot send that to one program alone, so there it is told on its own channel."""
+        if not self.is_running:
+            return
+        if not platform.IS_WINDOWS:
             self._process.send_signal(signal.SIGINT)
+        elif (stdin := self._process.stdin) is not None and not stdin.is_closing():
+            stdin.write(json.dumps(in_its_words).encode("utf-8") + b"\n")
 
     async def stop(self, *, patience: float = 3.0) -> None:
         """Lets it end by itself first, then ends it and everything it started."""
+        under = await asyncio.to_thread(runs_under, self._process.pid) if platform.IS_WINDOWS else {}
         if self._process.stdin is not None and not self._process.stdin.is_closing():
             self._process.stdin.close()
-        for number in (None, signal.SIGTERM, signal.SIGKILL):
+        for number in (None, signal.SIGTERM, platform.SIGKILL):
             if number is not None:
                 self._signal_group(number)
             try:
@@ -154,15 +162,13 @@ class AgentProcess:
                 continue
         # What it started may still run, a server for instance.
         self._signal_group(signal.SIGTERM)
+        end_those(under)
         await asyncio.to_thread(CommandRegistry.shared().finished, self._process.pid)
         self._error_task.cancel()
         await asyncio.gather(self._error_task, return_exceptions=True)
 
-    def _signal_group(self, number: signal.Signals) -> None:
-        try:
-            os.killpg(self._process.pid, number)
-        except (ProcessLookupError, PermissionError):
-            pass
+    def _signal_group(self, number: int) -> None:
+        platform.signal_process_group(self._process.pid, number, force=(number == platform.SIGKILL))
 
 
 Handler = Callable[[str, dict[str, Any]], Awaitable[Any]]

@@ -27,6 +27,7 @@ from .files.hiding import Values, without_secrets
 from .git_work import is_our_copy, project_of
 from .local_api import require_this_mac
 from .models import SessionSummary
+from .platform.desktop import shell_for_scripts
 from .project_config import (
     ConfigConflict,
     ProjectAction,
@@ -39,6 +40,7 @@ from .project_config import (
 )
 from .projects import Projects
 from .rights import allow, writable_session
+from .starting import own_group
 from .terminal_api import has_terminal_access, require_terminal_access
 from .tools import without_secrets as without_secret_env
 from .work_projects import UNVERIFIED_STARTED_PREFIX, Program, matches_launch
@@ -204,14 +206,14 @@ def _hash_matches(actual: str, expected: str) -> bool:
 
 def _spawn_detached(command: str, cwd: str, env: dict[str, str]) -> subprocess.Popen[bytes]:
     return subprocess.Popen(
-        ["/bin/sh", "-c", command],
+        shell_for_scripts(command, environ=env),
         cwd=cwd,
         env=env,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         close_fds=True,
-        start_new_session=True,
+        **own_group(),
     )
 
 

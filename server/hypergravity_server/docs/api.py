@@ -18,7 +18,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from .. import words
+from .. import platform, words
 from ..agent import _ToolCallBlocked, _visible_to_project
 from ..channel import ReadInterrupted
 from ..files.api import place_for
@@ -150,7 +150,7 @@ class _OpenedRawFile:
         data: bytes | None = None
         is_closed = False
         try:
-            data = os.pread(fd, size, offset)
+            data = platform.pread(fd, size, offset)
         finally:
             fd_to_close = -1
             with self._lock:

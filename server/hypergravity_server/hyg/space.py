@@ -10,13 +10,14 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+from ..platform.names import here
 from . import words as hyg_words
 from .commands import DONE, FAILED, Desk, reviews
 from .mac import HygProblem
 from .screen import Screen
 from .words import count, gigabytes, plain
 
-_OLD_HELPER = "Update Hypergravity on your Mac to use this command."
+_OLD_HELPER = here("Update Hypergravity on your Mac to use this command.")
 _TOP_FOLDERS = 10
 _CLEAR_BATCH_SIZE = 1000
 _SPACE_TIMEOUT_SECONDS = 120.0

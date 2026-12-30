@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import signal
 import sys
 import uuid
 from pathlib import Path
@@ -69,6 +68,13 @@ def targets(repos: list[RepoRecord]) -> dict[str, str]:
     return {r.id: git(Path(r.path), "rev-parse", "main") for r in repos}
 
 
+def _executable(folder: str, sign: str) -> None:
+    if sys.platform == "win32":  # Files have no such right there, and Git only keeps it in its index.
+        git(Path(folder), "update-index", f"--chmod={sign}", "a.txt")
+    else:
+        Path(folder, "a.txt").chmod(0o755 if sign == "+x" else 0o644)
+
+
 async def test_rollback_checks_disk_index_and_tip_before_any_write(office: Office, tmp_path: Path) -> None:
     keeper = office.keeper
     session, repos = await group(keeper, tmp_path / "pool")
@@ -97,10 +103,10 @@ async def test_rollback_checks_disk_index_and_tip_before_any_write(office: Offic
         await keeper.multi.undo(session, j.landing_id, merged, False)
     assert targets(repos) == merged and text.read_text() == "mine"
     text.write_bytes(original)
-    text.chmod(0o755)
+    _executable(app.path, "+x")
     with pytest.raises(GitProblem):
         await keeper.multi.undo(session, j.landing_id, merged, False)
-    text.chmod(0o644)
+    _executable(app.path, "-x")
     unrelated = Path(api.path, "b.txt")
     unrelated.write_text("my staged work")
     git(Path(api.path), "add", "b.txt")
@@ -177,6 +183,9 @@ async def test_same_pair_at_once_and_undo_refuses_a_later_commit(office: Office,
     assert targets(a) == after
 
 
+_KILL = 9  # On Windows any number ends a program at once, and is what it ends with.
+
+
 async def die_at(db_file: str, sid: str, stop: str) -> None:
     db = Database(db_file)
     await db.init()
@@ -189,7 +198,7 @@ async def die_at(db_file: str, sid: str, stop: str) -> None:
 
     def hit(name: str) -> None:
         if stop == name:
-            os.kill(os.getpid(), signal.SIGKILL)
+            os.kill(os.getpid(), _KILL)
 
     async def saving(j: Journal, phase: Any) -> None:
         await save(j, phase)
@@ -226,7 +235,7 @@ async def test_killed_helper_never_replays_a_write(office: Office, tmp_path: Pat
         str(Path(__file__).parent), str(k._db.db_path), session.id, stop,
     )
     try:
-        assert await helper.wait() == -signal.SIGKILL
+        assert await helper.wait() == (-_KILL if sys.platform != "win32" else _KILL)
     finally:
         if helper.returncode is None:
             helper.kill()

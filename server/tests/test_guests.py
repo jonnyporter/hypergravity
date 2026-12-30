@@ -1523,9 +1523,11 @@ async def test_startup_purge_revokes_concurrently_without_blocking_startup(
         return True
 
     monkeypatch.setattr(Relay, "revoke_guest_proof", stalled_revoke)
+    # A start that waited for them would take as long as this, and a slow computer needs far less.
+    monkeypatch.setattr(guests_module, "_STARTUP_REVOKE_TIMEOUT", 60)
     t0 = time.monotonic()
     async with _running_helper(tmp_path, relay_url="http://127.0.0.1:9", db_path=db_path, config=cfg) as (app, mac, _):
-        assert time.monotonic() - t0 < 1.0
+        assert time.monotonic() - t0 < 30
         assert (await mac.get("/api/guests")).status_code == 200
         assert app.state.guests._startup_revoke_tasks
         gate.set()

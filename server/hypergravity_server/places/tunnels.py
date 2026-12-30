@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
-import os
 import signal
 import socket
 import uuid
@@ -20,9 +19,10 @@ from typing import Any
 
 from fastapi import WebSocket, WebSocketDisconnect
 
-from .. import words
+from .. import platform, words
 from ..db import utc_now
 from ..lifecycle import CommandRegistry
+from ..starting import own_group, startable
 from .client import MacChannelError
 from .registry import THIS_MAC_ID, PlaceRegistry
 from .ssh import SSH_BINARY, classify_ssh_error, ssh_env, validate_host
@@ -103,9 +103,8 @@ def _pick_free_local_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def _kill_group(pid: int, sig: signal.Signals) -> None:
-    with suppress(ProcessLookupError, PermissionError, OSError):
-        os.killpg(pid, sig)
+def _kill_group(pid: int, sig: int) -> None:
+    platform.signal_process_group(pid, sig, force=(sig == platform.SIGKILL))
 
 
 def _track_task(task: asyncio.Task[None]) -> None:
@@ -297,7 +296,7 @@ class TunnelManager:
                 if wait_task is not None and not wait_task.done():
                     wait_task.cancel()
                 if tunnel.process is not None and tunnel.process.returncode is None:
-                    _kill_group(tunnel.process.pid, signal.SIGKILL)
+                    _kill_group(tunnel.process.pid, platform.SIGKILL)
                 cleanup = asyncio.create_task(self._shutdown_tunnel(tunnel))
                 _track_task(cleanup)
             raise
@@ -388,12 +387,12 @@ class TunnelManager:
         )
         try:
             process = await asyncio.create_subprocess_exec(
-                *argv,
+                *startable(argv, ssh_env()["PATH"]),
                 env=ssh_env(),
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.PIPE,
-                start_new_session=True,
+                **own_group(),
             )
         except OSError as exc:
             raise TunnelError(502, words.tunnel_unreachable(remote_port, place_name)) from exc
@@ -480,7 +479,7 @@ class TunnelManager:
         finally:
             if not handed_off:
                 if process.returncode is None:
-                    _kill_group(process.pid, signal.SIGKILL)
+                    _kill_group(process.pid, platform.SIGKILL)
                     with suppress(BaseException):
                         await asyncio.shield(process.wait())
                 _finish_ssh_registration(register_task, process.pid)
@@ -533,14 +532,14 @@ class TunnelManager:
             tunnel.watch_task = None
         if tunnel.process is not None:
             proc = tunnel.process
-            for sig in (signal.SIGTERM, signal.SIGKILL):
+            for sig in (signal.SIGTERM, platform.SIGKILL):
                 if proc.returncode is not None:
                     break
                 _kill_group(proc.pid, sig)
                 with suppress(TimeoutError):
                     await asyncio.wait_for(proc.wait(), timeout=1.5)
             if proc.returncode is None:
-                _kill_group(proc.pid, signal.SIGKILL)
+                _kill_group(proc.pid, platform.SIGKILL)
             _finish_ssh_registration(tunnel.register_task, proc.pid)
             tunnel.register_task = None
         if tunnel.stderr_task is not None:

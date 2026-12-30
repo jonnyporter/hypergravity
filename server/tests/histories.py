@@ -15,6 +15,7 @@ import subprocess
 import sys
 import sysconfig
 import tempfile
+import threading
 import time
 import traceback
 from collections import Counter, defaultdict
@@ -28,6 +29,7 @@ from unittest.mock import patch
 
 from hypergravity_server.origins import Origin, Origins
 from hypergravity_server.origins.history import Reader, head_of
+from hypergravity_server.origins.patience import at_most
 
 
 class Notes(Origins):
@@ -248,7 +250,7 @@ class World:
                 place.unlink()
             else:
                 place.parent.mkdir(parents=True, exist_ok=True)
-                place.write_text(after)
+                place.write_text(after, newline="\n")  # What the notes are told, also on Windows.
             told.append((path, before, after))
         self.now[folder] = tree
         return told
@@ -521,7 +523,7 @@ class World:
             place = folder / path
             if not place.exists() or place.read_text(errors="replace") != file.text:
                 place.parent.mkdir(parents=True, exist_ok=True)
-                place.write_text(file.text)
+                place.write_text(file.text, newline="\n")
         self.now[folder] = tree
 
     def is_clean(self, folder: Path) -> bool:
@@ -959,6 +961,11 @@ def tried(seed: int, length: int) -> tuple[int, tuple[Score, Score] | str]:
 def limited(seconds: float) -> Iterator[None]:
     """Stops what takes more time of the processor than this, also a loop that never ends."""
 
+    if not hasattr(signal, "SIGPROF"):
+        with at_most(3 * seconds):  # The seconds are those of a fast Mac.
+            yield
+        return
+
     def stop(*_: object) -> None:
         raise TimeoutError(f"more than {seconds} seconds")
 
@@ -973,14 +980,23 @@ def limited(seconds: float) -> Iterator[None]:
 
 # One history takes half a second. A whole run stops after a minute, and its processes with it, whatever happens.
 _SECONDS = 8
-_WHOLE_RUN = 55
+_WHOLE_RUN = 300 if sys.platform == "win32" else 55  # Windows takes many times as long to start a git.
+
+
+def _end_after(seconds: int) -> None:
+    if hasattr(signal, "alarm"):
+        signal.alarm(seconds)
+        return
+    end = threading.Timer(seconds, os._exit, (1,))
+    end.daemon = True
+    end.start()
 
 
 def many(first: int, count: int, length: int = 40) -> tuple[Score, Score, list[str]]:
     """Read bit by bit, read at once, and what went wrong with a whole history."""
     bits, whole, broken = Score(), Score(), []
     until = time.monotonic() + _WHOLE_RUN
-    with multiprocessing.get_context("spawn").Pool(4, signal.alarm, (_WHOLE_RUN + 5,)) as pool:
+    with multiprocessing.get_context("spawn").Pool(4, _end_after, (_WHOLE_RUN + 5,)) as pool:
         results = pool.imap_unordered(partial(tried, length=length), range(first, first + count))
         for done in range(count):
             try:

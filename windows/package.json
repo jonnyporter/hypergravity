@@ -1,0 +1,37 @@
+{
+  "name": "hypergravity-windows",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import ./tests/resolve.mjs --test \"tests/*.test.ts\"",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "book": "vite --config vite.book.config.ts",
+    "pack": "node pack/pack.mjs",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.5.0",
+    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/xterm": "^5.5.0",
+    "lucide-react": "^0.511.0",
+    "qrcode": "^1.5.4",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.5.0",
+    "@types/qrcode": "^1.5.5",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^4.4.1",
+    "@webgpu/types": "^0.1.74",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
+}

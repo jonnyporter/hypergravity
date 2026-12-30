@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from .. import platform
 from . import words
 from .looks import cut
 
@@ -63,7 +64,7 @@ class WorkList:
         return {"items": self.items, "counts": self.counts(), "words": self.in_words()}
 
     def _save(self) -> None:
-        self._file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        platform.create_private_dir(self._file.parent)
         number = os.open(self._file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(number, "w", encoding="utf-8") as file:
             json.dump(self.items, file, ensure_ascii=False)

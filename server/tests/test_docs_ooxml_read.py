@@ -234,7 +234,10 @@ def test_zip_rejects_paths_symlinks_duplicates_and_encryption(tmp_path: Path) ->
     for bad_name in ("../evil.xml", "/abs.xml", "dir\\evil.xml", "./x.xml"):
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as zf:
-            zf.writestr(bad_name, b"<x/>")
+            named = zipfile.ZipInfo(bad_name)
+            # Python writes "/" for every backslash on Windows. Others do not.
+            named.filename = bad_name
+            zf.writestr(named, b"<x/>")
         with pytest.raises(OOXMLSafeError) as exc:
             open_safe_zip(io.BytesIO(buf.getvalue()))
         assert exc.value.reason == "path"

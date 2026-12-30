@@ -9,8 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
-import shlex
 import time
 from collections.abc import Callable, Coroutine
 from contextlib import suppress
@@ -25,6 +23,7 @@ from ..db import AgentAccount, AgentAcp, AgentEndpoint, Database
 from .acp import AcpAgent
 from .adapters import ADAPTERS
 from . import updates
+from ..starting import can_start
 from .checks import (
     AGENT_NAMES,
     AgentInfo,
@@ -46,11 +45,11 @@ from .process import AgentProblem
 from .programs import (
     Place,
     account_env_for,
-    env_prefix,
     find_old_app,
     find_places,
     forget_search_path,
     has_agents_override,
+    line_for_terminal,
     marks_of,
     path_marks,
     search_path,
@@ -566,7 +565,7 @@ class AgentCatalog:
                 began = time.monotonic()
                 env = self._env_for(known, path)
                 marks = path_marks(program_path)
-                if Path(program_path).is_file() and os.access(program_path, os.X_OK):
+                if can_start(program_path):
                     place: Place | None = Place(program_path)
                     info = await check(
                         id,
@@ -788,9 +787,7 @@ class AgentCatalog:
             raise AgentProblem(words.already_signed_in(info.name))
         if known.place is None or info.state != "signed_out" or not info.sign_in_asks:
             raise AgentProblem(info.detail or words.does_not_answer(info.name))
-        command = shlex.join([known.place.program, *SIGN_IN[info.parent_id or id]])
-        if known.account_env:
-            command = f"{env_prefix(known.account_env)} {command}"
+        command = line_for_terminal([known.place.program, *SIGN_IN[info.parent_id or id]], known.account_env)
         return info.name, command, await search_path()
 
     async def stop_signing_in(self, id: str) -> AgentInfo:
@@ -844,7 +841,7 @@ class AgentCatalog:
             raise AgentProblem(words.AGENT_NOT_AVAILABLE)
         program, env = current.place.program, self._env_for(current, path)
         spec = ADAPTERS.get(current.info.parent_id or id)
-        if not (os.path.isfile(program) and os.access(program, os.X_OK)):
+        if not can_start(program):
             # Desktop apps such as Claude swap their bundled binary slot at runtime; re-discover instead of reusing a dead path.
             fresh = find_places(spec.program, path) if spec is not None else []
             if fresh:

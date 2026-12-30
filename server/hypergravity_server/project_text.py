@@ -13,14 +13,16 @@ import stat
 import time
 import unicodedata
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Literal
 
-from . import git_run
+from . import git_run, platform
 from .files import disk
 from .files.hiding import EXAMPLE_WORDS, looks_secret
-from .files.spots import Refused, Spot, held, parts_of, true_folder
+from .files.spots import Refused, Spot, held, parts_of, relative, true_folder
 from .git_work import TOOL_FOLDERS
+from .platform import at, is_elsewhere
 
 FILES_BEGIN = "<project_files>"
 FILES_END = "</project_files>"
@@ -42,6 +44,7 @@ _MAX_FILES = 2_000
 _MAX_BYTES = 20 * 1024 * 1024
 _MAX_READ_SECONDS = 10.0
 _BATCH_SIZE = 128
+_AT_ONCE = 8
 # Same walk limits as `files/where.py` for folders without Git.
 _MOST_WALKED, _WALKS = 50_000, 3.0
 _MAX_MAP_LINE = 200
@@ -393,12 +396,20 @@ def _read_chunk(
 ) -> tuple[list[tuple[str, _ReadResult | None]], int, int, bool]:
     results: list[tuple[str, _ReadResult | None]] = []
     hit_limit = False
+    ahead: dict[str, _ReadResult] = {}
+    if platform.IS_WINDOWS and len(chunk) > _AT_ONCE and read_files + len(chunk) <= _MAX_FILES and read_bytes < _MAX_BYTES // 2:
+        # There every file is looked through before it opens for the first time. Several wait together.
+        def in_time(path: str) -> _ReadResult | None:
+            return _read_one(root, path, generated) if time.monotonic() <= deadline else None
+
+        with ThreadPoolExecutor(_AT_ONCE) as readers:
+            ahead = {path: result for path, result in zip(chunk, readers.map(in_time, chunk), strict=True) if result}
     for path in chunk:
         if hit_limit or read_files >= _MAX_FILES or read_bytes >= _MAX_BYTES or time.monotonic() > deadline:
             hit_limit = True
             results.append((path, None))
             continue
-        result = _read_one(root, path, generated)
+        result = ahead.get(path) or _read_one(root, path, generated)
         if result.kind != "skip" and result.reason != "secret":
             read_files += 1
             read_bytes += result.bytes_read
@@ -413,11 +424,14 @@ def _read_chunk(
 def _stat_local(spot: Spot) -> os.stat_result | None:
     """Stats `spot` without following symlinks and skips cloud-only files that would download on read."""
     try:
-        with held(spot) as folder:
-            about = os.stat(spot.name, dir_fd=folder, follow_symlinks=False)
+        if platform.IS_WINDOWS:  # Whoever opens it afterwards holds its folder.
+            about = at.lstat(spot.full)
+        else:
+            with held(spot) as folder:
+                about = platform.dir_stat(folder, spot.name, follow_symlinks=False)
     except (Refused, OSError):
         return None
-    if not stat.S_ISREG(about.st_mode) or (getattr(about, "st_flags", 0) & _IS_ELSEWHERE):
+    if not stat.S_ISREG(about.st_mode) or is_elsewhere(about):
         return None
     return about
 
@@ -471,10 +485,14 @@ def _read_excluded(spot: Spot, rel: str, generated: set[str]) -> _ReadResult | N
     """Classifies large or known tool-made files using at most 16 KB of reads."""
     try:
         with held(spot) as folder:
-            fd = os.open(spot.name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=folder)
+            fd = platform.dir_open(
+                folder,
+                spot.name,
+                os.O_RDONLY | at.O_NONBLOCK | at.O_NOFOLLOW | platform.O_BINARY,
+            )
             try:
                 about = os.fstat(fd)
-                if not stat.S_ISREG(about.st_mode) or (getattr(about, "st_flags", 0) & _IS_ELSEWHERE):
+                if not stat.S_ISREG(about.st_mode) or is_elsewhere(about):
                     return _ReadResult("skip")
                 size = about.st_size
                 prefix = _read_exact(fd, _BINARY_SAMPLE)
@@ -544,12 +562,12 @@ def _walk(root: str) -> list[str]:
     until = time.monotonic() + _WALKS
     for folder, folders, names in os.walk(root):
         folders[:] = sorted(name for name in folders if not name.startswith(".") and name not in TOOL_FOLDERS)
-        inside = os.path.relpath(folder, root)
+        inside = relative(folder, root)
         here = "" if inside == "." else inside
         for name in sorted(names):
             if name == ".DS_Store":
                 continue
-            rel = os.path.join(here, name) if here else name
+            rel = f"{here}/{name}" if here else name
             found.append(unicodedata.normalize("NFC", rel))
             if len(found) >= _MOST_WALKED:
                 return found

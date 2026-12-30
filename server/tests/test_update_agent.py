@@ -1,5 +1,7 @@
 """The npm stand-in only writes to the terminal."""
 
+import os
+import sys
 import time
 from pathlib import Path
 
@@ -9,6 +11,11 @@ from office import client, own_surroundings
 from test_sure import see, yes
 
 from hypergravity_server.agents import programs, updates
+from tests.support.programs import shell_program, there
+
+ON_WINDOWS = sys.platform == "win32"
+# PowerShell takes a name in quotes for words, not for a program.
+RUNS = "& " if ON_WINDOWS else ""
 
 
 def test_only_update_the_checked_copy_when_idle(
@@ -18,12 +25,10 @@ def test_only_update_the_checked_copy_when_idle(
     state = client.app.state
     folder = tmp_path / "programs"
     folder.mkdir(exist_ok=True)
-    npm = folder / "npm"
-    npm.write_text("#!/bin/sh\nprintf '%s' \"$*\"\n")
-    npm.chmod(0o755)
+    npm = shell_program(folder / "npm", "printf '%s' \"$*\"")
     monkeypatch.setattr(programs, "_login_path", str(folder))
     marks = programs.marks_of("npm", str(folder))
-    offer = updates.Offer("1.0.1", "1.0.9", f"'{npm}' install -g test@1.0.9", marks, time.monotonic() + 60)
+    offer = updates.Offer("1.0.1", "1.0.9", f"{RUNS}'{npm}' install -g test@1.0.9", marks, time.monotonic() + 60)
     state.agent.agents.offers["pi"] = offer
     assert client.post(path, json={}).status_code == 409
     view = see(client, "POST", path, {})
@@ -39,17 +44,20 @@ def test_only_update_the_checked_copy_when_idle(
     response = client.post(path, json={}, headers=headers)
     assert response.status_code == 200, response.text
     assert "pi" not in state.agent.agents.offers
-    for _ in range(100):
+    for _ in range(1000 if ON_WINDOWS else 100):
         if not state.agent.agents.updating["pi"]():
             break
         time.sleep(0.02)
     assert not state.agent.agents.updating["pi"]()
     log = client.get(f"/api/terminals/{response.json()['id']}/log?as_text=true")
-    assert log.json()["text"] == "install -g test@1.0.9"
+    if ON_WINDOWS:  # Its terminal draws the whole screen, also what isn't on it.
+        assert "install -g test@1.0.9" in log.json()["text"]
+    else:
+        assert log.json()["text"] == "install -g test@1.0.9"
 
 
 async def test_only_an_exact_npm_release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    npm = tmp_path / "npm"
+    npm = there(tmp_path / "npm")
     npm.touch(mode=0o755)
     program = tmp_path / updates.PACKAGES["pi"] / "bin/pi"
     latest = "1.10.0"
@@ -76,7 +84,11 @@ async def test_only_the_manager_that_owns_the_program(
 ) -> None:
     import json
 
+    if ON_WINDOWS and manager in ("formula", "cask"):
+        pytest.skip("Windows has no Homebrew")
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     agent = manager if manager in updates.NATIVE else "codex"
     name = {"kiro": "kiro-cli", "antigravity": "agy"}.get(agent, agent)
     package = updates.PACKAGES.get(agent, "")
@@ -84,7 +96,7 @@ async def test_only_the_manager_that_owns_the_program(
     real = tmp_path / "node_modules" / package / "bin" / name
     tool = manager
     if manager == "volta":
-        folder = tmp_path / ".volta/bin"
+        folder = tmp_path / ("Volta/bin" if ON_WINDOWS else ".volta/bin")
     if manager in ("formula", "cask"):
         tool = "brew"
         real = tmp_path / ("Cellar" if manager == "formula" else "Caskroom") / agent / "1.0.0" / name
@@ -100,25 +112,31 @@ async def test_only_the_manager_that_owns_the_program(
         real = tmp_path / ".grok/downloads/grok-darwin-arm64"
     if manager in {"kiro", "fx", "copilot", "antigravity"}:
         real = folder / name
-    real.parent.mkdir(parents=True)
-    real.touch(mode=0o755)
     folder.mkdir(parents=True, exist_ok=True)
-    link = folder / name
+    link = there(folder / name)
+    if ON_WINDOWS and manager in ("claude", "grok"):
+        real = link  # Their installers make a copy there.
+    real = there(real)
+    real.parent.mkdir(parents=True, exist_ok=True)
+    real.touch(mode=0o755)
     if manager == "volta":
         link.touch(mode=0o755)
+    elif real != link and ON_WINDOWS:
+        link = link.with_suffix(".cmd")
+        link.write_text(f'@ECHO off\n"%~dp0\\{os.path.relpath(real, folder)}"   %*\n', encoding="utf-8")
     elif real != link:
         link.symlink_to(real)
     if manager not in updates.NATIVE:
-        (folder / tool).touch(mode=0o755)
+        there(folder / tool).touch(mode=0o755)
 
     async def run(argv: list[str], env: dict[str, str], limit: int, *, cwd: str) -> tuple[int, str, str]:
         if argv[1] == "--help":
             return 0, updates.NATIVE[agent], ""
         if argv[-1] in {"https://x.ai/cli/stable", "https://releases.fx.sh/latest.txt"}:
             return 0, "1.2.3", ""
-        if "/manifests/darwin_" in argv[-1]:
+        if f"/manifests/{ {'darwin': 'darwin', 'win32': 'windows'}.get(sys.platform, 'linux') }_" in argv[-1]:
             return 0, json.dumps({"url": "https://example.org/antigravity-cli/1.2.3-111/cli.tar.gz"}), ""
-        if argv[0] == "/usr/bin/curl":
+        if argv[0] == "/usr/bin/curl" or argv[0].endswith(r"\System32\curl.exe"):
             assert argv[-1].startswith(updates.REGISTRY)
             return 0, json.dumps({"name": package, "version": "1.2.3"}), ""
         if argv[1:3] == ["update", "--check"]:
@@ -162,3 +180,37 @@ def test_a_manual_update_can_only_be_copied(client: TestClient, monkeypatch: pyt
     assert client.post("/api/sure", json={"method": "POST", "path": path, "body": {}}).status_code == 409
     assert client.post(path, json={}).status_code == 409
     assert not client.app.state.terminals.list_terminals("install-claude")
+
+
+@pytest.mark.skipif(not ON_WINDOWS, reason="winget and how bun starts its programs are of Windows")
+async def test_the_managers_of_windows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    there(folder / "winget").touch()
+    there(folder / "bun").touch()
+    real = tmp_path / "WinGet/Packages/OpenAI.Codex_Microsoft.Winget.Source_8wekyb3d8bbwe/codex.exe"
+    real.parent.mkdir(parents=True)
+    real.touch()
+
+    async def run(argv: list[str], env: dict[str, str], limit: int, *, cwd: str) -> tuple[int, str, str]:
+        assert env["SYSTEMROOT"] and "TOKEN" not in env
+        if argv[0].endswith("winget.exe"):
+            assert argv[1:4] == ["show", "--id", "OpenAI.Codex"]
+            return 0, "Gefunden Codex [OpenAI.Codex]\nVersion\n-------\n1.10.0\n1.9.0\n", ""
+        if argv[0].endswith("curl.exe"):
+            return 0, json.dumps({"name": "@openai/codex", "version": "1.10.0"}), ""
+        return 0, str(folder), ""
+
+    monkeypatch.setattr(updates.process, "run", run)
+    offer = await updates.check("codex", "codex", str(real), "1.9.0", str(folder))
+    assert offer and offer.latest == "1.10.0"
+    assert offer.command == "winget upgrade --id OpenAI.Codex --exact --source winget"
+
+    program = there(folder / "codex")
+    program.touch()
+    assert await updates.check("codex", "codex", str(program), "1.9.0", str(folder)) is None
+    program.with_suffix(".bunx").write_bytes("..\\node_modules\\@openai\\codex\\bin\\codex.js\"node".encode("utf-16-le"))
+    offer = await updates.check("codex", "codex", str(program), "1.9.0", str(folder))
+    assert offer and offer.command == "bun add -g @openai/codex@1.10.0"

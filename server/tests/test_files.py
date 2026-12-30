@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import os
+import queue
 import signal
 import subprocess
+import sys
+import threading
 import time
 import unicodedata
 from collections.abc import Iterator
@@ -129,24 +132,38 @@ def test_everything_else_about_a_file_stays_as_it_was(mac: Mac) -> None:
     file = mac.repo / "run.sh"
     file.write_bytes(b"\xef\xbb\xbf#!/bin/sh\r\necho one\r\nlast")
     file.chmod(0o755)
-    for name, value in (("com.apple.quarantine", "0083;65a00000;Safari;1-2-3"), ("user.note", "keep")):
+    marks = {"com.apple.quarantine": "0083;65a00000;Safari;1-2-3", "user.note": "keep"}
+    if sys.platform == "win32":
+        marks = {"Zone.Identifier": "[ZoneTransfer]\r\nZoneId=3\r\n", "note": "keep"}
+        for name, value in marks.items():
+            Path(f"{file}:{name}").write_bytes(value.encode())
+        subprocess.run(["icacls", str(file), "/grant", "*S-1-1-0:(R)"], check=True, capture_output=True)
+        rights = subprocess.run(["icacls", str(file)], check=True, capture_output=True).stdout
+    for name, value in marks.items() if sys.platform == "darwin" else ():
         subprocess.run(["xattr", "-w", name, value, str(file)], check=True)
     os.utime(file, (time.time() - 86_400, time.time() - 86_400))
     before = file.stat()
-    (mac.repo / "link.sh").symlink_to("run.sh")
+    # Only an administrator makes links to files on Windows.
+    link = "run.sh" if sys.platform == "win32" else "link.sh"
+    if link != "run.sh":
+        (mac.repo / link).symlink_to("run.sh")
 
-    found = mac.open("link.sh")
+    found = mac.open(link)
     assert (found["path"], found["line_end"], found["text"]) == ("run.sh", "crlf", "#!/bin/sh\necho one\nlast")
-    assert mac.save("link.sh", "#!/bin/sh\necho one\necho two\nlast", found["version"])["state"] == "saved"
+    assert mac.save(link, "#!/bin/sh\necho one\necho two\nlast", found["version"])["state"] == "saved"
     assert file.read_bytes() == b"\xef\xbb\xbf#!/bin/sh\r\necho one\r\necho two\r\nlast"
     after = file.stat()
     assert (after.st_mode, after.st_uid, after.st_gid) == (before.st_mode, before.st_uid, before.st_gid)
     assert abs(after.st_birthtime - before.st_birthtime) < 0.001 and after.st_mtime > before.st_mtime
-    told = subprocess.run(["xattr", "-l", str(file)], check=True, capture_output=True, text=True).stdout
-    assert "com.apple.quarantine: 0083;" in told and "user.note: keep" in told
-    assert (mac.repo / "link.sh").is_symlink()
+    if sys.platform == "win32":
+        assert {name: Path(f"{file}:{name}").read_bytes().decode() for name in marks} == marks
+        assert subprocess.run(["icacls", str(file)], check=True, capture_output=True).stdout == rights
+    if sys.platform == "darwin":
+        told = subprocess.run(["xattr", "-l", str(file)], check=True, capture_output=True, text=True).stdout
+        assert "com.apple.quarantine: 0083;" in told and "user.note: keep" in told
+    assert link == "run.sh" or (mac.repo / link).is_symlink()
     # Nothing is left lying around.
-    assert sorted(entry.name for entry in mac.repo.iterdir()) == [".git", ".gitignore", "a.txt", "b.txt", "link.sh", "run.sh"]
+    assert sorted(entry.name for entry in mac.repo.iterdir()) == sorted({".git", ".gitignore", "a.txt", "b.txt", link, "run.sh"})
 
 
 def test_a_mixed_file_keeps_the_end_of_each_line_that_stays(mac: Mac) -> None:
@@ -273,6 +290,13 @@ class Pages:
         def give_up(*_: object) -> None:
             raise AssertionError("Nothing was heard")
 
+        if sys.platform == "win32":
+            heard: queue.Queue[dict[str, Any]] = queue.Queue()
+            threading.Thread(target=lambda: heard.put(self.socket.receive_json()), daemon=True).start()
+            try:
+                return heard.get(timeout=seconds)
+            except queue.Empty:
+                give_up()
         before = signal.signal(signal.SIGALRM, give_up)
         signal.setitimer(signal.ITIMER_REAL, seconds)
         try:
@@ -347,19 +371,24 @@ def test_an_open_page_hears_about_another_branch_first(mac: Mac, pages: Pages) -
     assert (a[0]["type"], a[0]["branch"]) == ("branch", "other") and a[1]["changes"] is None
 
 
+def open_files() -> int:
+    """Windows has no list of them, and there nothing is opened to watch a file."""
+    return 0 if sys.platform == "win32" else len(os.listdir("/dev/fd"))
+
+
 def test_without_open_pages_nothing_is_watched(mac: Mac) -> None:
     files = mac.client.app.state.files  # type: ignore[attr-defined]
-    before = len(os.listdir("/dev/fd"))
+    before = open_files()
     with mac.client.websocket_connect("/ws/files") as socket:
         page = Pages(socket, mac)
         page.watch(("a.txt", None), ("b.txt", None))
         assert {page.hears()["type"] for _ in range(2)} == {"changed"}
-        assert files._watcher._queue is not None and len(files._watched) == 2
+        assert (files._watcher._queue or files._watcher._poll_task) is not None and len(files._watched) == 2
     end = time.monotonic() + 2
     while files._watched and time.monotonic() < end:
         time.sleep(0.01)
     assert files._watcher._queue is None and not files._watcher._opened
-    assert len(os.listdir("/dev/fd")) <= before
+    assert open_files() <= before
 
 
 def test_only_the_mac_itself_opens_what_belongs_to_no_project(mac: Mac, tmp_path: Path) -> None:
@@ -403,10 +432,11 @@ def test_only_the_mac_itself_opens_what_belongs_to_no_project(mac: Mac, tmp_path
 
 
 def test_names_in_two_forms_are_one_file(mac: Mac) -> None:
-    composed, apart = (unicodedata.normalize(form, "Übung é.txt") for form in ("NFC", "NFD"))
-    (mac.repo / apart).write_text("one\n")
-    first, second = mac.open(composed), mac.open(apart)
-    assert first["version"] == second["version"] and first["path"] == second["path"]
+    if sys.platform == "darwin":
+        composed, apart = (unicodedata.normalize(form, "Übung é.txt") for form in ("NFC", "NFD"))
+        (mac.repo / apart).write_text("one\n")
+        first, second = mac.open(composed), mac.open(apart)
+        assert first["version"] == second["version"] and first["path"] == second["path"]
     assert mac.open("A.TXT")["path"] == "a.txt"
     assert asyncio.iscoroutinefunction(mac.client.app.state.files.save)  # type: ignore[attr-defined]
 

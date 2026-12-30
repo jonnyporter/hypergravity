@@ -13,10 +13,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .. import words
+from .. import platform, words
 from ..agents import AGENT_NAMES
 from ..db import Database, KeptKey, utc_now
 from ..git_run import ask
+from ..platform import is_elsewhere
 from . import disk, env
 from . import text as texts
 from .finding import project_folder
@@ -25,14 +26,12 @@ from .keeping import Keeping
 from .keys import Keys
 from .pages import Files, Place
 from .saving import version_of
-from .spots import Refused, Spot, find, held, parts_of, true_folder
+from .spots import Refused, Spot, find, held, parts_of, relative, true_folder
 from .where import LARGEST, files_with_keys, keep_out_of_git
 
 logger = logging.getLogger(__name__)
 
 _KEPT_FOR = 30 * 24 * 60 * 60
-# A file that is only in the cloud. Reading it would download it.
-_IS_ELSEWHERE = 0x40000000
 
 
 class Losses:
@@ -240,7 +239,7 @@ class Losses:
         """Lists kept losses inside `place`, with names only."""
         root = await asyncio.to_thread(project_folder, place)
         rows = await self._db.list_kept_keys()
-        prefix = root.rstrip("/") + "/"
+        prefix = root.rstrip(os.sep) + os.sep
         return [
             {
                 "id": row.id,
@@ -249,7 +248,7 @@ class Losses:
                 "who": row.who,
                 "names": row.names,
                 "is_gone": row.is_gone,
-                "path": os.path.relpath(row.file, root),
+                "path": relative(row.file, root),
             }
             for row in rows
             if row.file.startswith(prefix) and row.names
@@ -259,10 +258,10 @@ class Losses:
         """Restores lost keys by name through `Keys.save`, or restores a deleted file with its bytes."""
         root = await asyncio.to_thread(project_folder, place)
         row = await self._db.get_kept_key(id)
-        prefix = root.rstrip("/") + "/"
+        prefix = root.rstrip(os.sep) + os.sep
         if row is None or row.is_open or not row.file.startswith(prefix) or not row.names:
             raise Refused(404, words.NO_SUCH_FILE)
-        rel_path = os.path.relpath(row.file, root)
+        rel_path = relative(row.file, root)
         if names is None:
             wanted = list(row.names)
         else:
@@ -343,7 +342,7 @@ class Losses:
 async def _discover_env_paths(*folders: str) -> list[tuple[str, list[str]]]:
     discovered: list[tuple[str, list[str]]] = []
     seen: set[str] = set()
-    home = f"{os.path.realpath(Path.home())}/"
+    home = os.path.realpath(Path.home()) + os.sep
     for folder in folders:
         if not folder:
             continue
@@ -351,7 +350,7 @@ async def _discover_env_paths(*folders: str) -> list[tuple[str, list[str]]]:
             root = await asyncio.to_thread(true_folder, folder)
         except Refused:
             continue
-        if root in seen or home.startswith(root.rstrip("/") + "/"):
+        if root in seen or home.startswith(root.rstrip(os.sep) + os.sep):
             continue
         seen.add(root)
         kept = await files_with_keys(root)
@@ -372,7 +371,7 @@ def _read_all(root: str, paths: list[str]) -> dict[str, bytes]:
     for path in paths:
         try:
             spot = find(root, path)
-            if os.lstat(spot.full).st_flags & _IS_ELSEWHERE:
+            if is_elsewhere(os.lstat(spot.full)):
                 continue
             read = disk.read(spot, LARGEST)
             key_spot = spot if looks_like_env(spot.path) else find(root, path, follows=False)
@@ -386,7 +385,7 @@ def _read_all(root: str, paths: list[str]) -> dict[str, bytes]:
 
 def _root_for(full: str, roots: list[str]) -> str:
     for root in sorted(roots, key=len, reverse=True):
-        if full.startswith(root.rstrip("/") + "/"):
+        if full.startswith(root.rstrip(os.sep) + os.sep):
             return root
     return os.path.dirname(full)
 
@@ -423,10 +422,10 @@ def _broken_link(root: str, full: str) -> tuple[bool, str | None]:
         return False, None
     try:
         resolved = os.path.realpath(full)
-        prefix = root.rstrip("/") + "/"
+        prefix = root.rstrip(os.sep) + os.sep
         if not resolved.startswith(prefix) or os.path.islink(resolved):
             return True, None
-        target_rel = os.path.relpath(resolved, root)
+        target_rel = relative(resolved, root)
         parts = parts_of(root, target_rel)
     except (OSError, Refused):
         return True, None
@@ -443,11 +442,11 @@ def _broken_link(root: str, full: str) -> tuple[bool, str | None]:
 def _unlink_symlink(spot: Spot) -> None:
     with held(spot) as folder:
         try:
-            info = os.stat(spot.name, dir_fd=folder, follow_symlinks=False)
+            info = platform.dir_stat(folder, spot.name, follow_symlinks=False)
         except FileNotFoundError:
             return
         if stat.S_ISLNK(info.st_mode):
-            os.unlink(spot.name, dir_fd=folder)
+            platform.dir_unlink(folder, spot.name)
 
 
 def _diff_file(root: str, full: str, before_bytes: bytes, ignored: set[str]) -> tuple[list[str], bool]:
@@ -462,7 +461,7 @@ def _diff_file(root: str, full: str, before_bytes: bytes, ignored: set[str]) -> 
     all_lost = [name for name in before_env.names if name not in ignored]
     if not os.path.lexists(full):
         return all_lost, True
-    rel_path = os.path.relpath(full, root)
+    rel_path = relative(full, root)
     try:
         spot = find(root, rel_path)
     except Refused:
@@ -470,7 +469,7 @@ def _diff_file(root: str, full: str, before_bytes: bytes, ignored: set[str]) -> 
     if not os.path.lexists(spot.full) or os.path.islink(spot.full):
         return all_lost, True
     try:
-        if os.lstat(spot.full).st_flags & _IS_ELSEWHERE:
+        if is_elsewhere(os.lstat(spot.full)):
             return [], False
         found = disk.read(spot, LARGEST)
     except (Refused, OSError):
@@ -501,7 +500,7 @@ def _copy_only_names(
     for rel_path in paths:
         try:
             copy_spot = find(copy_root, rel_path)
-            if os.lstat(copy_spot.full).st_flags & _IS_ELSEWHERE:
+            if is_elsewhere(os.lstat(copy_spot.full)):
                 continue
             copy_read = disk.read(copy_spot, LARGEST)
             if copy_read.data is None:
@@ -523,7 +522,7 @@ def _copy_only_names(
         if os.path.lexists(candidate):
             try:
                 proj_spot = find(project_root, rel_path)
-                if os.lstat(proj_spot.full).st_flags & _IS_ELSEWHERE:
+                if is_elsewhere(os.lstat(proj_spot.full)):
                     continue
                 proj_read = disk.read(proj_spot, LARGEST)
                 if proj_read.data is None:

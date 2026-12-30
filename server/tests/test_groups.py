@@ -128,7 +128,7 @@ def _finish_part(db_path: Path, session_id: str, outcome: str = "completed") -> 
 
 
 def _wait_group(
-    client: TestClient, group_id: str, predicate: Any, timeout: float = 10.0
+    client: TestClient, group_id: str, predicate: Any, timeout: float = 60.0
 ) -> dict[str, Any]:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:

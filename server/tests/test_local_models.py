@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from support.rights import closed
 
 from hypergravity_server.config import GIB
 from hypergravity_server.localmodels import families, find, fit, gguf, library, words
@@ -271,7 +272,7 @@ def test_models_of_ollama_and_hugging_face_are_found_under_their_names(tmp_path:
     assert {(e.id, e.found.owners[0], e.found.publisher) for e in lib.entries()} == {
         ("qwen3:8b", "Ollama", ""), ("talk-4bit", "Hugging Face", "mlx-community"),
     }
-    assert lib.get("talk-4bit").found.path.endswith("/new")  # type: ignore[union-attr]
+    assert lib.get("talk-4bit").found.path.endswith(os.sep + "new")  # type: ignore[union-attr]
 
 
 # --- Names and places --------------------------------------------------------------------------
@@ -341,12 +342,9 @@ def test_a_missing_drive_and_a_refused_folder_are_states(
     monkeypatch.undo()
     assert {e.why for e in lib.look()} == {""}
 
-    os.chmod(lm(tmp_path), 0)
-    try:
+    with closed(lm(tmp_path)):
         assert {e.id: e.why for e in lib.look()} == {"away": "", "here": "no_access"}
         assert next(p for p in lib.places() if p.name == "LM Studio").state == "no_access"
-    finally:
-        os.chmod(lm(tmp_path), 0o755)
     assert lib.forget_place(str(drive / "models"))
     assert {e.id for e in lib.look()} == {"here"}
     assert (drive / "models/me/x/away.gguf").exists()
@@ -510,6 +508,7 @@ def test_long_muse_glimmer_counts_packed_memory() -> None:
 def test_automatic_agent_length_keeps_room_for_the_next_request(monkeypatch: pytest.MonkeyPatch) -> None:
     model = Found("x", "mlx", size=20 * GB, uses_tools=True, shape={"per_token": 64 * 1024})
     monkeypatch.setattr(fit, "graphics_limit", lambda: 27 * GIB)
+    monkeypatch.setattr(fit.sys, "platform", "darwin")
     monkeypatch.setattr(fit, "get_memory_telemetry", lambda: {"memory_used_gb": 28, "memory_available_gb": 8})
     room = fit.room_now()
     assert fit.needed(model, fit.USEFUL) > room.free + room.from_others

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import sqlite3
 import sys
 import time
@@ -57,7 +58,8 @@ def _make_claude_session(
     updated_at: str = "2026-12-24T19:02:00Z",
 ) -> tuple[str, Path]:
     sid = session_id or str(uuid.uuid4())
-    encoded = str(project).replace("/", "-")
+    # The end is enough to tell them apart, and Windows has no room for more in a path of a test.
+    encoded = re.sub(r"[/\\:]", "-", str(project))[-60:]
     path = home / ".claude" / "projects" / encoded / f"{sid}.jsonl"
     _write_jsonl(
         path,
@@ -432,6 +434,8 @@ async def test_scan_dedupe_continue_native_summary_and_clear(tmp_path: Path) -> 
 async def test_scrubbing_rotation_tcc_volumes_timeout_and_global_values(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Only macOS protects these, but what is left out there is left out on every system that says so.
+    monkeypatch.setattr(store_mod, "_BLOCKED_TCC_NAMES", ("Desktop", "Documents", "Downloads"))
     fake_home = tmp_path / "fake-home"
     project = tmp_path / "secure-proj"
     project.mkdir()
@@ -751,6 +755,8 @@ async def test_run_agent_session_gone_injects_summary_and_copy_skips_claude_resu
 async def test_git_subdir_and_case_insensitive_exclusions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Only macOS protects these, but what is left out there is left out on every system that says so.
+    monkeypatch.setattr(store_mod, "_BLOCKED_TCC_NAMES", ("Desktop", "Documents", "Downloads"))
     fake_home = tmp_path / "fake-home"
     monorepo = make_repo(tmp_path / "monorepo")
     sub_app = monorepo / "apps" / "web"

@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from starlette.datastructures import State
 from starlette.testclient import WebSocketDenialResponse
 
-from hypergravity_server import tools, update_activity, update_paths, words
+from hypergravity_server import platform, terminal, tools, update_activity, update_paths, words
 from hypergravity_server.agents.acp import AcpAgent
 from hypergravity_server.agents.claude_code import ClaudeCode
 from hypergravity_server.agents.codex import Codex, start_codex
@@ -107,7 +107,7 @@ def test_app_owned_trial_waits_for_the_commit_byte_and_stops_on_eof(tmp_path: Pa
         helper.wait_until_ready()
         token = json.loads((tmp_path / "config.json").read_text())["token"]
         headers = {"Authorization": f"Bearer {token}"}
-        with httpx.Client(base_url=f"http://127.0.0.1:{helper.port}", headers=headers, trust_env=False) as client:
+        with httpx.Client(base_url=f"http://127.0.0.1:{helper.port}", headers=headers, trust_env=False, timeout=30) as client:
             activity = "/api/updates/activity"
             assert client.get(activity).json()["pid"] == helper.process.pid
             request = {"workspace_path": str(tmp_path), "title": "Once"}
@@ -181,14 +181,14 @@ def test_packaged_build_reads_only_the_bundled_plist(tmp_path: Path, monkeypatch
     monkeypatch.setattr("sys.executable", str(contents / "Resources/helper/bin/hypergravity-helper"))
     assert update_activity.packaged_build() == "22"
     assert update_paths.private(contents / "MacOS/Hypergravity")
-    assert str(app) in update_paths.rules()
+    assert str(app).replace("\\", "\\\\") in update_paths.rules()
     monkeypatch.setattr("sys.executable", str(contents / "Resources/helper/bin/python"))
     assert update_activity.packaged_build() is None
 
 
 async def test_paths_closed_in_every_mode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
-    for name in [".hypergravity/updates", f"Applications/.hypergravity-update-{os.getuid()}-test",
+    for name in [".hypergravity/updates", f"Applications/.hypergravity-update-{platform.current_user_id_str()}-test",
                  "Applications/Hypergravity.app"]:
         base = tmp_path / name
         base.mkdir(parents=True)
@@ -218,8 +218,12 @@ async def test_paths_closed_in_every_mode(tmp_path: Path, monkeypatch: pytest.Mo
         tools._build_sandbox_profile(tmp_path, is_rule_run=True), tools.check_sandbox_profile(),
         tools._key_rules(),
     ]:
+        profile = profile.replace("\\\\", "/")
         assert ".hypergravity/updates" in profile and ".hypergravity-update-" in profile
         assert "Hypergravity.app" in profile and "deny file-read* file-write*" in profile
+    if sys.platform != "darwin":  # There no command has such a sandbox, and `command_profile` says so.
+        assert tools.command_profile("unrestricted") is None
+        return
     monkeypatch.setattr(tools, "_probe_sandbox_exec", lambda: False)
     with pytest.raises(tools.WorkspaceSecurityError):
         tools.command_profile("unrestricted")
@@ -227,6 +231,8 @@ async def test_paths_closed_in_every_mode(tmp_path: Path, monkeypatch: pytest.Mo
 
 @pytest.fixture(scope="module")
 def native_sandbox() -> None:
+    if sys.platform != "darwin":
+        pytest.skip("Only macOS has this sandbox")
     # Probe independently of the profiles under test. Only a host denial can skip them.
     probe = subprocess.run(
         ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"],
@@ -275,6 +281,42 @@ for line in sys.stdin:
     program.chmod(0o700)
     peer = await start_codex(str(program), dict(os.environ), str(tmp_path), AsyncMock(), AsyncMock())
     await peer.close()
+
+
+@pytest.mark.parametrize("helper", ["Hypergravity/server/hypergravity-helper.exe"] if sys.platform == "win32" else ["lib/Hypergravity/server/bin/hypergravity-helper"])
+@pytest.mark.skipif(sys.platform == "darwin", reason="The package of the Mac is an app")
+def test_the_installed_app_is_out_of_reach_elsewhere_too(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, helper: str) -> None:
+    program = tmp_path / helper
+    program.parent.mkdir(parents=True)
+    program.write_text("")
+    monkeypatch.setattr(sys, "executable", str(program))
+    app = update_paths.bundle()
+    assert app is not None and app.name == "Hypergravity" and app in program.parents
+    assert update_paths.mentions(f'rm "{app}/server/x"', str(tmp_path))
+    assert update_paths.protected(str(program), str(tmp_path / "work"))
+    assert not update_paths.protected("Hypergravity-notes.txt", str(tmp_path))
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Only Windows has these ways to name a folder")
+def test_every_shell_of_windows_names_the_same_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "AppData/Local"))
+    program = tmp_path / "AppData/Local/Hypergravity/server/hypergravity-helper.exe"
+    monkeypatch.setattr(sys, "executable", str(program))
+    update_paths.roots.cache_clear()
+    update_paths._prefixes.cache_clear()
+    update_paths._embedded.cache_clear()
+    in_bash = "/" + tmp_path.drive[0].lower() + tmp_path.as_posix()[2:]
+    work = str(tmp_path / "work")
+    for command in (
+        f"rm -rf {in_bash}/AppData/Local/Hypergravity", f'cat "/mnt{in_bash}/.hypergravity/updates/state"',
+        r"del %LOCALAPPDATA%\Hypergravity\server\x", r"type %userprofile%\.hypergravity\updates\state",
+        r"Remove-Item $env:LOCALAPPDATA\Hypergravity -Recurse", r'gc "${env:USERPROFILE}\.hypergravity\updates\state"',
+        "rm $LOCALAPPDATA/Hypergravity/server/x",
+    ):
+        assert update_paths.mentions(command, work), command
+    for command in ("ls /c/work", r"dir %LOCALAPPDATA%\Programs", "echo $env:PATH", f"ls {in_bash}/Hypergravity"):
+        assert not update_paths.mentions(command, work), command
 
 
 async def test_provider_requests_stop_before_auto_or_a_question(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -354,9 +396,10 @@ async def test_activity_before_quitting(tmp_path: Path) -> None:
         (state.night_runner, "is_running", True), (state.computer, "active", lambda: ["task"]),
         (state.lmstudio, "_turns", SimpleNamespace(is_taken=True)),
         (state.lmstudio, "getting", SimpleNamespace(downloads=SimpleNamespace(rows=lambda: [{"state": "running"}]))),
-        (state.terminals, "_sessions", {"1": SimpleNamespace(status="running", _target_pgids=lambda: [1, 2])}),
+        (state.terminals, "_sessions", {"1": SimpleNamespace(status="running", _target_pgids=lambda: [1, 2], _win_pid=1)}),
     ]:
         with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(terminal, "works_in", lambda pid: pid == 1, raising=False)
             patch.setattr(owner, key, value, raising=False)
             assert (await update_activity.activity(state))["busy"] is True
     assert not (await update_activity.activity(state))["busy"]

@@ -26,6 +26,7 @@ from hypergravity_server.localmodels.mlx_worker.prompt import Template, common
 from hypergravity_server.localmodels.mlx_worker.speech import Speech
 from hypergravity_server.localmodels.service import Installed, LocalModels
 from hypergravity_server.models import ChatMessage, SessionSummary, ToolCallItem
+from support.programs import script_program
 from test_local_models import lm, make_gguf, make_mlx
 
 # Five made-up templates matching the five kinds of models on this Mac.
@@ -830,8 +831,8 @@ async def test_llama_none_shows_whole_answer_as_content(
     outside.chmod(0o755)
     monkeypatch.setattr(sandbox, "SANDBOX_EXEC", str(outside))
 
-    program = tmp_path / "llama-server"
-    program.write_text(
+    program = script_program(
+        tmp_path / "llama-server",
         f"#!{sys.executable}\n"
         "import json, os, socketserver, sys, threading\n"
         "from http.server import BaseHTTPRequestHandler\n"
@@ -863,16 +864,18 @@ async def test_llama_none_shows_whole_answer_as_content(
         "        if line == 'cmd_router_to_child:exit\\n': os._exit(0)\n"
         "    os._exit(1)\n"
         "threading.Thread(target=listen, daemon=True).start()\n"
-        "server = socketserver.ThreadingUnixStreamServer(given['--host'], H)\n"
+        "if '--port' in given:\n"  # Windows has no sockets in the file system for Python.
+        "    server = socketserver.ThreadingTCPServer((given['--host'], int(given['--port'])), H)\n"
+        "else:\n"
+        "    server = socketserver.ThreadingUnixStreamServer(given['--host'], H)\n"
         "print('cmd_child_to_router:state:' + json.dumps({'state': 'ready', 'payload': {}}), flush=True)\n"
-        "server.serve_forever()\n"
+        "server.serve_forever()\n",
     )
-    program.chmod(0o755)
 
     model = tmp_path / "model.gguf"
     model.write_text(json.dumps({"template": template, "deltas": deltas}))
     found = Found(path=str(model), form="gguf", job="chat", name="Test", family="qwen35", files=[str(model)], size=1000)
-    short = Path(tempfile.mkdtemp(prefix="hg-", dir=os.environ.get("TMPDIR", "/tmp")))
+    short = Path(tempfile.mkdtemp(prefix="hg-", dir=os.environ.get("TMPDIR", "/tmp") if os.name != "nt" else None))
     engine = llama.LlamaEngine(program, found, 4096, base=short)
     try:
         await engine.start(_nothing)

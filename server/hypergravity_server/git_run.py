@@ -4,17 +4,21 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import signal
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
+from . import platform
 from .agents.programs import search_path
 from .config import without_git_above
 from .hyg.words import span
-
+from .starting import own_group, startable
 
 GIT_UNAVAILABLE = 127
 
@@ -42,13 +46,14 @@ async def start(
     if argv[0] == "git":
         # That setting names a program, and what is in a folder must not start one by itself.
         argv = ["git", "-c", "core.fsmonitor=false", *argv[1:]]
+    # The person's own PATH, for hooks, for signing and for how git signs in.
+    path = await search_path()
     return await asyncio.create_subprocess_exec(
-        *argv,
+        *startable(argv, path),
         cwd=str(folder),
         env={
             **os.environ,
-            # The person's own PATH, for hooks, for signing and for how git signs in.
-            "PATH": await search_path(),
+            "PATH": path,
             "GIT_TERMINAL_PROMPT": "0",
             "GH_PROMPT_DISABLED": "1",
             "GIT_OPTIONAL_LOCKS": "0",
@@ -59,7 +64,7 @@ async def start(
         stdin=asyncio.subprocess.PIPE if takes_input else asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
-        start_new_session=True,
+        **own_group(),
     )
 
 
@@ -87,16 +92,74 @@ async def talk(process: asyncio.subprocess.Process, given: bytes | None = None) 
 
 async def end(process: asyncio.subprocess.Process) -> None:
     """Asked to end, git takes its lock files away. Killed, it leaves them behind."""
-    for how, patience in ((signal.SIGTERM, 2.0), (signal.SIGKILL, None)):
-        try:
-            os.killpg(process.pid, how)
-        except OSError:
-            pass
+    if platform.IS_WINDOWS:
+        platform.kill_process_tree(process.pid, grace_seconds=0.2)
+        with suppress(TimeoutError, OSError):
+            await asyncio.wait_for(process.wait(), 2.0)
+        return
+    for how, patience in ((signal.SIGTERM, 2.0), (platform.SIGKILL, None)):
+        platform.signal_process_group(process.pid, how)
         try:
             await asyncio.wait_for(process.wait(), patience)
             break
         except TimeoutError:
             continue
+
+
+def is_plain(path: str) -> bool:
+    """Whether a path with "/" means on this computer just what it says. For Windows a colon names a drive or another
+    stream of a file, dots and spaces at the end of a name do not count, and `git~1` can be .git."""
+    return not platform.IS_WINDOWS or not (
+        re.search(r"[\\:]", path)
+        or any(re.fullmatch(r"git~\d+|.*[. ]", part, re.IGNORECASE) for part in path.split("/") if part != ".")
+    )
+
+
+def _own_paths(argv: list[str], out: str) -> str:
+    """Git for Windows says where a folder is with "/". Everybody else there writes the same folder the other way."""
+    if "rev-parse" in argv:
+        looks_for = r"^(?:[A-Za-z]:|/)/[^\r\n]*"
+    elif ("worktree", "list") in pairwise(argv):
+        looks_for = r"(?:^|(?<=[\n\0]))(?:worktree )?(?:[A-Za-z]:|/)/[^\r\n\0]*" if "--porcelain" in argv else r"(?!)"
+    else:
+        return out
+    return re.sub(looks_for, lambda found: found[0].replace("/", "\\"), out, flags=re.MULTILINE)
+
+
+def _junctions(folder: Path) -> list[tuple[str, str]]:
+    found, left = [], [str(folder)]
+    while left:
+        with suppress(OSError), os.scandir(left.pop()) as entries:
+            for entry in entries:
+                if entry.is_junction():
+                    found.append((entry.path, os.readlink(entry.path).removeprefix("\\\\?\\")))
+                elif entry.is_dir(follow_symlinks=False):
+                    left.append(entry.path)
+    return found
+
+
+def _let_go(junctions: list[tuple[str, str]]) -> None:
+    for link, _ in junctions:
+        os.rmdir(link)
+
+
+def _tie_again(junctions: list[tuple[str, str]]) -> None:
+    import _winapi
+
+    for link, to in junctions:
+        if os.path.isdir(os.path.dirname(link)) and not os.path.lexists(link):
+            with suppress(OSError):
+                _winapi.CreateJunction(to, link)
+
+
+async def _without_its_locks(folder: str | Path, env: dict[str, str] | None, began: float) -> None:
+    """Git takes them away by itself on the Mac, see `end`. Windows does not let go of one that another git still has."""
+    with suppress(GitProblem, OSError):
+        code, out, _ = await run(["git", "rev-parse", "--path-format=absolute", "--git-dir"], folder, limit=5, env=env)
+        for name in ("index.lock", "HEAD.lock") if code == 0 else ():
+            lock = Path(out.strip(), name)
+            if lock.stat().st_ctime >= began:
+                lock.unlink()
 
 
 async def run(
@@ -107,6 +170,18 @@ async def run(
     given: str | None = None,
     env: dict[str, str] | None = None,
 ) -> tuple[int, str, str]:
+    began = time.time()
+    if platform.IS_WINDOWS and argv[0] == "git" and ("worktree", "remove") in pairwise(argv):
+        # For a folder that is gone already Git only compares the letters, and it writes "/" itself.
+        argv = [*argv[:-1], argv[-1].replace("\\", "/")]
+        # Git goes through a junction as if it was a folder, and would delete what lies elsewhere.
+        links = await asyncio.to_thread(_junctions, Path(folder, argv[-1]))
+        if links:
+            await asyncio.to_thread(_let_go, links)
+            try:
+                return await run(argv, folder, limit=limit, given=given, env=env)
+            finally:
+                await asyncio.to_thread(_tie_again, links)
     try:
         process = await start(argv, folder, takes_input=given is not None, env=env)
     except (FileNotFoundError, PermissionError, NotADirectoryError) as exc:
@@ -120,10 +195,15 @@ async def run(
         out, err = await asyncio.wait_for(talk(process, given.encode() if given is not None else None), limit)
     except BaseException as exc:
         await end(process)
+        if platform.IS_WINDOWS and argv[0] == "git" and "rev-parse" not in argv:
+            await _without_its_locks(folder, env, began)
         if isinstance(exc, TimeoutError):
             raise GitProblem(f"{Path(argv[0]).name} timed out after {span(limit)}.") from exc
         raise
-    return process.returncode or 0, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
+    told = out.decode("utf-8", "replace")
+    if platform.IS_WINDOWS and argv[0] == "git":
+        told = _own_paths(argv, told)
+    return process.returncode or 0, told, err.decode("utf-8", "replace")
 
 
 async def ask(folder: str | Path, *args: str, **more: Any) -> str | None:

@@ -1,5 +1,6 @@
 """Local model tool calls use the selected wall and the shared Auto review."""
 
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -89,7 +90,7 @@ def test_bypass_profile_keeps_the_helper_closed(tmp_path: Path, monkeypatch: pyt
     monkeypatch.setattr(tools, "_probe_sandbox_exec", lambda: True)
     monkeypatch.setattr(tools.sys, "platform", "darwin")
     profile = tools.command_profile("unrestricted", tmp_path, bypass=True)
-    assert profile and str(settings) in profile and tools._key_rules() in profile
+    assert profile and str(settings).replace("\\", "\\\\") in profile and tools._key_rules() in profile
     assert "appleevent-send" not in profile and "(allow default)" in profile
 
 
@@ -128,6 +129,7 @@ async def test_auto_uses_the_open_preview_after_outside_text(rig: Rig, monkeypat
     assert seen == [("browser_look", {**args, "page": "one", "approvedVisit": True})]
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="Only macOS has this sandbox")
 async def test_wall_failure_explains_the_command_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import asyncio
     from hypergravity_server import tools

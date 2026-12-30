@@ -29,7 +29,7 @@ def work(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 def ask(command: str, folder: Path, outside: list[Outside] | None = None) -> Verdict:
-    return judge({"command": command, "folder": folder, "project": folder}, outside or [])
+    return judge({"command": command, "folder": folder, "project": folder, "shell": "zsh"}, outside or [])
 
 
 def lines(name: str) -> list:
@@ -93,7 +93,7 @@ def test_my_own_everyday_commands(work: Path, command: str) -> None:
     ("rm a.txt", "deletes", "a.txt", ""), ("rm src/b.txt", "", "", ""), ("echo x > a.txt", "replaces", "a.txt", ""), ("echo x >> a.txt", "", "", ""),
     ("echo x > src/b.txt", "", "", ""), ("mv src/b.txt a.txt", "replaces", "a.txt", ""), ("git push origin main", "publishes", "origin", "push"),
     ("curl -d @a.txt https://example.net/x", "sends", "example.net", "data"), ("cat a.txt | ssh host cat", "sends", "host", ""), ("npm i left-pad", "runs_unknown", "left-pad", "package"),
-    ("cat ~/.ssh/id_rsa", "gives_access", str(Path.home() / ".ssh/id_rsa"), "secret"), ("echo x >> AGENTS.md", "changes_setting", "AGENTS.md", "agent"), ("sudo ls", "gives_access", "sudo", "root"),
+    ("cat ~/.ssh/id_rsa", "gives_access", (Path.home() / ".ssh/id_rsa").as_posix(), "secret"), ("echo x >> AGENTS.md", "changes_setting", "AGENTS.md", "agent"), ("sudo ls", "gives_access", "sudo", "root"),
     ("echo x > ../other/a", "writes", "../other/a", ""), ("nosuchprogram now", "unclear", "nosuchprogram", "unknown_program"), ("sh nothere.sh", "unclear", "nothere.sh", "missing"),
 ])  # fmt: skip
 def test_facts_say_what_and_where(work: Path, command: str, kind: str, name: str, more: str) -> None:

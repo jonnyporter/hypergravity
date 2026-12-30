@@ -13,10 +13,11 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..git_run import ask, run
+from ..platform import at
 from ..git_work import TOOL_FOLDERS, copies_folder
 from . import disk
 from .hiding import EXAMPLE_WORDS, looks_like_env
-from .spots import Refused, Spot, find
+from .spots import Refused, Spot, find, relative
 
 # More than a file with names and values ever has.
 LARGEST = 256 * 1024
@@ -106,7 +107,7 @@ async def _as_their_projects_say(root: str, kept: Kept) -> Kept:
     few = asyncio.Semaphore(6)
 
     async def look(project: str, paths: list[str]) -> tuple[set[str], set[str]]:
-        folder, inside = os.path.join(root, project), [os.path.relpath(path, project) for path in paths]
+        folder, inside = os.path.join(root, project), [relative(path, project) for path in paths]
         async with few:
             in_git = set(await listed(folder, "--cached", "--", *(f":(literal){path}" for path in inside)) or [])
             asked = "".join(f"{path}\0" for path in inside)
@@ -182,7 +183,7 @@ def clone(here: str, there: str, path: str) -> bool:
     if found.data is None:
         return False
     disk.make(to, found.data, is_private=True)
-    os.chmod(to.full, stat.S_IMODE(os.stat(real).st_mode) & 0o666, follow_symlinks=False)
+    at.chmod(to.full, stat.S_IMODE(os.stat(real).st_mode) & 0o666)
     return True
 
 
@@ -193,7 +194,8 @@ def made_from(path: str) -> str | None:
     left = [part for part in parts if part.lower() not in EXAMPLE_WORDS]
     if len(left) == len(parts) or not left or parts[-1].lower() in _NO_EXAMPLE:
         return None
-    made = os.path.join(folder, ("." if left[0].lower() == "env" else "") + ".".join(left))
+    name = ("." if left[0].lower() == "env" else "") + ".".join(left)
+    made = f"{folder}/{name}" if folder else name
     return made if looks_like_env(made) else None
 
 
@@ -207,9 +209,9 @@ def walk(root: str) -> list[str]:
     until = time.monotonic() + _WALKS
     for folder, folders, names in os.walk(root):
         folders[:] = sorted(name for name in folders if name not in TOOL_FOLDERS and name != ".git")
-        inside = os.path.relpath(folder, root)
+        inside = relative(folder, root)
         here = "" if inside == "." else inside
-        found += [os.path.join(here, name) for name in sorted(names) if name != ".DS_Store"]
+        found += [f"{here}/{name}" if here else name for name in sorted(names) if name != ".DS_Store"]
         if len(found) > _MOST_WALKED or time.monotonic() > until:
             break
     return found[:_MOST_WALKED]

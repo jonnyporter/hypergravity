@@ -4,7 +4,6 @@ import asyncio
 import json
 import signal
 import socket
-import sys
 import time
 from pathlib import Path
 
@@ -12,6 +11,7 @@ import httpx
 import websockets
 
 from phone import DoorPhone, Keys
+from support.shell import IS_WINDOWS, interruptible, needed, path_with, press_ctrl_c, python_itself
 
 
 async def test_quit_with_both_clients(tmp_path: Path) -> None:
@@ -21,8 +21,10 @@ async def test_quit_with_both_clients(tmp_path: Path) -> None:
     config = tmp_path / "config.json"
     programs = tmp_path / "programs"
     programs.mkdir()
+    program, told = python_itself()
     env = {
-        "HOME": str(tmp_path), "TMPDIR": str(tmp_path), "PATH": "/usr/bin:/bin", "SHELL": "/bin/false",
+        **needed(tmp_path), **told, "HYPERGRAVITY_CONFIG_PLAINTEXT": "1",  # Only Windows locks the settings.
+        "HOME": str(tmp_path), "TMPDIR": str(tmp_path), "PATH": path_with() if IS_WINDOWS else "/usr/bin:/bin", "SHELL": "/bin/false",
         "PYTHONPATH": str(Path(__file__).resolve().parents[1]),
         "HYPERGRAVITY_CONFIG": str(config), "HYPERGRAVITY_DB": str(tmp_path / "helper.db"),
         "HYPERGRAVITY_HOST": "0:0:0:0:0:0:0:1", "HYPERGRAVITY_KEYCHAIN": "memory",
@@ -34,8 +36,8 @@ async def test_quit_with_both_clients(tmp_path: Path) -> None:
     log = tmp_path / "helper.log"
     with log.open("wb") as output:
         process = await asyncio.create_subprocess_exec(
-            sys.executable, "-B", "-m", "hypergravity_server.cli", "--port", str(port),
-            "--no-lms-autostart", "--no-qr", cwd=tmp_path, env=env, stderr=output,
+            program, "-B", "-m", "hypergravity_server.cli", "--port", str(port),
+            "--no-lms-autostart", "--no-qr", cwd=tmp_path, env=env, stderr=output, **(interruptible() if IS_WINDOWS else {}),
         )
     try:
         async with asyncio.timeout(20), httpx.AsyncClient(
@@ -63,7 +65,10 @@ async def test_quit_with_both_clients(tmp_path: Path) -> None:
                     await asyncio.sleep(0.15)
                     assert not waiting.done()
                     start = time.monotonic()
-                    process.terminate()
+                    if IS_WINDOWS:  # Nothing else there asks a program to end.
+                        await asyncio.to_thread(press_ctrl_c, process)
+                    else:
+                        process.terminate()
                     await process.wait()
                     elapsed = time.monotonic() - start
                     response = await waiting

@@ -23,7 +23,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import update_paths, words
+from . import platform, update_paths, words
+from .computer.commands import steers_apps
 from .computer.tools import COMPUTER_TOOLS, checked
 from .config import get_config_path, get_db_path, is_config_file
 from .files import disk
@@ -43,6 +44,8 @@ from .docs.tools import (
     validate_doc_tool_arguments,
     write_document,
 )
+from .platform.desktop import shell_for_scripts
+from .platform.names import here
 from .preview.browser_tools import (
     BROWSER_TOOL_NAMES,
     PREVIEW_INPUT_TOOL_NAMES,
@@ -53,6 +56,7 @@ from .preview.browser_tools import (
     preview_tool_summary,
     validate_preview_tool_arguments,
 )
+from .starting import end_command, newest_path, own_group, startable
 
 MAX_OUTPUT_CHARS = 16384
 MAX_COMMAND_OUTPUT_BYTES = 64 * 1024
@@ -992,22 +996,25 @@ def _open_workspace_file_readonly(
     if not rel.parts:
         raise IsADirectoryError(f"Not a file: {target_path}")
     if resolved == get_config_path().resolve():
-        raise WorkspaceSecurityError("This file contains your Mac’s pairing key.")
+        raise WorkspaceSecurityError(here("This file contains your Mac’s pairing key."))
 
-    if os.name == "nt":
-        cur = root
-        for part in rel.parts:
-            if part in ("", ".", ".."):
-                raise WorkspaceSecurityError(f"Invalid path component in '{target_path}'")
-            cur = cur / part
-            if cur.is_symlink():
-                raise WorkspaceSecurityError(f"Symlink component rejected for '{target_path}'")
+    if platform.IS_WINDOWS:
         try:
-            file_fd = os.open(str(resolved), os.O_RDONLY | getattr(os, "O_BINARY", 0))
+            checked_path = platform.validate_windows_relative_path(
+                root, str(rel), reject_hardlinks=False
+            )
+        except ValueError as exc:
+            raise WorkspaceSecurityError(str(exc)) from exc
+        if checked_path.is_dir():
+            raise IsADirectoryError(f"Not a file: {target_path}")
+        try:
+            file_fd = os.open(str(checked_path), os.O_RDONLY | platform.O_BINARY)
         except FileNotFoundError as exc:
             raise FileNotFoundError(f"File not found: {target_path}") from exc
-        except IsADirectoryError as exc:
-            raise IsADirectoryError(f"Not a file: {target_path}") from exc
+        except PermissionError as exc:
+            if checked_path.is_dir():
+                raise IsADirectoryError(f"Not a file: {target_path}") from exc
+            raise
     else:
         dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
         nofollow = getattr(os, "O_NOFOLLOW", 0)
@@ -1050,7 +1057,7 @@ def _open_workspace_file_readonly(
     try:
         st = os.fstat(file_fd)
         if is_config_file(file_fd):
-            raise WorkspaceSecurityError("This file contains your Mac’s pairing key.")
+            raise WorkspaceSecurityError(here("This file contains your Mac’s pairing key."))
         if stat.S_ISDIR(st.st_mode):
             raise IsADirectoryError(f"Not a file: {target_path}")
         if not stat.S_ISREG(st.st_mode):
@@ -1313,13 +1320,13 @@ async def _run_bounded_subprocess(
     env: dict[str, str] | None = None,
 ) -> tuple[int, bytes, bytes]:
     proc = await asyncio.create_subprocess_exec(
-        *cmd,
+        *startable(cmd, os.environ.get("PATH", "")),
         cwd=str(cwd),
         env=env,
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
-        start_new_session=True,
+        **own_group(),
     )
     pgid = proc.pid
     stdout_buf = bytearray()
@@ -1404,6 +1411,8 @@ async def search_files(
             "--glob",
             "!.venv/**",
         ]
+        if platform.IS_WINDOWS:
+            base_cmd += ["--path-separator", "/"]
         if glob and glob != "*":
             base_cmd.extend(["--glob", glob])
 
@@ -1920,7 +1929,7 @@ def _verify_parent_inside_workspace(root: Path, target: Path) -> None:
     cur = root
     for part in rel.parts[:-1]:
         cur = cur / part
-        if cur.is_symlink():
+        if cur.is_symlink() or cur.is_junction():
             resolved = cur.resolve()
             if not resolved.is_relative_to(root):
                 raise WorkspaceSecurityError(
@@ -2229,6 +2238,13 @@ _SETS_THINGS_IN_MOTION = {
 }  # fmt: skip
 
 
+def _names(path: Path) -> list[str]:
+    """As the disk compares them. Windows also takes `AGENTS.md.` and `AGENTS.md::$DATA` for AGENTS.md."""
+    if platform.IS_WINDOWS:
+        return [(part.partition(":")[0].rstrip(". ") or part).lower() for part in path.parts]
+    return [part.lower() for part in path.parts]
+
+
 def starts_programs(path: str, folder: str | Path) -> bool:
     """Whether a file can make another program run something later, without anyone asking for it:
     the hooks and settings of git and of the agents. Also true for what lies elsewhere."""
@@ -2238,7 +2254,7 @@ def starts_programs(path: str, folder: str | Path) -> bool:
         real = (root / path).resolve().relative_to(root)
     except (OSError, ValueError):
         return True
-    return any(part.lower() in _SETS_THINGS_IN_MOTION for part in (*written.parts, *real.parts))
+    return any(part in _SETS_THINGS_IN_MOTION for part in (*_names(written), *_names(real)))
 
 
 def is_rule_protected_path(path: str, folder: str | Path) -> bool:
@@ -2254,7 +2270,7 @@ def is_rule_protected_path(path: str, folder: str | Path) -> bool:
     if update_paths.private(root / written) or update_paths.private(root / real):
         return True
     for rel in (written, real):
-        parts = [part.lower() for part in rel.parts]
+        parts = _names(rel)
         if not parts:
             continue
         if parts[-1] in ("agents.md", "claude.md", ".hypergravity"):
@@ -2411,7 +2427,9 @@ def _collect_git_deny_paths(
             dirnames[:] = sorted(
                 name
                 for name in dirnames
-                if name not in SKIP_DIRS and not os.path.islink(os.path.join(dirpath, name))
+                if name not in SKIP_DIRS
+                and not os.path.islink(os.path.join(dirpath, name))
+                and not os.path.isjunction(os.path.join(dirpath, name))
             )
     for extra in extra_git_paths:
         if not str(extra).strip():
@@ -2419,7 +2437,7 @@ def _collect_git_deny_paths(
         extra_path = Path(os.path.abspath(os.path.expanduser(str(extra))))
         if extra_path.name == ".git":
             _record_git_entry(extra_path, extra_path.parent, literals, subpaths, is_root=False)
-        elif os.path.islink(extra_path):
+        elif os.path.islink(extra_path) or os.path.isjunction(extra_path):
             literals.extend(_both_paths(extra_path))
             target = Path(os.path.realpath(extra_path))
             if target.is_dir():
@@ -2544,28 +2562,28 @@ def command_profile(
         raise ValueError("is_rule_run requires a workspace path.")
     if sys.platform != "darwin":
         if is_rule_run:
-            raise WorkspaceSecurityError("Command didn’t run because this Mac can’t restrict rule commands.")  # words: draft
+            raise WorkspaceSecurityError(here("Command didn’t run because this Mac can’t restrict rule commands."))  # words: draft
         return None
     try:
         settings = get_config_path().stat()
     except FileNotFoundError:
         settings = None
     except OSError as exc:
-        raise WorkspaceSecurityError("This Mac can’t check the permissions of its pairing key, so the command didn’t run.") from exc
+        raise WorkspaceSecurityError(here("This Mac can’t check the permissions of its pairing key, so the command didn’t run.")) from exc
 
     # Even a command allowed outside the workspace must leave the key alone.
     # Rules for its name cannot cover a second hard link.
     protect = settings is not None or update_paths.required()
     if (settings and settings.st_nlink > 1) or (protect and not _probe_sandbox_exec()):
-        raise WorkspaceSecurityError("This Mac can’t protect its pairing key, so the command didn’t run.")
+        raise WorkspaceSecurityError(here("This Mac can’t protect its pairing key, so the command didn’t run."))
     if bypass and not is_rule_run:
         return "(version 1)\n(allow default)\n" + _key_rules() if protect else None
     effective_policy = "workspace" if is_rule_run and policy == "unrestricted" else policy
     if not is_shell_sandbox_enabled(effective_policy):
         if is_rule_run:
-            raise WorkspaceSecurityError("Command didn’t run because this Mac can’t restrict rule commands.")  # words: draft
+            raise WorkspaceSecurityError(here("Command didn’t run because this Mac can’t restrict rule commands."))  # words: draft
         if effective_policy == "read_only":
-            raise WorkspaceSecurityError("This Mac can’t keep the command read-only.")  # words: draft
+            raise WorkspaceSecurityError(here("This Mac can’t keep the command read-only."))  # words: draft
         if read_only_paths:
             if is_shell_sandbox_enabled("workspace"):
                 return _build_sandbox_profile(
@@ -2576,7 +2594,7 @@ def command_profile(
                     git_paths=git_paths,
                 )
             raise WorkspaceSecurityError(
-                "This Mac can’t protect read-only repositories, so the command didn’t run."  # words: draft
+                here("This Mac can’t protect read-only repositories, so the command didn’t run.")  # words: draft
             )
         return _key_only_profile() if protect else None
     if workspace is not None:
@@ -2677,17 +2695,7 @@ def preview_run_command(
 
 
 def _pgid_alive(pgid: int) -> bool:
-    if os.name == "nt" or not hasattr(os, "killpg"):
-        return False
-    try:
-        os.killpg(pgid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    except OSError:
-        return False
+    return platform.is_process_group_alive(pgid)
 
 
 async def _terminate_process_group(
@@ -2695,34 +2703,29 @@ async def _terminate_process_group(
     proc: asyncio.subprocess.Process,
     *,
     only_if_alive: bool = False,
+    job: Any = None,
 ) -> None:
-    """Terminate the entire process group (SIGTERM -> grace wait -> SIGKILL), even if leader exited."""
-    if os.name == "nt" or not hasattr(os, "killpg"):
+    """Terminate the entire process group/job tree, even if the leader exited."""
+    if platform.IS_WINDOWS:
+        if job is not None:
+            await asyncio.to_thread(end_command, pgid, job)
+        else:
+            platform.kill_process_tree(pgid, grace_seconds=0.2)
         if proc.returncode is None:
             try:
-                proc.terminate()
+                proc.kill()
             except (ProcessLookupError, OSError):
                 pass
             try:
-                await asyncio.wait_for(proc.wait(), timeout=0.5)
+                await asyncio.wait_for(proc.wait(), timeout=1.0)
             except (asyncio.TimeoutError, ProcessLookupError, OSError):
-                try:
-                    proc.kill()
-                except (ProcessLookupError, OSError):
-                    pass
-                try:
-                    await asyncio.wait_for(proc.wait(), timeout=1.0)
-                except (asyncio.TimeoutError, ProcessLookupError, OSError):
-                    pass
+                pass
         return
 
     if only_if_alive and not _pgid_alive(pgid) and proc.returncode is not None:
         return
 
-    try:
-        os.killpg(pgid, signal.SIGTERM)
-    except (ProcessLookupError, PermissionError, OSError):
-        pass
+    platform.signal_process_group(pgid, signal.SIGTERM)
 
     for _ in range(5):
         if not _pgid_alive(pgid):
@@ -2730,10 +2733,7 @@ async def _terminate_process_group(
         await asyncio.sleep(0.05)
 
     if _pgid_alive(pgid):
-        try:
-            os.killpg(pgid, getattr(signal, "SIGKILL", signal.SIGTERM))
-        except (ProcessLookupError, PermissionError, OSError):
-            pass
+        platform.signal_process_group(pgid, platform.SIGKILL, force=True)
 
     if proc.returncode is None:
         try:
@@ -2785,7 +2785,14 @@ async def run_command_detailed(
         read_only_paths=read_only_paths,
         git_paths=git_paths,
     )
-    if profile is not None:
+    # On a Mac the sandbox keeps every command out of other apps, whoever said yes to it.
+    if sys.platform != "darwin" and not bypass and steers_apps(command):
+        raise WorkspaceSecurityError("Use this session's app tools instead.")  # words: draft
+    if platform.IS_WINDOWS:
+        env["PATH"] = await asyncio.to_thread(newest_path)
+        env.setdefault("PYTHONIOENCODING", "utf-8")  # Otherwise Python writes for an old console there.
+        exec_args = shell_for_scripts(command, environ=env)
+    elif profile is not None:
         exec_args = [
             "/usr/bin/sandbox-exec",
             "-p",
@@ -2794,30 +2801,31 @@ async def run_command_detailed(
             "-lc",
             command,
         ]
-    elif os.name == "nt":
-        exec_args = [os.environ.get("COMSPEC", "cmd.exe"), "/c", command]
     elif sys.platform == "darwin" and Path("/bin/zsh").exists():
         exec_args = ["/bin/zsh", "-lc", command]
     else:
         shell = shutil.which("bash") or shutil.which("zsh") or "/bin/sh"
         exec_args = [shell, "-lc" if Path(shell).name in ("bash", "zsh") else "-c", command]
 
-    spawn_kwargs: dict[str, Any] = {
-        "cwd": str(root),
-        "env": env,
-        "stdin": asyncio.subprocess.DEVNULL,
-        "stdout": asyncio.subprocess.PIPE,
-        "stderr": asyncio.subprocess.PIPE,
-    }
-    if os.name == "nt":
-        creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-        if creationflags:
-            spawn_kwargs["creationflags"] = creationflags
-    else:
-        spawn_kwargs["start_new_session"] = True
-
-    proc = await asyncio.create_subprocess_exec(*exec_args, **spawn_kwargs)
+    proc = await asyncio.create_subprocess_exec(
+        *exec_args,
+        cwd=str(root),
+        env=env,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        **own_group(),
+    )
     pgid = proc.pid
+    win_job = None
+    if platform.IS_WINDOWS and platform.WindowsJobObject is not None:
+        try:
+            win_job = platform.WindowsJobObject(kill_on_close=False)
+            if not win_job.assign_pid(pgid):
+                win_job.close()
+                win_job = None
+        except OSError:
+            win_job = None
     commands = CommandRegistry.shared()
 
     stdout_parts: list[str] = []
@@ -2870,18 +2878,23 @@ async def run_command_detailed(
     )
 
     async def _finish() -> None:
-        await proc.wait()
+        if platform.IS_WINDOWS:
+            # There `wait` also waits for the pipes, which a program in the background may hold open.
+            while proc.returncode is None:
+                await asyncio.sleep(0.02)
+        else:
+            await proc.wait()
         # The command has ended. A program it left running in the background must not keep the step open.
         done, _ = await asyncio.wait({reader_task}, timeout=LEFT_RUNNING_SECONDS)
         if not done:
-            await _terminate_process_group(pgid, proc, only_if_alive=False)
+            await _terminate_process_group(pgid, proc, only_if_alive=False, job=win_job)
         await reader_task
 
     try:
         await asyncio.to_thread(commands.started, pgid)
         await asyncio.wait_for(_finish(), timeout=timeout)
     except asyncio.TimeoutError:
-        await _terminate_process_group(pgid, proc)
+        await _terminate_process_group(pgid, proc, job=win_job)
         return CommandResult(
             output=f"Command timed out after {timeout}s (exit_code=-1)",
             exit_code=-1,
@@ -2889,11 +2902,15 @@ async def run_command_detailed(
             truncated=bool(cap_state["truncated"]),
         )
     except asyncio.CancelledError:
-        await _terminate_process_group(pgid, proc)
+        await _terminate_process_group(pgid, proc, job=win_job)
         raise
     finally:
         # Always terminate any surviving descendants in the process group.
-        await _terminate_process_group(pgid, proc, only_if_alive=True)
+        try:
+            await _terminate_process_group(pgid, proc, only_if_alive=True, job=win_job)
+        finally:
+            if win_job is not None:
+                win_job.close()
         commands.finished(pgid)
 
     exit_code = proc.returncode if proc.returncode is not None else 0

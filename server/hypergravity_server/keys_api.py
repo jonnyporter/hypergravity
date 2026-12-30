@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +20,8 @@ from .rights import allow
 Guard = Callable[..., Awaitable[None]]
 
 SCHEMA_VERSION = 1
+# Windows and Linux have their own defaults. There `command` stands for Ctrl and `option` for Alt.
+IS_MAC = sys.platform == "darwin"
 PACKAGED_KEYBINDINGS_PATH = Path(__file__).resolve().parent / "default-keybindings.json"
 DEFAULT_KEYBINDINGS_PATH = (
     Path(__file__).resolve().parents[2]
@@ -89,6 +92,18 @@ KEY_DISPLAY: dict[str, str] = {
     "left": "←",
     "right": "→",
 }
+PC_MODIFIERS: tuple[tuple[str, str], ...] = (("command", "Ctrl"), ("option", "Alt"), ("control", "Win"), ("shift", "Shift"))
+PC_KEY_DISPLAY: dict[str, str] = {
+    "return": "Enter",
+    "delete": "Backspace",
+    "tab": "Tab",
+    "space": "Space",
+    "escape": "Esc",
+    "up": "Up",
+    "down": "Down",
+    "left": "Left",
+    "right": "Right",
+}
 
 ALWAYS_RESERVED: frozenset[tuple[str, frozenset[str]]] = frozenset({
     ("q", frozenset({"command"})),
@@ -103,6 +118,23 @@ ALWAYS_RESERVED: frozenset[tuple[str, frozenset[str]]] = frozenset({
     ("space", frozenset({"command"})),
     ("space", frozenset({"control"})),
     ("space", frozenset({"command", "control"})),
+})
+# What the system, the settings, Slingshot, Quick Question and the emergency stop have on Windows and Linux.
+PC_RESERVED: frozenset[tuple[str, frozenset[str]]] = frozenset({
+    ("q", frozenset({"command"})),
+    ("w", frozenset({"command"})),
+    (",", frozenset({"command"})),
+    ("tab", frozenset({"command"})),
+    ("tab", frozenset({"command", "shift"})),
+    ("tab", frozenset({"option"})),
+    ("tab", frozenset({"option", "shift"})),
+    ("space", frozenset({"option"})),
+    ("space", frozenset({"option", "shift"})),
+    ("space", frozenset({"command", "option"})),
+    ("escape", frozenset({"option"})),
+    ("escape", frozenset({"command"})),
+    ("escape", frozenset({"command", "shift"})),
+    ("escape", frozenset({"command", "option"})),
 })
 EDITING_KEYS: frozenset[tuple[str, frozenset[str]]] = frozenset({
     ("z", frozenset({"command"})),
@@ -158,9 +190,10 @@ class KeyBinding:
 
 
 def get_default_keybindings_path() -> Path:
-    if PACKAGED_KEYBINDINGS_PATH.exists():
-        return PACKAGED_KEYBINDINGS_PATH
-    return DEFAULT_KEYBINDINGS_PATH
+    path = PACKAGED_KEYBINDINGS_PATH if PACKAGED_KEYBINDINGS_PATH.exists() else DEFAULT_KEYBINDINGS_PATH
+    if IS_MAC:
+        return path
+    return path.with_name("default-keybindings-windows.json")
 
 
 def get_keybindings_path() -> Path:
@@ -184,6 +217,9 @@ def format_keys(key: str | None, modifiers: frozenset[str] | tuple[str, ...]) ->
     if key is None:
         return None
     mod_set = frozenset(modifiers)
+    if not IS_MAC:
+        named = [name for mod, name in PC_MODIFIERS if mod in mod_set]
+        return "+".join([*named, PC_KEY_DISPLAY.get(key, key.upper())])
     prefix = "".join(MODIFIER_SYMBOLS[mod] for mod in SYMBOL_MODIFIER_ORDER if mod in mod_set)
     return prefix + KEY_DISPLAY.get(key, key.upper())
 
@@ -293,7 +329,7 @@ def _check_single_rules(binding: KeyBinding) -> dict[str, Any] | None:
 
     if normalized == "escape":
         return _issue("escape", binding.command, binding.when, words.key_escape(display), keys=display)
-    if combo in ALWAYS_RESERVED:
+    if combo in (ALWAYS_RESERVED if IS_MAC else PC_RESERVED) or (not IS_MAC and "control" in combo[1]):
         return _issue("reserved", binding.command, binding.when, words.key_reserved(display), keys=display)
     if combo in FIXED_MENU_KEYS:
         return _issue("fixed_menu", binding.command, binding.when, words.key_fixed_menu(display), keys=display)

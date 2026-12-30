@@ -7,12 +7,15 @@ import json
 import os
 import re
 import stat
+import sys
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
+
+from ..platform import at, is_elsewhere
 
 ALLOWED_SOURCES = ("claude", "codex", "pi", "t3code")
 SUMMARY_MAX_CHARS = 1200
@@ -23,8 +26,6 @@ _MAX_FILE_BYTES = 64 * 1024 * 1024
 _MAX_LINE_BYTES = 2 * 1024 * 1024
 _TAIL_READ_BYTES = 4 * 1024 * 1024
 _MAX_MENTIONED_FILES = 10
-# macOS SF_DATALESS marks cloud-only files that would download on read.
-_IS_ELSEWHERE = 0x40000000
 
 _UUID_JSONL_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jsonl$",
@@ -36,6 +37,11 @@ _DAY_RE = re.compile(r"^(?:0[1-9]|[12]\d|3[01])$", re.ASCII)
 _CODEX_ROLLOUT_RE = re.compile(r"^rollout-[A-Za-z0-9][A-Za-z0-9._:-]*\.jsonl$", re.ASCII)
 _T3_DB_FILE_RE = re.compile(r"^[A-Za-z0-9._-]+\.(?:sqlite|sqlite3|db)$", re.IGNORECASE | re.ASCII)
 
+# Where the app keeps its own data under the home folder.
+T3_APP_FOLDER: tuple[str, ...] = {
+    "win32": ("AppData", "Roaming", "T3 Code"),
+    "darwin": ("Library", "Application Support", "T3 Code"),
+}.get(sys.platform, (".config", "T3 Code"))
 _CLAUDE_FORBIDDEN_DIRS = frozenset(
     {
         "settings.json",
@@ -115,7 +121,9 @@ class SourceScan:
 
 
 def _is_safe_segment(part: str) -> bool:
-    return bool(part) and part not in (".", "..") and "/" not in part and "\0" not in part
+    if not part or part in (".", "..") or "/" in part or "\0" in part:
+        return False
+    return sys.platform != "win32" or not ("\\" in part or ":" in part)
 
 
 def _is_allowed_pi_filename(name: str) -> bool:
@@ -197,11 +205,10 @@ def match_allowlist(source: str, path: Path, home: Path | None = None) -> tuple[
         if rel == (".t3", "userdata", "state.sqlite"):
             return (".t3", "userdata"), rel
         if (
-            len(rel) == 4
-            and rel[:3] == ("Library", "Application Support", "T3 Code")
-            and is_allowed_t3_db_filename(rel[3])
+            rel[:-1] == T3_APP_FOLDER
+            and is_allowed_t3_db_filename(rel[-1])
         ):
-            return ("Library", "Application Support", "T3 Code"), rel
+            return T3_APP_FOLDER, rel
     raise RefusedPath(f"Path is not allowlisted for {source}.")
 
 
@@ -219,7 +226,7 @@ def open_sub_dir(parent_fd: int, name: str) -> int | None:
     if not _is_safe_segment(name):
         raise RefusedPath(f"Invalid directory segment: {name!r}")
     try:
-        lst = os.lstat(name, dir_fd=parent_fd)
+        lst = at.lstat(name, dir_fd=parent_fd)
     except FileNotFoundError:
         return None
     except OSError:
@@ -227,7 +234,7 @@ def open_sub_dir(parent_fd: int, name: str) -> int | None:
     if stat.S_ISLNK(lst.st_mode) or not stat.S_ISDIR(lst.st_mode):
         raise RefusedPath(f"Refused symlink or non-directory: {name!r}")
     try:
-        next_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+        next_fd = at.open(name, os.O_RDONLY | at.O_DIRECTORY | at.O_NOFOLLOW, dir_fd=parent_fd)
     except OSError as exc:
         if exc.errno == errno.ELOOP:
             raise RefusedPath(f"Refused symlink directory: {name!r}") from exc
@@ -242,7 +249,7 @@ def open_sub_dir(parent_fd: int, name: str) -> int | None:
 def open_dir_chain(base: Path, parts: tuple[str, ...]) -> int | None:
     """Traverse `parts` below `base`, refusing symlinks at every segment."""
     try:
-        fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY)
+        fd = at.open(base, os.O_RDONLY | at.O_DIRECTORY)
     except OSError:
         return None
     for part in parts:
@@ -279,17 +286,17 @@ def open_safe_file(
     name = rel_parts[-1]
     file_fd = -1
     try:
-        lst = os.lstat(name, dir_fd=dir_fd)
+        lst = at.lstat(name, dir_fd=dir_fd)
         if stat.S_ISLNK(lst.st_mode) or not stat.S_ISREG(lst.st_mode):
             raise RefusedPath(f"Refused symlink or non-regular file: {name!r}")
-        if getattr(lst, "st_flags", 0) & _IS_ELSEWHERE:
+        if is_elsewhere(lst):
             raise RefusedPath(f"Skipped cloud-only file: {name!r}")
         allow_real = os.path.realpath(base.joinpath(*allow_parts))
         target_real = os.path.realpath(base.joinpath(*rel_parts))
         if not _is_strictly_inside(target_real, allow_real):
             raise RefusedPath(f"Resolved path escapes allowlist: {name!r}")
         try:
-            file_fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+            file_fd = at.open(name, os.O_RDONLY | at.O_NOFOLLOW | at.O_NONBLOCK, dir_fd=dir_fd)
         except OSError as exc:
             if exc.errno == errno.ELOOP:
                 raise RefusedPath(f"Refused symlink file: {name!r}") from exc
@@ -823,7 +830,7 @@ def read_claude_conversations(
     if projects_fd is None:
         return SourceScan("claude", ())
     try:
-        with os.scandir(projects_fd) as project_entries:
+        with at.scandir(projects_fd) as project_entries:
             for entry in project_entries:
                 if len(items) >= _MAX_FILES_PER_SOURCE:
                     break
@@ -837,7 +844,7 @@ def read_claude_conversations(
                 if cwd_fd is None:
                     continue
                 try:
-                    with os.scandir(cwd_fd) as file_entries:
+                    with at.scandir(cwd_fd) as file_entries:
                         for file_entry in file_entries:
                             if len(items) >= _MAX_FILES_PER_SOURCE:
                                 break
@@ -873,7 +880,7 @@ def _scan_codex_date_tree(
     if sessions_fd is None:
         return 0, None
     try:
-        with os.scandir(sessions_fd) as years:
+        with at.scandir(sessions_fd) as years:
             for year in years:
                 if len(items) >= _MAX_FILES_PER_SOURCE or not _YEAR_RE.fullmatch(year.name):
                     continue
@@ -885,7 +892,7 @@ def _scan_codex_date_tree(
                 if year_fd is None:
                     continue
                 try:
-                    with os.scandir(year_fd) as months:
+                    with at.scandir(year_fd) as months:
                         for month in months:
                             if len(items) >= _MAX_FILES_PER_SOURCE or not _MONTH_RE.fullmatch(month.name):
                                 continue
@@ -897,7 +904,7 @@ def _scan_codex_date_tree(
                             if month_fd is None:
                                 continue
                             try:
-                                with os.scandir(month_fd) as days:
+                                with at.scandir(month_fd) as days:
                                     for day in days:
                                         if len(items) >= _MAX_FILES_PER_SOURCE or not _DAY_RE.fullmatch(day.name):
                                             continue
@@ -909,7 +916,7 @@ def _scan_codex_date_tree(
                                         if day_fd is None:
                                             continue
                                         try:
-                                            with os.scandir(day_fd) as files:
+                                            with at.scandir(day_fd) as files:
                                                 for file_entry in files:
                                                     if len(items) >= _MAX_FILES_PER_SOURCE:
                                                         break
@@ -948,7 +955,7 @@ def _scan_codex_archived(
     if archived_fd is None:
         return 0, None
     try:
-        with os.scandir(archived_fd) as files:
+        with at.scandir(archived_fd) as files:
             for file_entry in files:
                 if len(items) >= _MAX_FILES_PER_SOURCE:
                     break
@@ -1003,7 +1010,7 @@ def read_pi_conversations(
     if sessions_fd is None:
         return SourceScan("pi", ())
     try:
-        with os.scandir(sessions_fd) as cwd_entries:
+        with at.scandir(sessions_fd) as cwd_entries:
             for entry in cwd_entries:
                 if len(items) >= _MAX_FILES_PER_SOURCE:
                     break
@@ -1017,7 +1024,7 @@ def read_pi_conversations(
                 if cwd_fd is None:
                     continue
                 try:
-                    with os.scandir(cwd_fd) as file_entries:
+                    with at.scandir(cwd_fd) as file_entries:
                         for file_entry in file_entries:
                             if len(items) >= _MAX_FILES_PER_SOURCE:
                                 break

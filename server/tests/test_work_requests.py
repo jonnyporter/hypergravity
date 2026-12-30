@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import json
-import shutil
 from pathlib import Path
 from typing import Any
 
 import pytest
 from office import Desk, Office, client, desk, git, needs_engine, office, own_surroundings, put  # noqa: F401
+from support.programs import path_with, shell_program
 
 from hypergravity_server import git_run, git_work, words
 from hypergravity_server.models import SessionSummary
@@ -65,16 +65,15 @@ def github(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Says what is in this file. Without it there is no pull request."""
     programs, answer = tmp_path / "bin", tmp_path / "answer.json"
     programs.mkdir()
-    (programs / "gh").write_text(
-        f'#!/bin/sh\necho "$@" >> {tmp_path}/said\n'
+    shell_program(
+        programs / "gh",
+        f'echo "$@" >> {tmp_path.as_posix()}/said\n'
         f'if [ "$2" = create ]; then cat > /dev/null; echo {URL}; exit 0; fi\n'
-        f'[ -f {answer} ] || {{ echo "no pull requests found for branch \\"$3\\"" >&2; exit 1; }}\ncat {answer}\n'
+        f'[ -f {answer.as_posix()} ] || {{ echo "no pull requests found for branch \\"$3\\"" >&2; exit 1; }}\ncat {answer.as_posix()}',
     )
-    (programs / "gh").chmod(0o755)
 
     async def path() -> str:
-        git_bin = Path(shutil.which("git") or "/usr/bin/git").parent
-        return f"{programs}:{git_bin}:/usr/bin:/bin"
+        return path_with(programs)
 
     for place in (git_work, git_run):
         monkeypatch.setattr(place, "search_path", path)

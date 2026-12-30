@@ -12,7 +12,6 @@ import time
 import uuid
 from collections.abc import Callable
 from contextlib import suppress
-from pathlib import Path as FilePath
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
@@ -37,6 +36,7 @@ from .lifecycle import STARTED_BY_APP
 from .local_api import require_this_mac
 from .models import AGENT_ID_PATTERN, is_valid_agent_id
 from .rights import MAC_ONLY, allow, caller_rights, has_rights, require_rights
+from .starting import can_start
 from .work_steps import StepRefused
 
 AgentId = Annotated[str, Path(pattern=AGENT_ID_PATTERN)]
@@ -362,7 +362,7 @@ def register_agent_routes(
             return _error(400, words.ACP_INVALID_ARGS)
         if not os.path.isabs(command):
             return _error(400, words.ACP_NO_RELATIVE_COMMAND)
-        if not (FilePath(command).is_file() and os.access(command, os.X_OK)):
+        if not can_start(command):
             return _error(400, words.ACP_NOT_EXECUTABLE)
 
         db: Database = request.app.state.db

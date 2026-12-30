@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from ..lmstudio import LMStudioClient
 from ..models import LoadModelRequest
+from ..platform import desktop
 from ..rights import allow
 from . import drives, words
 from .downloads import NoRoom
@@ -204,8 +205,7 @@ def register_model_routes(app: FastAPI, require_auth: Guard, require_this_mac: G
         entry = ours(request).library.get(body.model_id)
         if entry is None or not await asyncio.to_thread(drives.is_there, entry.found.path):
             raise HTTPException(status_code=404, detail=words.not_found(body.model_id))
-        shown = await asyncio.create_subprocess_exec("/usr/bin/open", "-R", entry.found.path)
-        await shown.wait()
+        await asyncio.to_thread(desktop.show_in_folder, entry.found.path)
         return {"status": "shown"}
 
 

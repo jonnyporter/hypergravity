@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
@@ -24,6 +25,11 @@ from hypergravity_server.main import create_app
 from hypergravity_server.models import Work, WorkChecks
 from hypergravity_server.work_checks import WrittenCheck
 from hypergravity_server.work_events import RESOURCE, EventWait, WorkEvents, transitions
+
+
+def _patience(seconds: int) -> int:
+    """Programs take longer to start on Windows."""
+    return seconds if sys.platform != "win32" else 60
 
 
 async def listening(feed: WorkEvents, count: int) -> None:
@@ -108,7 +114,7 @@ async def test_unattended_question_and_completed_run(office: Office) -> None:
     assert not runner.broadcaster.has_listeners(sid)
     feed = office.keeper.feed
     cursor = (await feed.wait(EventWait(timeout=0)))["cursor"]
-    needs = asyncio.create_task(feed.wait(EventWait(since=cursor, timeout=5, kind="needs_you")))
+    needs = asyncio.create_task(feed.wait(EventWait(since=cursor, timeout=_patience(5), kind="needs_you")))
     await listening(feed, 1)
     await runner.handle_user_message(sid, "ask")
     page = await needs
@@ -117,7 +123,7 @@ async def test_unattended_question_and_completed_run(office: Office) -> None:
     assert "colour" not in json.dumps(page)
     work = await office.work(session)
     assert work.asks
-    end = asyncio.create_task(feed.wait(EventWait(since=page["cursor"], timeout=5, kind="finished")))
+    end = asyncio.create_task(feed.wait(EventWait(since=page["cursor"], timeout=_patience(5), kind="finished")))
     await listening(feed, 1)
     await runner.resolve_question(work.asks.id, "Red")
     completed = await end
@@ -135,7 +141,7 @@ async def test_check_failure_does_not_name_a_command(office: Office, monkeypatch
     checks = await checker.choose(session, [WrittenCheck(command="echo private-command", name="private-build")])
     monkeypatch.setattr("hypergravity_server.work_checks.command_profile", Mock(side_effect=tools.WorkspaceSecurityError()))
     feed = office.keeper.feed
-    failure = asyncio.create_task(feed.wait(EventWait(kind="check_failed", timeout=8)))
+    failure = asyncio.create_task(feed.wait(EventWait(kind="check_failed", timeout=_patience(8))))
     await listening(feed, 1)
     await checker.run(session, checks)
     [event] = (await failure)["events"]
@@ -147,8 +153,8 @@ async def test_a_copy_becomes_ready_and_reaches_main(office: Office) -> None:
     session = await office.copy()
     feed = office.keeper.feed
     root = str(office.repo)
-    ready = asyncio.create_task(feed.wait(EventWait(kind="ready", project=root, timeout=15)))
-    landed = asyncio.create_task(feed.wait(EventWait(kind="in_main", project=root, timeout=15)))
+    ready = asyncio.create_task(feed.wait(EventWait(kind="ready", project=root, timeout=_patience(15))))
+    landed = asyncio.create_task(feed.wait(EventWait(kind="in_main", project=root, timeout=_patience(15))))
     try:
         await listening(feed, 2)
         await office.writes(session)

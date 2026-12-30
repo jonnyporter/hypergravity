@@ -13,6 +13,7 @@ EXTERNAL = {
     ("rules_runner.py", "disk is full"), ("work_texts.py", "add test"), ("find.py", "hugging face"),
     ("alone.py", "login item"), ("library.py", "lm studio"), ("service.py", "lm studio"), ("mac.py", "not found"),
     ("Copy.swift", "not found"), ("APIClient.swift", "not found"), ("NightCalls.swift", "not found"),
+    ("perigee_hip.py", "too long"),
 }
 LEGACY = {
     ("ModelsWork.swift", "not responding"), ("ModelsWork.swift", "try again"),

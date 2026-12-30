@@ -24,6 +24,7 @@ from hypergravity_server.relay import Relay
 from tests.fake_relay import FakeRelay
 from tests.fake_screen import COLOR, HEIGHT, PAPER, WIDTH
 from tests.phone import DoorPhone, Keys, Left, RelayPhone, Stream
+from support.rights import is_private
 from tests.test_rights import _pair_with, _running_helper
 
 
@@ -499,7 +500,7 @@ async def test_recover_an_interrupted_session_once(tmp_path: Path) -> None:
     start, end = [json.loads(line) for line in path.read_text().splitlines()]
     assert start["event"] == "start" and end["event"] == "end" and end["reason"] == "interrupted"
     assert start["device"] == end["device"] and start["mode"] == end["mode"]
-    assert path.stat().st_mode & 0o077 == 0
+    assert is_private(path)
 
 
 async def test_cannot_capture_without_a_record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

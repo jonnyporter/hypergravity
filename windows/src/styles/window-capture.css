@@ -1,0 +1,15 @@
+/* Windows of other apps that go along with a message */
+
+.box-windows { display: grid; gap: 6px; max-height: 30vh; margin-bottom: 12px; overflow-y: auto; }
+.box-window { min-width: 0; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--hg-rule); }
+.box-window > div { display: flex; align-items: center; gap: 8px; padding: 2px 4px 2px 10px; }
+.box-window > div > button:first-child { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; padding: 0; border: 0; background: none; color: var(--hg-ink); font: 13px/1.4 var(--font-sans); text-align: start; cursor: default; }
+.box-window > div > button:first-child > svg { flex: none; color: var(--hg-muted); }
+.box-window > div > button:first-child > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.box-window > pre { box-sizing: border-box; max-height: min(140px, 20vh); margin: 0; padding: 10px; border-top: 1px solid var(--hg-rule); overflow-y: auto; color: var(--hg-muted); font: 12.5px/1.4 var(--font-mono); overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; }
+.box-window > pre.is-empty { color: var(--hg-dim); }
+
+.box-window-hint { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; color: var(--hg-muted); font-size: 13px; line-height: 1.4; }
+
+/* While a window can be picked, also over this one */
+:root[data-captures] * { cursor: crosshair !important; }

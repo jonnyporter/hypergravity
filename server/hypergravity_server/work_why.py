@@ -125,6 +125,27 @@ def _resolve_repo_path(toplevel: str, folder: str, path: str | Path) -> tuple[st
     return resolved_rel if is_secret else logical_rel, is_secret
 
 
+async def _as_git_keeps_it(toplevel: str, rel: str, *contents: Content) -> list[Content]:
+    """The same contents with the line ends that Git gives them. In a folder on Windows lines usually end with two
+    characters and in Git with one, and a step is only found again when both are the same."""
+    raw = [content.encode(errors="surrogateescape") if isinstance(content, str) else content for content in contents]
+    if not any(b"\r\n" in content for content in raw if content):
+        return list(contents)
+    told = await ask(toplevel, "ls-files", "--eol", "--cached", "--others", "-z", "--", f":(literal){rel}")
+    if told is None:
+        return list(contents)
+    # `i/lf w/crlf attr/text=auto eol=lf`, a tab, and then the name.
+    index, _, rest = told.split("\0")[0].partition("\t")[0].partition(" ")
+    rules = rest.partition("attr/")[2].split()
+    if "-text" in rules:
+        return list(contents)
+    if "text" not in rules:  # Git finds out for itself whether it is a text, and leaves alone what it has like this.
+        is_asked = "text=auto" in rules or (await ask(toplevel, "config", "--get", "core.autocrlf") or "").lower() in ("true", "input", "yes", "on", "1")
+        if not is_asked or index in ("i/crlf", "i/mixed", "i/-text"):
+            return list(contents)
+    return [content if content is None or b"\0" in content else content.replace(b"\r\n", b"\n") for content in raw]
+
+
 def _db_has_row(db_path: Path, query: str, value: str) -> bool:
     try:
         uri = f"{db_path.resolve().as_uri()}?mode=ro"
@@ -416,6 +437,7 @@ class WorkWhy:
         await self._refresh_nets(session, base_folder, toplevel, root)
         # Strip known .env values before writing; leave other secret patterns intact so Origins marks is_held_back.
         kept_message = self._nets.out_of(session, message)
+        before, after = await _as_git_keeps_it(toplevel, rel, before, after)
 
         def record() -> None:
             origins = self._origins_for(root)
@@ -586,6 +608,7 @@ class WorkWhy:
         if rel is None or is_secret:
             return WhyLine(file=rel if rel is not None else str(path), line=line, note=NOTE_MISSING)
         root = await project_of(str(project) if project is not None else folder_str)
+        (content,) = await _as_git_keeps_it(toplevel, rel, content)
 
         def lookup() -> tuple[bool, list[Origin] | None]:
             origins = self._origins_for(root)

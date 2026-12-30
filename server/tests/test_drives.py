@@ -6,6 +6,7 @@ import asyncio
 import os
 import re
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -13,9 +14,11 @@ from pathlib import Path
 
 import pytest
 
-from hypergravity_server.localmodels import drives, service, words
+from hypergravity_server.localmodels import drives, find, service, words
 from hypergravity_server.localmodels.process import EngineError
+from hypergravity_server.platform import is_process_alive
 from slow_drive import Drive, hold  # noqa: F401
+from support.junction import junction
 from test_local_models import lm, look, make_gguf
 from test_local_service import Make, ask, make  # noqa: F401
 
@@ -26,6 +29,7 @@ def left() -> int:
     return sum(thread.name == "asks a drive" for thread in threading.enumerate())
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="Only macOS has /sbin/mount and /Volumes")
 def test_macos_says_which_drives_there_are() -> None:
     told = subprocess.run(["/sbin/mount"], capture_output=True, text=True, check=True).stdout
     names = re.findall(r" on /Volumes/(.+) \(", told)
@@ -34,6 +38,24 @@ def test_macos_says_which_drives_there_are() -> None:
     assert not drives.is_connected("No such drive")
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Only Windows has letters")
+def test_windows_tells_its_own_disks_from_the_other_drives(tmp_path: Path) -> None:
+    own = os.environ["SystemDrive"]
+    assert own not in drives.connected(exact=True) and drives.name_of(tmp_path) == drives.name_of(f"{own}/") == ""
+    there = {name.upper() for name in drives.connected()}
+    away = next(f"{letter}:" for letter in "QRSTUVWXYZ" if not os.path.exists(f"{letter}:/") and f"{letter}:" not in there)
+    assert drives.name_of(f"{away.lower()}/models/x.gguf") == away and not drives.is_connected(away)
+    assert drives.folder_of(away) == f"{away}\\"
+    # Nobody can say whether another computer is there without asking it.
+    share = "\\\\server\\models"
+    assert drives.outside(f"{share}\\x.gguf") == drives.outside("//server/models/x.gguf") == share
+    assert drives.outside("\\\\?\\UNC\\server\\models\\x.gguf") == share and drives.is_connected(share)
+    junction(tmp_path / "models", f"{away}\\deep")
+    assert drives.name_of(tmp_path / "models/me/x.gguf") == away
+    assert find.state_of(Path(f"{away}/deep")) == find.DRIVE_MISSING
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Only Windows has letters")
 def test_a_link_leads_to_its_drive(tmp_path: Path) -> None:
     (tmp_path / "models").symlink_to("/Volumes/Some Drive/deep")
     (tmp_path / "again").symlink_to("models")
@@ -181,8 +203,7 @@ async def test_loading_ends_when_the_drive_hangs(
     assert str(told.value) == words.drive_stopped("One", "Slow")
     assert len(str(told.value)) <= 160
     # Its program is gone, and the next message loads it again.
-    with pytest.raises(ProcessLookupError):
-        os.kill(int((control / "pids").read_text().split()[0]), 0)
+    assert not is_process_alive(int((control / "pids").read_text().split()[0]))
     drive.answer()
     models.library.looked_at = None
     assert "content_delta" in [e.kind for e in await ask(models)]

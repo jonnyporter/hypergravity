@@ -8,7 +8,6 @@ import binascii
 import json
 import os
 import re
-import signal
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from typing import Any
@@ -22,7 +21,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from starlette.websockets import WebSocketDisconnected
 from pydantic import BaseModel, Field, StrictBool, ValidationError
 
-from .. import words
+from .. import platform, words
 from ..clients import ROUTE_LOCAL_NETWORK, ROUTE_RELAY, ROUTE_TAILSCALE, is_this_mac, route_of
 from ..git_api import Session
 from ..models import ProofSummary
@@ -572,7 +571,7 @@ async def _capture_simulator_jpeg(sim_service: SimulatorService, udid: str) -> b
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
-            start_new_session=True,
+            **platform.new_session_kwargs(),
         )
     except OSError:
         return None
@@ -581,14 +580,12 @@ async def _capture_simulator_jpeg(sim_service: SimulatorService, udid: str) -> b
             proc.communicate(), timeout=_STREAM_CAPTURE_TIMEOUT_SECONDS
         )
     except TimeoutError:
-        with suppress(OSError):
-            os.killpg(proc.pid, signal.SIGKILL)
+        platform.signal_process_group(proc.pid, force=True)
         with suppress(BaseException):
             await proc.wait()
         return None
     except BaseException:
-        with suppress(OSError):
-            os.killpg(proc.pid, signal.SIGKILL)
+        platform.signal_process_group(proc.pid, force=True)
         with suppress(BaseException):
             await proc.wait()
         raise

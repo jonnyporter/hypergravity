@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient
 
 # Import main before office/docs so agents initializes before git_work's adapter import.
 from hypergravity_server.main import create_app
-from hypergravity_server import words
+from hypergravity_server import platform, words
 from hypergravity_server.config import ServerConfig, decode_key
 from hypergravity_server.docs import api as docs_api
 from hypergravity_server.docs import archives, ooxml_safe, tables
@@ -35,6 +35,7 @@ from hypergravity_server.mcp_secrets import McpSecrets, SecretValues
 from hypergravity_server.rights import route_scopes
 from hypergravity_server.tools_store import ServerRecord, ToolRecord
 from office import make_repo, own_surroundings
+from support.programs import script_program
 from tests.phone import DoorPhone, Keys
 from tests.test_channel import free_socket
 from tests.test_server import MockLMStudioClient
@@ -90,9 +91,7 @@ for line in sys.stdin:
     sys.stdout.write(json.dumps(reply) + "\\n")
     sys.stdout.flush()
 """
-    script.write_text(code, encoding="utf-8")
-    script.chmod(0o755)
-    return script
+    return script_program(script, code)
 
 
 def _make_zip_with_cases(path: Path) -> None:
@@ -413,7 +412,7 @@ def test_opened_raw_file_close_does_not_block_or_double_close(
     entered = threading.Event()
     release = threading.Event()
     closed: list[int] = []
-    real_pread = os.pread
+    real_pread = platform.pread
     real_close = os.close
 
     def blocking_pread(fd: int, size: int, offset: int) -> bytes:
@@ -427,7 +426,7 @@ def test_opened_raw_file_close_does_not_block_or_double_close(
             closed.append(fd)
         real_close(fd)
 
-    monkeypatch.setattr(os, "pread", blocking_pread)
+    monkeypatch.setattr(platform, "pread", blocking_pread)
     monkeypatch.setattr(os, "close", tracking_close)
 
     reader = threading.Thread(target=lambda: raw.read(5))

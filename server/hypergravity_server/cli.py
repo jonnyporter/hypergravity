@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import base64
 import io
+import json
 import os
 import signal
 import socket
@@ -13,12 +14,14 @@ import sys
 import threading
 from collections.abc import Sequence
 from contextlib import redirect_stdout, suppress
+from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
 import uvicorn
 from fastapi import FastAPI
 
+from . import platform
 from .callers import Callers
 from .config import (
     ServerConfig,
@@ -71,16 +74,69 @@ def resolve_effective_config(
     *,
     host: str | None = None,
     port: int | None = None,
+    allow_ephemeral_port: bool = False,
 ) -> ServerConfig:
     """Load config once and apply explicit CLI overrides consistently."""
     cfg = load_or_create_config()
     if host is not None and host.strip():
         cfg.host = host.strip()
     if port is not None:
-        if not (1 <= port <= 65535):
-            raise ValueError(f"Port must be between 1 and 65535, got {port}.")
+        min_port = 0 if allow_ephemeral_port else 1
+        if not (min_port <= port <= 65535):
+            raise ValueError(f"Port must be between {min_port} and 65535, got {port}.")
         cfg.port = port
     return cfg
+
+
+_MAX_BOOTSTRAP_BYTES = 4096
+
+
+@dataclass(frozen=True)
+class _BootstrapFrame:
+    bearer: str | None = None
+    app_secret: str | None = None
+    nonce: str | None = None
+
+
+def _read_bounded_stdin_line(fd: int, max_bytes: int = _MAX_BOOTSTRAP_BYTES) -> bytes:
+    """Read one newline-terminated line from `fd` byte-by-byte without over-reading past `\\n`."""
+    buf = bytearray()
+    while len(buf) < max_bytes:
+        ch = os.read(fd, 1)
+        if not ch:
+            break
+        buf.extend(ch)
+        if ch == b"\n":
+            return bytes(buf)
+    raise ValueError("Bootstrap frame exceeded limit or ended before newline.")
+
+
+def _read_bootstrap(app_owned: bool) -> _BootstrapFrame:
+    """Read bounded Windows JSON bootstrap frame or legacy macOS 45-byte app secret from stdin.
+
+    Windows contract (`HYPERGRAVITY_BOOTSTRAP_PIPE=1` with `--app-owned`):
+      `{"version":1,"bearer":"<32B b64url>","app_secret":"<32B b64>","nonce":"<16B hex>"}\\n` (<= 4 KiB)
+    Legacy macOS contract (`HYPERGRAVITY_APP_PIPE=1|trial` with `--app-owned`):
+      45-byte base64 line carrying the 32-byte app secret.
+    """
+    bootstrap_flag = os.environ.pop("HYPERGRAVITY_BOOTSTRAP_PIPE", None)
+    if bootstrap_flag == "1" and app_owned:
+        raw = _read_bounded_stdin_line(sys.stdin.fileno(), _MAX_BOOTSTRAP_BYTES)
+        parsed = json.loads(raw.decode("utf-8"))
+        if not isinstance(parsed, dict) or parsed.get("version") != 1:
+            raise ValueError("Unsupported bootstrap frame version.")
+        bearer = parsed.get("bearer")
+        app_secret = parsed.get("app_secret")
+        nonce = parsed.get("nonce")
+        if not isinstance(bearer, str) or len(bearer) < 16 or not bearer.isascii():
+            raise ValueError("Invalid bootstrap bearer.")
+        if not isinstance(app_secret, str) or len(base64.b64decode(app_secret, validate=True)) != 32:
+            raise ValueError("Invalid bootstrap app_secret.")
+        if not isinstance(nonce, str) or not (1 <= len(nonce) <= 128) or not nonce.isascii():
+            raise ValueError("Invalid bootstrap nonce.")
+        return _BootstrapFrame(bearer=bearer, app_secret=app_secret, nonce=nonce)
+
+    return _BootstrapFrame(app_secret=_app_secret(app_owned))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -127,10 +183,26 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        cfg = resolve_effective_config(host=args.host, port=args.port)
+        cfg = resolve_effective_config(
+            host=args.host,
+            port=args.port,
+            allow_ephemeral_port=bool(args.app_owned),
+        )
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr, flush=True)
         return EXIT_BAD_SETTINGS
+
+    # Preserve HYPERGRAVITY_APP_PIPE trial check before popping bootstrap env flags.
+    is_trial = args.app_owned and os.environ.get("HYPERGRAVITY_APP_PIPE") == "trial"
+    try:
+        bootstrap = _read_bootstrap(args.app_owned)
+    except (OSError, ValueError) as exc:
+        print(f"Error: Invalid bootstrap frame: {exc}", file=sys.stderr, flush=True)
+        return EXIT_BAD_SETTINGS
+
+    if bootstrap.bearer is not None and args.stdio:
+        # Nothing else calls there, so it takes the place of the saved one. Never written to config.json.
+        cfg.token = bootstrap.bearer
 
     db_path = get_db_path()
     lock = InstanceLock(db_path)
@@ -156,9 +228,20 @@ def main(argv: list[str] | None = None) -> int:
         except PortInUseError as exc:
             print(f"Error: {exc}", file=sys.stderr, flush=True)
             return EXIT_PORT_IN_USE
-        if args.save_port and args.port is not None:
+        actual_port = int(listeners[0].getsockname()[1])
+        if cfg.port == 0:
+            cfg.port = actual_port
+            lock.update_port(actual_port)
+        if args.save_port and args.port is not None and args.port != 0:
             update_saved_config({"port": args.port})
-        return _serve(cfg, *listeners, db_path=db_path, args=args)
+        return _serve(
+            cfg,
+            *listeners,
+            db_path=db_path,
+            args=args,
+            bootstrap=bootstrap,
+            trial=is_trial,
+        )
     finally:
         lock.release()
 
@@ -306,23 +389,56 @@ def _serve(
     *,
     db_path: Path,
     args: argparse.Namespace,
+    bootstrap: _BootstrapFrame | None = None,
+    trial: bool = False,
 ) -> int:
     commands = CommandRegistry.shared()
     commands.use_file_for(db_path)
     ended = commands.end_leftovers()
     if ended:
-        print(f"Stopped {ended} {'command' if ended == 1 else 'commands'} left over from a crash.", flush=True)
+        target_stream = sys.stderr if (bootstrap and bootstrap.nonce) else sys.stdout
+        print(
+            f"Stopped {ended} {'command' if ended == 1 else 'commands'} left over from a crash.",
+            file=target_stream,
+            flush=True,
+        )
 
     allow_many_connections()
-    trial = args.app_owned and os.environ.get("HYPERGRAVITY_APP_PIPE") == "trial"
     committed = threading.Event() if trial else None
+    callers = Callers.when_possible(cfg.port, started_by_app=args.app_owned)
+    if platform.IS_WINDOWS and args.app_owned and callers is None:
+        print(
+            "Error: Mandatory Windows peer verification could not initialize; refusing app-owned startup.",
+            file=sys.stderr,
+            flush=True,
+        )
+        local.close()
+        for listener in network if isinstance(network, Sequence) else (network,):
+            if listener is not None:
+                listener.close()
+        return EXIT_BAD_SETTINGS
+
+    app_secret = bootstrap.app_secret if bootstrap is not None else _app_secret(args.app_owned)
     app = create_app(
-        config=cfg, network=network, callers=Callers.when_possible(cfg.port, started_by_app=args.app_owned),
-        warm_routes=args.app_owned, mac_app_secret=_app_secret(args.app_owned), update_committed=committed,
+        config=cfg, network=network, callers=callers,
+        warm_routes=args.app_owned, mac_app_secret=app_secret,
+        app_key=bootstrap.bearer if bootstrap is not None else None, update_committed=committed,
     )
     app.state.started_by = STARTED_BY_APP if args.app_owned else STARTED_BY_TERMINAL
 
+    ready_nonce = bootstrap.nonce if bootstrap is not None else None
+    bound_port = int(local.getsockname()[1])
+
     class HelperServer(uvicorn.Server):
+        async def startup(self, sockets: list[socket.socket] | None = None) -> None:
+            await super().startup(sockets=sockets)
+            if self.started and ready_nonce is not None:
+                ready_frame = json.dumps(
+                    {"version": 1, "ready": True, "port": bound_port, "nonce": ready_nonce},
+                    separators=(",", ":"),
+                )
+                print(ready_frame, flush=True)
+
         async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
             # Uvicorn waits for outstanding requests before it runs the lifespan cleanup.
             app.state.work.feed.close()
@@ -332,7 +448,7 @@ def _serve(
         uvicorn.Config(
             app,
             host="127.0.0.1",
-            port=cfg.port,
+            port=bound_port,
             # Whoever calls is known by their address, so nobody may claim another one.
             proxy_headers=False,
             timeout_graceful_shutdown=3,
@@ -344,11 +460,7 @@ def _serve(
 
     if args.app_owned:
         # A group of its own, so the app can end everything the helper started if it crashes.
-        if hasattr(os, "setpgid"):
-            try:
-                os.setpgid(0, 0)
-            except OSError:
-                pass
+        platform.set_own_process_group()
 
         def _owner_gone() -> None:
             server.should_exit = True
@@ -367,8 +479,16 @@ def _serve(
         if not args.no_qr:
             _show_pairing_code(app, cfg)
 
-    print(f"Starting Hypergravity on {cfg.host}:{cfg.port}", flush=True)
-    server.run(sockets=[local])
+    if ready_nonce is None:
+        print(f"Starting Hypergravity on {cfg.host}:{bound_port}", flush=True)
+    else:
+        print(f"Starting Hypergravity on 127.0.0.1:{bound_port}", file=sys.stderr, flush=True)
+    try:
+        server.run(sockets=[local])
+    except KeyboardInterrupt:
+        # On Windows nothing but Ctrl-C ends it in a terminal, and by now everything is closed.
+        if not platform.IS_WINDOWS:
+            raise
     return 0 if server.started else 1
 
 

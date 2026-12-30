@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
+from support.rights import has_rights, open_to_others
 from office import git
 from test_agents import EVERYONE, Desk, desk
 
@@ -78,6 +79,7 @@ async def test_all_agents_can_ask_for_a_key(
     assert waiting["detail"] == words.wants_a_key("STRIPE_KEY")
 
     assert key_desk.runner.asked is not None
+    open_to_others(key_desk.folder)
     await key_desk.runner.asked.answer(asked["id"], KEY)
     assert await key_desk.done(session) == "completed"
     assert key_desk.event("approval_required") is None
@@ -85,7 +87,7 @@ async def test_all_agents_can_ask_for_a_key(
     assert cancelled is not None and cancelled["id"] == asked["id"]
 
     env_file = key_desk.folder / ".env"
-    assert env_file.exists() and (env_file.stat().st_mode & 0o777) == 0o600
+    assert env_file.exists() and has_rights(env_file, 0o600)
     assert f"STRIPE_KEY={KEY}" in env_file.read_text().replace('"', "").replace("'", "")
     assert ".env" not in git(key_desk.folder, "status", "--porcelain")
 

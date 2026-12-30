@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import shlex
+import sys
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
@@ -26,6 +27,8 @@ HELP = """  hyg computer           check Mac permissions, --ask accessibility or
                          --on or --off for this session
                          --allow APP_ID [--project] or --revoke WHAT
                          --answer ID DECISION or --go-on ID"""
+if sys.platform != "darwin":  # `here` only knows "this Mac" and "your Mac".
+    HELP = HELP.replace("check Mac permissions", "check permissions").replace("this whole Mac", "this whole computer")
 
 _KEYS = {"approve": "y", "approve_session": "s", "approve_always": "p", "reject": "n"}
 _ASKS = {

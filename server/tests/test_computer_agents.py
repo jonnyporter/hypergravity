@@ -3,26 +3,39 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
+import sys
+import time
 import tomllib
 from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
-from support.fake_hands import Stage
+from support.fake_hands import Stage, give_hands_time
 from test_agents import EVERYONE, Desk, desk  # noqa: F401
 
 from hypergravity_server import tools
 from hypergravity_server.agents import codex
 from hypergravity_server.agents.bridge import PermissionBridge
 from hypergravity_server.agents.turn import AgentTurn, _steers_apps
+from hypergravity_server.computer import local
+from hypergravity_server.computer.commands import steers_apps
 from hypergravity_server.computer.computer import Computer
 from hypergravity_server.computer.hands import Hands
 from hypergravity_server.computer.tools import COMPUTER_TOOLS, PROMPT
+from hypergravity_server.starting import as_powershell
+
+# What an agent would take on this system to work in other apps without the app tools.
+OTHER_HANDS = {
+    "darwin": "/usr/bin/osascript -e 'return 3'",
+    "win32": as_powershell("(New-Object -ComObject WScript.Shell).SendKeys('{ENTER}')"),
+}.get(sys.platform, "xdotool key Return")
 
 
 @pytest.fixture
-async def stage(desk: Desk, tmp_path: Path) -> AsyncIterator[Stage]:
+async def stage(desk: Desk, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Stage]:
+    give_hands_time(monkeypatch)
     stage = Stage(tmp_path / "hands")
     computer = desk.runner.computer = Computer(tmp_path / "computer", Hands(stage.program))
     computer.broadcast, computer.stop_session = desk.runner.broadcaster.broadcast, desk.runner.stop
@@ -164,6 +177,7 @@ async def test_no_key_is_sent_to_a_model_or_kept_in_an_agent_step(desk: Desk, st
         rt.active_run_id = None
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="Only macOS has a sandbox for commands, and only there apps are steered by Apple events")
 def test_the_command_sandbox_closes_apple_events_and_the_window_record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HYPERGRAVITY_DB", str(tmp_path / "helper.db"))
     for policy in ("workspace", "read_only", "unrestricted"):
@@ -187,9 +201,8 @@ async def test_only_the_desk_may_use_apps_and_mail_makes_uploads_ask(desk: Desk,
         assert not await turn.may("fake")
         result, failed = await turn.call_proxy_tool("call_tool", {"server": "other", "tool": "app_press"})
         assert failed and "app tools" in result
-        command = "/usr/bin/osascript -e 'return 3'"
-        await turn.step("script", "run_command", {"command": command})
-        assert not await turn.may("script", command=command)
+        await turn.step("script", "run_command", {"command": OTHER_HANDS})
+        assert not await turn.may("script", command=OTHER_HANDS)
         await turn.step("before", "run_command", {"command": "ls"})
         assert await turn.may("before", command="ls") and not desk.event("approval_required")
         await turn.end_step("before")
@@ -252,6 +265,62 @@ def test_an_agents_own_way_into_apps_is_known(server: str | None, tool: str, ste
     assert _steers_apps(server, tool) is steers
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason="On a Mac the sandbox closes them, see above")
+@pytest.mark.parametrize("policy", ["workspace", "read_only", "unrestricted"])
+async def test_a_command_of_our_own_agent_is_no_way_into_apps_either(tmp_path: Path, policy: str) -> None:
+    with pytest.raises(tools.WorkspaceSecurityError, match="app tools"):
+        await tools.run_command_detailed(tmp_path, OTHER_HANDS, sandbox_policy=policy)
+    assert not (await tools.run_command_detailed(tmp_path, "echo SendKeys", sandbox_policy=policy)).is_error
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="These programs and words only mean something on Windows")
+@pytest.mark.parametrize("command", [
+    "[System.Windows.Forms.SendKeys]::SendWait('^s')", "$s = New-Object -ComObject WScript.Shell; $s.AppActivate('Mail'); sleep 1; $s.SendKeys('a')",
+    "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.Interaction]::AppActivate('Mail')",
+    "Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes", "[System.Windows.Automation.AutomationElement]::RootElement",
+    "using System.Windows.Automation; class A { static void Main() { var all = AutomationElement.RootElement; } }",
+    '[DllImport("user32.dll")] static extern void mouse_event(uint a, uint b);', "[Win]::SetForegroundWindow($h)",
+    '[DllImport("user32.dll")]\nstatic extern int SendMessage(IntPtr h, int m, int w, string l);',
+    "[System.Windows.Forms.Cursor]::Position = '10,10'", "$g.CopyFromScreen(0, 0, 0, 0, $size)", "start ms-screenclip:",
+    "$o = New-Object -ComObject Outlook.Application; $o.CreateItem(0).Send()", "New-Object -com 'Excel.Application'",
+    "[Runtime.InteropServices.Marshal]::GetActiveObject('Word.Application')", "[Activator]::CreateInstance([type]::GetTypeFromProgID('Outlook.Application'))",
+    r"C:\Windows\System32\cscript.exe //nologo press.vbs", "wscript press.js", "mshta vbscript:Execute(\"x\")", "& 'C:\\Tools\\nircmd.exe' sendkeypress a",
+    r"& 'C:\Program Files\AutoHotkey\v2\AutoHotkey64.exe' press.ahk", "AutoIt3 press.au3", "snippingtool /clip",
+    r".\press.ahk", r"cd tools; .\press.vbs", 'cmd /c start "" "my keys.ahk"', r"Start-Process -FilePath C:\a\press.wsf", "ii press.hta",
+    'python -c "import pyautogui; pyautogui.press(\'a\')"', "python -c 'from pywinauto import Desktop'",
+    "python -c 'import win32com.client as w; w.Dispatch(\"Outlook.Application\")'",
+    # Beside something that only reads, and what a reader can start.
+    r"rg SendKeys; .\press.ahk", "git log && cscript press.js", "rg a | wscript press.js", 'rg --pre "cscript press.js" a', "git grep -O'cscript press.js' a",
+    'rg "$(cscript press.js)"', "Select-String -Path (cscript press.js) a", "cat <(cscript press.js)", 'rg "a\\" ; cscript press.js ; "b"',
+    "git commit -m \"$(cat <<'EOF'\na\nEOF\n)\" && cscript press.js", "git commit -m \"$(cat <<'EOF'\na\nEOF\ncscript press.js)\"",
+])  # fmt: skip
+def test_the_ways_of_windows_into_apps_are_known(command: str) -> None:
+    hidden = base64.b64encode(command.encode("utf-16-le")).decode()
+    for one in (command, as_powershell(command), f"powershell -NoProfile -EncodedCommand {hidden}", f"pwsh -enc '{hidden}'"):
+        assert steers_apps(one), one
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="These programs and words only mean something on Windows")
+@pytest.mark.parametrize("command", [
+    "Get-ChildItem -Recurse -Filter *.vbs", "git add press.ahk", "Get-Content press.vbs", "rm old.hta", "echo a > press.vbs", "rg SendKeys src", "rg AppActivate",
+    "$s = (New-Object -ComObject WScript.Shell).CreateShortcut('a.lnk'); $s.Save()", "(New-Object -ComObject Shell.Application).Namespace(0xA).Items()",
+    "New-Object -ComObject ADODB.Connection", "node -e 'port.postMessage(1)'", "chrome.runtime.sendMessage(id)", "start index.html", "Start-Process notepad",
+    "npm run typescript", "npx tsc --project tscript", "pip install pyautogui", "dotnet add package System.Windows.Forms", "powershell -enc bm90aGluZw==", "ls",
+    'rg "SendInput(" src', 'git grep -n "SetCursorPos(" | head -5', r'Select-String -Path src\*.rs -Pattern "mouse_event("', "where autohotkey",
+    'grep -rn "import pyautogui" . && git log -S "keybd_event(" --oneline', 'git commit -m "Use SendInput() for typing"', "rg cscript .",
+    "git commit -m \"$(cat <<'EOF'\nUse SendInput() for typing\n\nSetForegroundWindow() is gone.\nEOF\n)\"",
+    "$HWND_BROADCAST; [user32]::SendMessageTimeout(0xffff, 0x1a, 0, 'Environment', 2, 5000, [ref]$r)", "git commit -m 'Name the application'",
+])  # fmt: skip
+def test_other_commands_of_windows_go_on(command: str) -> None:
+    assert not steers_apps(command) and not steers_apps(as_powershell(command))
+
+
+def test_a_long_command_is_judged_quickly() -> None:
+    start = time.process_time()
+    assert not any(steers_apps(piece * 20_000) for piece in ("powershell ", "user32 ", " -com", "start ", "; -a ", "rg a; ", "git commit -m \"$(cat <<'E'\n"))
+    assert time.process_time() - start < 10
+
+
 @pytest.mark.parametrize("agent", EVERYONE)
 @pytest.mark.parametrize("queued", [False, True])
 async def test_live_correction_reaches_an_open_driver(desk: Desk, stage: Stage, agent: str, queued: bool) -> None:
@@ -287,9 +356,13 @@ async def test_live_correction_reaches_an_open_driver(desk: Desk, stage: Stage, 
 
 
 @pytest.mark.parametrize("agent", EVERYONE)
-async def test_the_agent_gets_the_look_with_the_task(desk: Desk, stage: Stage, agent: str) -> None:
+async def test_the_agent_gets_the_look_with_the_task(
+    desk: Desk, stage: Stage, agent: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from support.fake_hands import TEST_APP
 
+    # One look is enough, however long the agent takes to start.
+    monkeypatch.setattr(local, "_RELOOK_AFTER", 60)
     computer = desk.runner.computer
     assert computer
     session = await desk.session(agent)

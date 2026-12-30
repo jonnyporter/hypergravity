@@ -15,6 +15,7 @@ import re
 import shutil
 import stat
 import struct
+import sys
 import tempfile
 import unicodedata
 from collections.abc import AsyncIterator, Callable, Collection, Mapping, Sequence
@@ -25,8 +26,10 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from . import platform
 from .agents.adapters import ADAPTERS
-from .agents.programs import find_program, search_path
+from .agents.programs import search_path
+from .starting import find_program, remove_folder
 from .config import get_db_path
 from .files import env as env_rules
 from .files.hiding import COULD_HOLD_KEYS, brings_keys, looks_secret, without_secrets
@@ -38,7 +41,9 @@ from .git_run import run as _run
 from .git_run import start as _start
 from .git_run import talk as _talk
 from .git_run import with_store
+from .platform import desktop, is_elsewhere
 from .hyg.words import span
+from .platform.names import here
 from .words import FETCH_FAILED, HOOK_CHANGED, SURE_CHANGED, files_named, hook_runs, strip_escapes
 
 logger = logging.getLogger(__name__)
@@ -48,8 +53,6 @@ _SNAPSHOTS = "refs/hypergravity"
 _BRANCHES = "hyg"
 _LEFT_OUT = "Too large, left out: "
 _LARGEST_IN_SNAPSHOT = 20 * 1024 * 1024
-# A file that is only in the cloud. Reading it would load it.
-_IS_ELSEWHERE = 0x40000000
 _restoring = asyncio.Lock()
 # How large a folder without Git may be, and what is not kept of it.
 _MOST_KEPT_FILES, _MOST_KEPT_BYTES = 20_000, 500 * 1024 * 1024
@@ -471,7 +474,7 @@ async def _pull_request(folder: str, *, kind: HostKind = "github", branch: str |
                 title=str(item.get("title") or ""),
             )
         return None
-    except (GitProblem, ValueError, TypeError, KeyError, AttributeError):
+    except (GitProblem, FileNotFoundError, ValueError, TypeError, KeyError, AttributeError):
         return None
 
 
@@ -554,6 +557,8 @@ async def check_hooks(
     approved = approved_hooks or {}
     for name in dict.fromkeys(names):
         hook_path = place / name
+        if platform.IS_WINDOWS and not hook_path.is_file():
+            hook_path = place / f"{name}.exe"  # Git runs this one there when there is no other.
         if not hook_path.is_file() or not os.access(hook_path, os.X_OK):
             continue
         try:
@@ -580,9 +585,10 @@ async def hooks_args(
     return () if await check_hooks(folder, names, approved_hooks=approved_hooks) else _NO_HOOKS
 
 
-async def _read_blob(folder: str | Path, oid: str) -> bytes:
-    """Reads raw blob bytes so non-UTF-8 hook files keep exact SHA-256 digests."""
-    process = await _start(["git", "cat-file", "blob", oid], folder)
+async def _read_blob(folder: str | Path, oid: str, *, as_file: str | None = None) -> bytes:
+    """Reads raw blob bytes so non-UTF-8 hook files keep exact SHA-256 digests. `as_file` gives them as this file gets them."""
+    how = ["blob", oid] if as_file is None else ["--filters", f"--path={as_file}", oid]
+    process = await _start(["git", "cat-file", *how], folder)
     try:
         out, err = await asyncio.wait_for(process.communicate(), 30)
     except BaseException as exc:
@@ -593,6 +599,22 @@ async def _read_blob(folder: str | Path, oid: str) -> bytes:
     if process.returncode != 0:
         raise GitProblem(in_words(err.decode("utf-8", "replace")) or "Couldn’t read Git hook.")
     return out
+
+
+async def _hooks_on_windows(
+    folder: str | Path, commit: str, top: Path, place: Path, names: Sequence[str]
+) -> tuple[str | None, dict[str, str]]:
+    """What `commit` holds, and which of it would be a hook. Windows finds a file under more than its own spelling."""
+    listed = await _ask(folder, "ls-tree", "-r", "-z", "--full-tree", commit)
+    known = {spelled: name for name in names for spelled in (name, f"{name}.exe")}
+    found: dict[str, str] = {}
+    for entry in filter(None, (listed or "").split("\0")):
+        path = entry.split("\t", 1)[1]
+        parent, _, last = path.rpartition("/")
+        name = known.get(last.lower())
+        if name and os.path.normcase(os.path.realpath(top / parent)) == os.path.normcase(place):
+            found[path] = name
+    return listed, found
 
 
 async def check_incoming_hooks(
@@ -642,7 +664,12 @@ async def check_incoming_hooks(
                     raise GitProblem("This merge changes the Git hooks folder link. Nothing was merged. Review it before merging.")
     rel_dir = rel_dirs[0]
     hook_paths = {name if rel_dir == "." else f"{rel_dir}/{name}": name for name in dict.fromkeys(names)}
-    listed = await _ask(folder, "--literal-pathspecs", "ls-tree", "-z", "--full-tree", commit, "--", *hook_paths)
+    if platform.IS_WINDOWS:
+        listed, hook_paths = await _hooks_on_windows(folder, commit, real_top, real_place, names)
+    else:
+        listed = await _ask(folder, "--literal-pathspecs", "ls-tree", "-z", "--full-tree", commit, "--", *hook_paths)
+    # Windows has no mark for programs, so there Git runs every file with the name of a hook.
+    runs = ("100755", "120000", "100644") if platform.IS_WINDOWS else ("100755", "120000")
     approved = approved_hooks or {}
     for entry in filter(None, (listed or "").split("\0")):
         meta, path = entry.split("\t", 1)
@@ -650,9 +677,9 @@ async def check_incoming_hooks(
         if name is None:
             continue
         mode, kind, oid = meta.split(" ", 2)
-        if kind != "blob" or mode not in ("100755", "120000"):
+        if kind != "blob" or mode not in runs:
             continue
-        raw = await _read_blob(folder, oid)
+        raw = await _read_blob(folder, oid, as_file=path if platform.IS_WINDOWS and mode != "120000" else None)
         digest = hashlib.sha256(raw).hexdigest()
         if mode == "120000":
             target = without_secrets(strip_escapes(raw.decode("utf-8", "replace")))
@@ -1192,13 +1219,13 @@ def _untracked_diff_file(root: str, rel_path: str) -> _ParsedDiffFile | None:
     root_real = os.path.realpath(root)
     full = os.path.join(root_real, rel_path)
     parent_real = os.path.realpath(os.path.dirname(full))
-    if parent_real != root_real and not parent_real.startswith(root_real + "/"):
+    if parent_real != root_real and not parent_real.startswith(root_real.rstrip(os.sep) + os.sep):
         return None
     try:
         st = os.lstat(full)
         if not stat.S_ISREG(st.st_mode) or st.st_size > _UNTRACKED_PART_LIMIT:
             return None
-        fd = os.open(full, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0))
+        fd = os.open(full, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0) | platform.O_BINARY)
     except OSError:
         return None
     try:
@@ -1722,7 +1749,7 @@ def _same_file(here: Path, there: Path) -> bool:
     left, right = here.lstat(), there.lstat()
     if left.st_mode != right.st_mode or left.st_size != right.st_size:
         return False
-    if stat.S_ISLNK(left.st_mode):
+    if stat.S_ISLNK(left.st_mode) or here.is_junction():
         return os.readlink(here) == os.readlink(there)
     if not stat.S_ISREG(left.st_mode):
         return False
@@ -1764,21 +1791,21 @@ def _only_here(root: Path, project: Path, ignored: list[str]) -> tuple[str | Non
         if any(part in TOOL_FOLDERS for part in path.parts[:-1]):
             continue
         try:
-            if place.is_dir() and not place.is_symlink():
+            if place.is_dir() and not place.is_symlink() and not place.is_junction():
                 if _is_made_again(place):
                     made.append(place)
                 elif files > 0:
                     left += sorted(place.iterdir(), reverse=True)
                 else:
-                    found = found or str(path)
+                    found = found or path.as_posix()
             elif found is None and not _FILES_MADE_AGAIN.fullmatch(place.name):
                 files, size = files - 1, size - place.lstat().st_size
                 if files < 0 or size < 0 or not _same_file(place, project / path):
-                    found = str(path)
+                    found = path.as_posix()
             else:
                 files -= 1
         except OSError:
-            found = found or str(path)
+            found = found or path.as_posix()
     return found, made
 
 
@@ -1809,6 +1836,8 @@ async def to_trash(path: str) -> bool:
     if folder := os.environ.get("HYPERGRAVITY_TRASH"):
         await asyncio.to_thread(shutil.move, path, folder)
         return True
+    if sys.platform != "darwin":
+        return await asyncio.to_thread(desktop.to_trash, path)
     command = [_TRASH, path]
     if not os.access(_TRASH, os.X_OK):
         command = ["/usr/bin/osascript", "-l", "JavaScript", "-e", _TRASH_BEFORE, path]
@@ -1817,7 +1846,7 @@ async def to_trash(path: str) -> bool:
     except GitProblem as exc:
         if isinstance(exc.__cause__, TimeoutError):
             raise GitProblem(
-                f"Moving to Trash timed out after {span(120)}."  # words: draft
+                here(f"Moving to Trash timed out after {span(120)}.")  # words: draft
             ) from exc
         raise
     return code == 0 and not os.path.lexists(path)
@@ -2060,10 +2089,10 @@ async def remove_copy(
     if move_to_trash:
         layout = (await asyncio.to_thread(read_t3_config, project)).worktree_layout
         if layout and layout.remove:
-            layout_warning = "Skipped the layout removal command to keep the copy in the Trash."  # words: draft
+            layout_warning = here("Skipped the layout removal command to keep the copy in the Trash.")  # words: draft
             logger.warning("%s", layout_warning)
         for place in made:
-            await asyncio.to_thread(shutil.rmtree, place, ignore_errors=True)
+            await asyncio.to_thread(remove_folder, place)
         if not await to_trash(root):
             return None
     else:
@@ -2106,7 +2135,7 @@ def _can_be_kept(folder: Path) -> bool:
         try:
             with os.scandir(left.pop()) as found:
                 for entry in found:
-                    if entry.is_dir(follow_symlinks=False):
+                    if entry.is_dir(follow_symlinks=False) and not entry.is_junction():
                         if entry.name not in _NOT_KEPT and not os.path.lexists(os.path.join(entry.path, ".git")):
                             left.append(entry.path)
                         continue
@@ -2135,7 +2164,7 @@ async def _place_for_states(folder: str, *, make: bool = False) -> AsyncIterator
         await _do(store.parent, "init", "-q", "--bare", store.name)
         await _do(store.parent, f"--git-dir={store}", "config", "core.looseCompression", "0")
         (store / "info").mkdir(exist_ok=True)
-        (store / "info" / "exclude").write_text("".join(f"{name}\n" for name in sorted(_NOT_KEPT)))
+        (store / "info" / "exclude").write_text("".join(f"{name}\n" for name in sorted(_NOT_KEPT)), newline="\n")
     if not (store / "HEAD").exists():
         yield False
         return
@@ -2223,7 +2252,7 @@ async def _left_out(folder: str) -> list[str]:
                 about = (Path(folder) / path).lstat()
             except OSError:
                 continue
-            is_too_large = about.st_size > _LARGEST_IN_SNAPSHOT or about.st_flags & _IS_ELSEWHERE
+            is_too_large = about.st_size > _LARGEST_IN_SNAPSHOT or is_elsewhere(about)
             if is_too_large or looks_secret(path):
                 found.append(path)
         return found
@@ -2250,7 +2279,7 @@ async def _not_ours_to_remove(folder: str, then: str, paths: list[str]) -> set[s
             if code == 0:
                 place = Path(scratch) / rule
                 place.parent.mkdir(parents=True, exist_ok=True)
-                place.write_text(text)
+                place.write_text(text, encoding="utf-8", newline="\n")
         _, out, _ = await _run(
             ["git", f"--git-dir={git_folder}", f"--work-tree={scratch}",
              "check-ignore", "--no-index", "--stdin", "-z"],
@@ -2272,7 +2301,7 @@ async def forget_snapshots(folder: str, session_id: str) -> None:
         with with_store(store, store):
             await forget(store)
             if not await _ask(store, "for-each-ref", "--count=1"):
-                await asyncio.to_thread(shutil.rmtree, store, ignore_errors=True)
+                await asyncio.to_thread(remove_folder, store)
 
 
 @asynccontextmanager
@@ -2288,7 +2317,7 @@ async def keep_ignored(folder: str, sid: str, name: str, path: Path, scrub: Call
     root = Path(folder).resolve()
     if not path.is_relative_to(root) or looks_secret(str(path.relative_to(root))):
         return False
-    relative = str(path.relative_to(root))
+    relative = path.relative_to(root).as_posix()
     if not re.fullmatch(r"[\w./ -]+", relative) or ".git" in path.parts:
         return False
     try:
@@ -2297,7 +2326,9 @@ async def keep_ignored(folder: str, sid: str, name: str, path: Path, scrub: Call
         info = path.lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 65536:
             return False
-        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as source:
+        with os.fdopen(
+            os.open(path, os.O_RDONLY | platform.O_NOFOLLOW | platform.O_NONBLOCK | platform.O_BINARY), "rb"
+        ) as source:
             data = source.read(65537)
         text = data.decode()
         if len(data) != info.st_size or "\0" in text or _has_secret_in_text(text) or scrub(text) != text:
@@ -2324,7 +2355,10 @@ async def keep_ignored(folder: str, sid: str, name: str, path: Path, scrub: Call
                 new = await _do(folder, "commit-tree", tree, "-F", "-", given=message, env=env)
                 await _do(folder, "update-ref", ref, new, old)
             now = path.lstat()
-            return (now.st_ino, now.st_ctime_ns) == (info.st_ino, info.st_ctime_ns)
+            # On Windows the first time is the one when the file was made.
+            return all(
+                getattr(now, mark) == getattr(info, mark) for mark in ("st_ino", "st_ctime_ns", "st_mtime_ns", "st_size")
+            )
     except (ValueError, OSError, GitProblem, TimeoutError, RuntimeError):
         return False
 

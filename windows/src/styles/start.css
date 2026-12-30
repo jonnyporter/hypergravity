@@ -1,0 +1,14 @@
+/* What the start page says around the box */
+
+.pick-button.is-where { gap: 5px; }
+.start-cloud { display: flex; align-items: center; gap: 10px; margin-top: 6px; color: var(--hg-muted); font: 13px/1.4 var(--font-sans); }
+.start-cloud > span { min-width: 0; overflow-wrap: anywhere; }
+.start-cloud > button { flex: none; }
+.start-model { display: flex; align-items: center; gap: 16px; padding: 0 4px; color: var(--hg-muted); font: 14px/1.35 var(--font-sans); }
+.start-model > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.start-model > button { flex: none; }
+.start-notes > .start-model { padding: 0 16px; }
+.start-helper { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 20px; border: 1px solid var(--hg-rule); border-radius: 14px; background: var(--hg-raised); }
+.start-helper > p { margin: 0; color: var(--hg-muted); font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; user-select: text; }
+.start-helper > .mac-pill { margin-top: 8px; }
+.start-hole.is-quiet { display: grid; place-items: center; }

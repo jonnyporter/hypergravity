@@ -172,7 +172,7 @@ def test_new_transport_needs_review() -> None:
             source = file.read_text()
             writes = re.findall(r'\.httpMethod\s*=\s*(?![=\s]|"GET"|"HEAD")', source)
             if writes:
-                found[str(file.relative_to(ROOT))] = len(writes)
+                found[file.relative_to(ROOT).as_posix()] = len(writes)
     assert found == direct
     widget = (ROOT / "shared/Networking/WidgetClient.swift").read_text()
     assert widget.count("X-Hypergravity-Sure") == 2
@@ -204,7 +204,7 @@ def test_hyg_has_no_other_write_transport() -> None:
         ("commands.py", "live.send"): 2,  # Session input and stop.
         ("follow.py", "live.send"): 1,
         ("follow.py", "self._live.send"): 2,
-        ("terminal.py", "ws.send"): 1,  # Terminal frames.
+        ("terminal.py", "ws.send"): 2,  # Terminal frames, on Windows from a loop of their own.
     }
 
 

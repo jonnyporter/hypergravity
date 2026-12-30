@@ -115,7 +115,9 @@ class Getting:
 
     def _runs(self, found: dict[str, Any]) -> bool:
         if found["form"] == "gguf":
-            return not self.engines.llama
+            return not self.engines.llama or (
+                not self.engines.perigee_hip and found.get("family") in ("muse-glimmer", "muse_glimmer")
+            )
         return not self.engines.mlx and found["family"] in self.engines.mlx_families
 
     def _rows(self, offers: list[Offer], room: fit.Room) -> list[dict[str, Any]]:

@@ -22,7 +22,7 @@ from .hiding import looks_like_env
 from .pages import Files, Place
 from .reads import Reads, reads_of
 from .saving import in_bytes, version_of
-from .spots import Refused, Spot, find, true_folder
+from .spots import Refused, Spot, find, relative, true_folder
 from .where import LARGEST, clone, files_with_keys, keep_out_of_git, made_from, projects_of
 
 PROJECT = "project"
@@ -341,7 +341,7 @@ class Keys:
             top, here = _top_of(os.path.realpath(original or root)), _top_of(root)
             if top is None or here is None:
                 return []
-            inside = os.path.relpath(root, here)
+            inside = relative(root, here)
             found, seen = [], {root}
             for session in [None, *sessions]:
                 if session is None:
@@ -484,7 +484,7 @@ def _missing(
         """The file with values that belongs to a folder, or to one above it."""
         while True:
             made = [made for path in examples if os.path.dirname(path) == folder and (made := made_from(path))]
-            usual = [os.path.join(folder, name) for name in (".env", ".env.local", *made)]
+            usual = [f"{folder}/{name}" if folder and "/" not in name else name for name in (".env", ".env.local", *made)]
             if there := next((path for path in usual if path in paths), None):
                 return there
             if made or not folder or folder in set_in or folder in tops:

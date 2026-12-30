@@ -1,0 +1,59 @@
+/* The main window, from MainWindow.swift. */
+
+.hg-window { --caption-width: 138px; position: relative; display: flex; flex-direction: column; height: 100%; overflow: hidden; background: var(--hg-bg); }
+.hg-columns { display: flex; flex: 1; min-height: 0; }
+.hg-column-list { box-sizing: border-box; flex: none; min-width: 0; border-inline-end: 1px solid var(--hg-rule); }
+.hg-column-middle { position: relative; display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.hg-column-side { position: relative; display: flex; flex: none; flex-direction: column; min-width: 0; min-height: 0; }
+.hg-column-page { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+
+.hg-topbar {
+  display: flex;
+  box-sizing: border-box;
+  flex: none;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  padding: 0 16px 0 20px;
+}
+.hg-topbar.has-rule { box-shadow: inset 0 -1px 0 var(--hg-rule); }
+.hg-topbar.is-last { padding-inline-end: calc(var(--caption-width) + 10px); }
+
+.hg-window > .hg-win-controls { position: absolute; z-index: 40; inset: 0 0 auto auto; height: 32px; }
+.hg-window > .hg-win-controls .hg-win-btn { width: 46px; height: 32px; }
+
+.hg-side-handle { position: absolute; z-index: 10; inset: 0 auto 0 -4px; width: 9px; outline: none; cursor: col-resize; touch-action: none; }
+.hg-side-handle::before { content: ""; position: absolute; inset: 0 4px; background: var(--hg-rule); }
+.hg-side-handle:focus-visible::before { inset-inline: 3px; background: var(--hg-accent); }
+
+.hg-plain-page { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 40px 40px 120px; text-align: center; }
+.hg-plain-page h1 { margin: 0; font-size: 22px; font-weight: 500; line-height: 1.25; letter-spacing: -0.33px; }
+.hg-plain-page p { color: var(--hg-muted); }
+
+.hg-window-line { display: flex; flex: none; align-items: center; justify-content: center; gap: 14px; min-height: 36px; padding: 0 calc(var(--caption-width) + 12px) 0 20px; color: var(--hg-muted); font-size: 13px; box-shadow: inset 0 -1px 0 var(--hg-rule); }
+.hg-window-line.is-problem { color: var(--hg-bad); }
+.hg-floating-undo { position: absolute; z-index: 30; inset: auto auto 12px 12px; display: flex; align-items: center; gap: 10px; max-width: 300px; padding: 8px 12px; border: 1px solid var(--hg-rule); border-radius: 10px; background: var(--hg-raised); font-size: 13px; }
+
+/* The upper line of a session */
+.hg-session-head { display: flex; flex: 1; flex-direction: column; justify-content: center; min-width: 0; }
+.hg-session-head h1 { display: flex; gap: 6px; margin: 0; font-size: 15px; font-weight: 500; line-height: 1.3; }
+.hg-session-head h1 > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hg-session-head em { flex: none; color: var(--hg-bad); font-style: normal; }
+.hg-session-head p { overflow: hidden; margin: 0; color: var(--hg-muted); font-size: 13px; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
+.hg-session-head p button { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.hg-session-head p button:hover { color: var(--hg-ink); }
+.hg-facts { display: flex; flex-wrap: wrap; gap: 0 16px; height: 22px; overflow: hidden; color: var(--hg-muted); font-size: 13px; line-height: 22px; }
+.hg-fact { max-width: 100%; padding: 0; overflow: hidden; border: 0; background: none; color: inherit; font: inherit; text-overflow: ellipsis; white-space: nowrap; }
+button.hg-fact { cursor: pointer; }
+.hg-fact.is-strong { color: var(--hg-ink); }
+.hg-fact.is-bad { color: var(--hg-bad); }
+.hg-session-pages { display: flex; flex: none; align-items: center; gap: 18px; }
+.hg-session-pages.is-narrow { gap: 4px; }
+.hg-session-pages .mac-quiet, .hg-side-tabs .mac-quiet { gap: 7px; }
+
+/* The panel beside it */
+.hg-side-tabs { display: flex; flex: 1; align-items: center; gap: 16px; min-width: 0; overflow: auto hidden; scrollbar-width: none; }
+.hg-side-tabs.is-narrow { gap: 4px; }
+.hg-side-tabs .mac-quiet { flex: none; max-width: 200px; }
+.hg-side-tabs .mac-quiet > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hg-column-page > .hg-sp-body { display: flex; flex: 1; flex-direction: column; min-height: 0; }

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import os
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
@@ -16,6 +17,7 @@ import httpx
 import pytest
 from hyg_review import run_review, with_preview
 
+from support.rights import is_private
 from hypergravity_server.hyg.confirm import NotConfirmed
 from hypergravity_server.hyg import __main__ as hyg_main
 from hypergravity_server.hyg import commands, follow, workers
@@ -314,7 +316,8 @@ def _session(
 def test_starting_hyg_does_not_load_the_server() -> None:
     result = subprocess.run(
         [sys.executable, "-c", (
-            "import sys; from hypergravity_server.hyg.__main__ import HELP; "
+            "import sys; from hypergravity_server.platform import names; names._NAMES = {}; "  # As in these tests.
+            "from hypergravity_server.hyg.__main__ import HELP; "
             "assert 'fastapi' not in sys.modules and 'hypergravity_server.models' not in sys.modules; "
             "print(HELP, end='')"
         )],
@@ -462,7 +465,7 @@ def test_report_previews_before_saving(tmp_path: Path) -> None:
     assert json.loads(out)["utc"] == 100
     code, out, _ = _run_cli(handler, args, keyboard=_FakeKeyboard(["y"]))
     assert code == 0 and path.read_text().strip() == out.strip()
-    assert path.stat().st_mode & 0o077 == 0
+    assert is_private(path)
 
 
 def test_workers_output_json_and_handover_switch() -> None:
@@ -480,7 +483,7 @@ def test_workers_output_json_and_handover_switch() -> None:
 
     code, out, err = _run_cli(handler, ["workers", "--project", "/work/harbor-api", "--days", "7"])
     assert code == 0 and err == ""
-    assert calls[0] == ("GET", "/api/workers", {"days": "7", "path": "/work/harbor-api"}, None)
+    assert calls[0] == ("GET", "/api/workers", {"days": "7", "path": os.path.abspath("/work/harbor-api")}, None)
     assert "Claude Code" in out and "Max" in out
     assert "5 hours: 92% used" in out
     assert "Running ahead of pace" in out

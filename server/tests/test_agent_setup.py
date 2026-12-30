@@ -15,9 +15,10 @@ from typing import Any
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from support.programs import script_program, take_away, there
 from test_agents import EVERYONE, Desk, desk, put_stand_in  # noqa: F401
 
-from hypergravity_server import words
+from hypergravity_server import platform, words
 from hypergravity_server.agents import AgentInfo, catalog, checks, programs, setup
 from hypergravity_server.agents.claude_code import ClaudeCode
 from hypergravity_server.agents.programs import Place
@@ -34,6 +35,17 @@ IN_APP = {
     "ChatGPT": "ChatGPT.fixture/Contents/Resources/codex-cli/bin/codex",
     "Gemini": "Gemini.fixture/Contents/Helpers/agy",
 }
+CLAUDE_APP = "Claude.fixture"
+if sys.platform == "win32":
+    CLAUDE_SUPPORT = Path("Claude-Data", programs._CLAUDE_PACKAGE.lower())
+    CLAUDE_MAC = "claude.exe"
+    IN_APP = {
+        "Claude": str(CLAUDE_SUPPORT / "claude-code-fixed/a" / CLAUDE_MAC),
+        "ChatGPT": str(Path("OpenAI/Codex/bin/9e1da79431da526b/codex.exe")),
+    }
+    CLAUDE_APP = f"Microsoft/WindowsApps/{programs._CLAUDE_PACKAGE}"
+on_a_mac = pytest.mark.skipif(sys.platform != "darwin", reason="Only an app on a Mac has its programs like this")
+Gemini = pytest.param("antigravity", "Gemini", marks=on_a_mac)
 Agent = dict[str, Any]
 
 
@@ -54,7 +66,9 @@ class Mac:
 
     def install(self, id: str, app: str | None = None, *, signed_out: bool = False, version: str = "") -> None:
         if app == "Claude":
-            (self.folder / "Claude.fixture").mkdir(exist_ok=True)
+            (self.folder / CLAUDE_APP).mkdir(parents=True, exist_ok=True)
+        if app == "ChatGPT" and sys.platform == "win32":
+            (self.folder / "Microsoft/WindowsApps" / programs._CHATGPT_PACKAGE).mkdir(parents=True, exist_ok=True)
         program = self.folder / (IN_APP[app] if app else PROGRAMS[id])
         self.places[id] = program.parent
         if signed_out:
@@ -62,6 +76,10 @@ class Mac:
         if version:
             self.put(id, f"version-{PROGRAMS[id]}", version)
         put_stand_in(program)
+
+    def types(self, program: str, *words: str) -> str:
+        """What the person types in Terminal to start the one in this folder."""
+        return programs.line_for_terminal([str(there(self.folder / program)), *words])
 
     def put(self, id: str, name: str, text: str = "") -> None:
         """Changes how the program is, see fake_agents.py."""
@@ -106,7 +124,21 @@ class Mac:
         return self.ask("POST", f"/{id}/sign-in", json={"on": on})
 
 
-def running(folder: Path) -> str:
+def running(folder: Path, patience: float = 10) -> str:
+    if sys.platform == "win32":
+        said = [json.loads(line) for notes in folder.rglob("notes.jsonl") for line in notes.read_text().splitlines()]
+        seen, until = {one["pid"]: one["seen_at"] for one in said}, time.monotonic() + patience
+
+        def is_left(pid: int) -> bool:
+            # Within seconds Windows gives the number to another program, which then began after ours had said something.
+            born = platform.process_start_time(pid)
+            is_other = born and int(born, 16) / 10_000_000 - 11_644_473_600 > seen[pid]
+            return not is_other and platform.is_process_alive(pid)
+
+        left = set(seen)
+        while (left := set(filter(is_left, left))) and time.monotonic() < until:
+            time.sleep(0.05)  # Windows takes a moment to clear a program away that has ended.
+        return " ".join(map(str, left))
     return subprocess.run(["/usr/bin/pgrep", "-fl", str(folder)], capture_output=True, text=True).stdout
 
 
@@ -144,7 +176,7 @@ def test_one_click_and_the_page_of_the_maker_opens(mac: Mac, app: str | None) ->
     mac.install("codex", app, signed_out=True)
     codex = mac.becomes("codex", "signed_out")
     assert codex["sign_in_on"] == ["mac", "phone"] and codex["sign_in"] is None
-    in_terminal = words.not_signed_in("Codex", f"{mac.folder}/codex login")
+    in_terminal = words.not_signed_in("Codex", mac.types("codex", "login"))
     assert codex["detail"] == (words.not_signed_in_app("Codex", app) if app else in_terminal)
 
     page = "https://auth.openai.com/oauth/authorize"
@@ -158,7 +190,7 @@ def test_one_click_and_the_page_of_the_maker_opens(mac: Mac, app: str | None) ->
 def test_antigravity_opens_its_page_by_itself(mac: Mac) -> None:
     mac.install("antigravity", signed_out=True)
     agent = mac.becomes("antigravity", "signed_out")
-    assert agent["detail"] == words.not_signed_in_mac_only("Antigravity", f"{mac.folder}/agy login")
+    assert agent["detail"] == words.not_signed_in_mac_only("Antigravity", mac.types("agy", "login"))
     assert agent["sign_in_on"] == ["mac"]
     now = mac.sign_in("antigravity").json()["sign_in"]
     assert (now["state"], now["link"], now["code"]) == ("waiting", None, None)
@@ -205,16 +237,16 @@ def test_whoever_closes_the_page_can_start_again(mac: Mac, monkeypatch: pytest.M
 @pytest.mark.parametrize(
     ("id", "version", "update"),
     [
-        ("claude", "2.1.110", "{folder}/claude update"),
-        ("codex", "0.155.2", "{folder}/codex update"),
+        ("claude", "2.1.110", ("claude", "update")),
+        ("codex", "0.155.2", ("codex", "update")),
         ("codex", "0.99.0", setup.INSTALL["codex"].command),  # It would take "update" for a task.
-        ("antigravity", "1.5.0", "{folder}/agy update"),
+        ("antigravity", "1.5.0", ("agy", "update")),
     ],
 )
-def test_one_that_is_too_old(mac: Mac, id: str, version: str, update: str) -> None:
+def test_one_that_is_too_old(mac: Mac, id: str, version: str, update: str | tuple[str, ...]) -> None:
     mac.install(id, version=version)
     agent = mac.becomes(id, "too_old")
-    update = update.format(folder=mac.folder)
+    update = update if isinstance(update, str) else mac.types(*update)
     assert agent["command"] == update
     assert agent["detail"] == words.too_old(agent["name"], version, update)
     assert mac.sign_in(id).json()["detail"] == agent["detail"]
@@ -236,15 +268,17 @@ def test_one_that_is_installed_while_the_helper_runs(mac: Mac) -> None:
     for id in EVERYONE:
         agent = mac.becomes(id, "missing")
         assert agent["detail"] == words.not_on_this_mac(agent["name"])
-        assert agent["install"]["page"].startswith("https://") and "curl" in agent["install"]["command"]
+        fetches = "irm" if sys.platform == "win32" else "curl"
+        assert agent["install"]["page"].startswith("https://") and fetches in agent["install"]["command"]
+    gemini = "Gemini" if sys.platform == "darwin" else None
     mac.install("claude")
     mac.install("codex", app="ChatGPT")
-    mac.install("antigravity", app="Gemini")
+    mac.install("antigravity", app=gemini)
     assert mac.agent("codex")["state"] == "checking"
-    for id, app in zip(EVERYONE, (None, "ChatGPT", "Gemini"), strict=True):
+    for id, app in zip(EVERYONE, (None, "ChatGPT", gemini), strict=True):
         agent = mac.becomes(id, "ready")
         assert (agent["found_in"], agent["install"]) == (app, None)
-    (mac.folder / "claude").unlink()
+    take_away(there(mac.folder / "claude"))
     mac.becomes("claude", "missing")
 
 
@@ -264,14 +298,16 @@ def signed_claude(monkeypatch: pytest.MonkeyPatch) -> None:
     [
         ("claude", "Claude", "prompt", "hello"),
         ("codex", "ChatGPT", "method", "turn/start"),
-        ("antigravity", "Gemini", "method", "session/prompt"),
+        pytest.param("antigravity", "Gemini", "method", "session/prompt", marks=on_a_mac),
     ],
 )
 async def test_prefers_the_desktop_app_for_models_and_work(
     desk: Desk, signed_claude: None, id: str, app: str, field: str, value: str
 ) -> None:
     folder = desk.notes_file.parent
-    (folder / "Claude.fixture").mkdir()
+    (folder / CLAUDE_APP).mkdir(parents=True)
+    if sys.platform == "win32":
+        (folder / "Microsoft/WindowsApps" / programs._CHATGPT_PACKAGE).mkdir()
     desktop = folder / IN_APP[app]
     put_stand_in(desktop)
     desktop.with_name(f"version-{PROGRAMS[id]}").write_text("8.0.0")
@@ -297,7 +333,7 @@ async def test_prefers_the_desktop_app_for_models_and_work(
         assert args[args.index("--model") + 1] == "opus"
 
 
-@pytest.mark.parametrize(("id", "app"), [("claude", "Claude"), ("codex", "ChatGPT"), ("antigravity", "Gemini")])
+@pytest.mark.parametrize(("id", "app"), [("claude", "Claude"), ("codex", "ChatGPT"), Gemini])
 def test_signed_in_fallback_until_desktop_signs_in(mac: Mac, signed_claude: None, id: str, app: str) -> None:
     mac.install(id)
     mac.install(id, app, signed_out=True)
@@ -313,7 +349,7 @@ def test_desktop_claude_replacement_and_removal(mac: Mac, signed_claude: None) -
     assert mac.until("claude", lambda a: a["found_in"] == "Claude")["version"] == "2.1.354"
     mac.install("claude", "Claude", version="2.1.358")
     mac.until("claude", lambda a: a["version"] == "2.1.358")
-    (mac.folder / "Claude.fixture").rmdir()
+    (mac.folder / CLAUDE_APP).rmdir()
     assert mac.until("claude", lambda a: a["version"] == "2.1.352")["found_in"] is None
 
 
@@ -330,7 +366,7 @@ def test_claude_uses_the_active_mac_copy(mac: Mac, signed_claude: None) -> None:
     (fixed / "b.checked").touch()
     mac.until("claude", lambda a: a["version"] == "9.9.9")
     for slot in ("a", "b"):
-        (fixed / slot / CLAUDE_MAC).unlink()
+        take_away(there(fixed / slot / CLAUDE_MAC))
     mac.becomes("claude", "missing")
     put_stand_in(root / "claude-code/2.1.354/live" / CLAUDE_MAC)
     assert mac.becomes("claude", "ready")["found_in"] == "Claude"
@@ -361,6 +397,7 @@ def test_prefers_desktop_sign_in_when_neither_is_ready(mac: Mac) -> None:
     assert (mac.folder / "signed-out-codex").exists()
 
 
+@on_a_mac
 def test_codex_update_behind_an_unchanged_launcher(mac: Mac) -> None:
     mac.install("codex", "ChatGPT")
     assert mac.becomes("codex", "ready")["version"] == "9.9.9"
@@ -374,18 +411,23 @@ def test_takes_the_one_in_the_app_when_the_other_is_no_good(mac: Mac) -> None:
     mac.install("codex", app="ChatGPT")
     assert mac.becomes("codex", "ready")["found_in"] == "ChatGPT"
 
-    broken = mac.folder / "codex"
+    broken = there(mac.folder / "codex")
     said = r"at file.js:1\n\033[31mError: Missing optional dependency.\033[0m\nNode.js v24.13.0\n"
-    broken.write_text(f"#!/bin/sh\nprintf '{said}' >&2; exit 1\n")
+    if sys.platform == "win32":
+        script_program(mac.folder / "codex", f"import sys\nsys.stderr.write('{said}')\nsys.exit(1)\n")
+    else:
+        broken.write_text(f"#!/bin/sh\nprintf '{said}' >&2; exit 1\n")
     mac.look_again()
     assert mac.becomes("codex", "ready")["found_in"] == "ChatGPT"
-    (mac.places["codex"] / "codex").unlink()
+    take_away(there(mac.places["codex"] / "codex"))
     codex = mac.becomes("codex", "problem")
     assert codex["detail"] == "Codex couldn’t start: Missing optional dependency."
     broken.write_text("#!/nowhere/node\n")
-    assert mac.until("codex", lambda a: "No such file" in (a["detail"] or ""), in_view=True)["state"] == "problem"
+    says = "It isn’t a program that Windows can start" if sys.platform == "win32" else "No such file"
+    assert mac.until("codex", lambda a: says in (a["detail"] or ""), in_view=True)["state"] == "problem"
 
 
+@on_a_mac
 @pytest.mark.parametrize("app", ["ChatGPT", "Codex"])
 def test_never_starts_what_the_maker_has_taken_back(mac: Mac, app: str) -> None:
     old = mac.folder / f"{app}.fixture/Contents/Resources/codex"
@@ -401,7 +443,7 @@ def test_a_link_to_the_one_in_the_app_is_that_one(mac: Mac) -> None:
     mac.install("codex", app="ChatGPT", signed_out=True)
     os.symlink(mac.folder / IN_APP["ChatGPT"], mac.folder / "codex")
     codex = mac.becomes("codex", "signed_out")
-    assert (codex["found_in"], codex["command"]) == ("ChatGPT", f"{mac.folder}/codex login")
+    assert (codex["found_in"], codex["command"]) == ("ChatGPT", mac.types("codex", "login"))
 
 
 @pytest.mark.parametrize(("plan", "shown"), [("prolite", "Pro 100"), ("team", "Business"), ("that of Sam", None)])
@@ -421,7 +463,9 @@ def test_the_limits_go_with_the_account(mac: Mac) -> None:
 
 async def test_works_with_the_one_in_the_app(desk: Desk) -> None:  # noqa: F811
     folder = desk.notes_file.parent
-    (folder / "codex").unlink()
+    take_away(there(folder / "codex"))
+    if sys.platform == "win32":
+        (folder / "Microsoft/WindowsApps" / programs._CHATGPT_PACKAGE).mkdir(parents=True)
     put_stand_in(folder / IN_APP["ChatGPT"])
     session = await desk.session("codex")
     assert await desk.says(session, "hello") == "completed"
@@ -430,10 +474,11 @@ async def test_works_with_the_one_in_the_app(desk: Desk) -> None:  # noqa: F811
 
 def test_what_the_person_types(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     put_stand_in(tmp_path / "my tools" / "codex")
-    place = Place(str(tmp_path / "my tools" / "codex"))
+    place = Place(str(there(tmp_path / "my tools" / "codex")))
     monkeypatch.setattr(programs, "_login_path", "/usr/bin")
-    assert programs.typed(place, "login") == f"'{tmp_path}/my tools/codex' login"
-    monkeypatch.setattr(programs, "_login_path", f"/usr/bin:{tmp_path}/my tools")
+    starts = "& " if sys.platform == "win32" else ""  # PowerShell takes a name in quotes for a text.
+    assert programs.typed(place, "login") == f"{starts}'{place.program}' login"
+    monkeypatch.setattr(programs, "_login_path", f"/usr/bin{os.pathsep}{tmp_path / 'my tools'}")
     assert programs.typed(place, "login") == "codex login"
 
 
@@ -443,7 +488,7 @@ def test_what_the_person_types(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
 def test_claude_code_signs_in_with_its_own_program(mac: Mac) -> None:
     mac.install("claude", signed_out=True)
     claude = mac.becomes("claude", "signed_out")
-    assert claude["sign_in_on"] == ["mac"] and claude["command"] == f"{mac.folder}/claude auth login"
+    assert claude["sign_in_on"] == ["mac"] and claude["command"] == mac.types("claude", "auth", "login")
     assert claude["detail"] == words.not_signed_in_mac_only("Claude Code", claude["command"])
     assert mac.sign_in("claude").json()["sign_in"]["state"] == "waiting"
     now = mac.until("claude", lambda agent: agent["sign_in"]["link"])["sign_in"]
@@ -560,7 +605,7 @@ def test_the_helper_ends_while_somebody_signs_in(mac: Mac) -> None:
         mac.install(id, signed_out=True)
         mac.becomes(id, "signed_out")
         mac.sign_in(id)
-    assert running(mac.folder)  # The fixture looks at what is left afterwards.
+    assert running(mac.folder, patience=0)  # The fixture looks at what is left afterwards.
 
 
 def test_needs_the_key(mac: Mac) -> None:
@@ -576,9 +621,9 @@ def test_unknown_and_added_agent_sign_in(mac: Mac) -> None:
         assert (answer.status_code, answer.json()) == (422, {"detail": "Invalid agent ID."})
 
     added_id = "custom:mine"
-    script = mac.folder / "my-agent"
-    script.parent.mkdir(parents=True, exist_ok=True)
-    script.write_text(
+    mac.folder.mkdir(parents=True, exist_ok=True)
+    script = script_program(
+        mac.folder / "my-agent",
         f"#!{sys.executable}\n"
         + """import json, sys
 if "--version" in sys.argv:
@@ -592,9 +637,8 @@ for line in sys.stdin:
     else:
         continue
     print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], **reply}), flush=True)
-"""
+""",
     )
-    script.chmod(0o755)
     info = AgentInfo(
         id=added_id,
         name="My Agent",
@@ -740,7 +784,7 @@ def test_says_what_it_cannot_work_without(mac: Mac, id: str, gone: str, part: st
     mac.put(id, f"version-{PROGRAMS[id]}", before)
     mac.look_again()
     agent = mac.becomes(id, "too_old")
-    assert agent["detail"] == words.too_old(agent["name"], before, f"{mac.folder}/{PROGRAMS[id]} update")
+    assert agent["detail"] == words.too_old(agent["name"], before, mac.types(PROGRAMS[id], "update"))
 
 
 @pytest.mark.parametrize(
@@ -773,8 +817,7 @@ for line in sys.stdin:
     if number := json.loads(line).get("id"):
         print(json.dumps({{"id": number, "result": json.loads({answer!r})}}), flush=True)
 """
-    (mac.folder / "codex").write_text(script)
-    (mac.folder / "codex").chmod(0o755)
+    script_program(mac.folder / "codex", script)
     codex = mac.becomes("codex", "problem")
     assert "Hypergravity" in codex["detail"] and "update" in codex["detail"]
 
@@ -884,7 +927,7 @@ async def test_missing_cwd_reports_folder_not_program(tmp_path: Path) -> None:
 
     gone = str(tmp_path / "deleted-folder")
     with pytest.raises(AgentProblem, match=r"doesn’t exist"):
-        await AgentProcess.start(["/bin/echo", "hi"], cwd=gone, env={})
+        await AgentProcess.start([sys.executable, "-V"], cwd=gone, env={})
 
 
 async def test_catalog_driver_rediscovers_missing_cached_program(

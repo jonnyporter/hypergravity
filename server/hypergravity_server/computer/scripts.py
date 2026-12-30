@@ -12,6 +12,7 @@ import ctypes
 import os
 import re
 import signal
+import sys
 from collections.abc import Iterator
 from typing import Literal
 
@@ -137,6 +138,8 @@ class _Target(ctypes.Structure):
 
 def may_steer(app: str) -> Literal["yes", "no", "not_running"]:
     """Whether macOS lets a script talk to the app with this id. Looks only, and never makes macOS ask."""
+    if sys.platform != "darwin":
+        return "no"
     services = ctypes.CDLL("/System/Library/Frameworks/CoreServices.framework/CoreServices")
     services.AECreateDesc.argtypes = [ctypes.c_uint32, ctypes.c_char_p, ctypes.c_long, ctypes.POINTER(_Target)]
     services.AECreateDesc.restype = ctypes.c_int16
@@ -156,6 +159,8 @@ def may_steer(app: str) -> Literal["yes", "no", "not_running"]:
 
 async def run(script: str, *, limit: float = _LIMIT) -> tuple[bool, str]:
     """Whether it worked, and what it gave back or why not."""
+    if sys.platform != "darwin":
+        return False, "Scripts can't work in apps on this computer. Use app_look, app_press, app_write and app_choose."
     process = await asyncio.create_subprocess_exec(
         "/usr/bin/sandbox-exec", "-p", _PROFILE + _key_rules(), "/usr/bin/osascript", "-",
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,

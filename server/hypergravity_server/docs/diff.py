@@ -34,6 +34,7 @@ from ..files.spots import Refused
 from . import extract, ooxml_read, tables
 from .ooxml_safe import OOXMLSafeError
 from .ooxml_write_sheet import column_letter
+from ..platform import at
 
 MAX_DIFF_LINES = 20
 _MAX_SNIPPET_CHARS = 60
@@ -519,8 +520,8 @@ def _diff_spreadsheets(
 
 
 def _open_regular_fd(path: Path) -> int:
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    fd = os.open(path, flags)
+    flags = os.O_RDONLY | at.O_NOFOLLOW | at.O_NONBLOCK
+    fd = at.open(path, flags)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise OSError(errno.EINVAL, "Not a regular file")

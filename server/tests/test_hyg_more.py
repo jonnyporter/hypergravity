@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from office import client, own_surroundings  # noqa: F401
 from hyg_review import with_preview
 
+from support.rights import is_private
 from hypergravity_server.hyg.confirm import NotConfirmed
 
 from hypergravity_server.hyg.__main__ import HELP, main, read
@@ -189,7 +190,7 @@ async def test_hook_key_only_in_new_file(tmp_path: Path) -> None:
         args.yes = True
         assert await command(Desk(mac, desk.screen, None, args)) == 0
         assert json.loads(out.getvalue()) == {"id": "one"}
-        assert key.read_text() == "private" and key.stat().st_mode & 0o077 == 0
+        assert key.read_text() == "private" and is_private(key)
         with pytest.raises(HygProblem):
             await command(desk)
         assert count == 1

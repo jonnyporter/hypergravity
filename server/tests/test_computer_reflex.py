@@ -10,6 +10,7 @@ from support.scripted_model import ScriptedModel
 from test_computer import Work, computer, work  # noqa: F401
 from test_computer_session import begin, stage  # noqa: F401
 
+from hypergravity_server.computer import reflex
 from hypergravity_server.computer.reflex import (
     BROWSER_TARGET,
     ReflexResult,
@@ -186,7 +187,8 @@ async def test_resolve_app_handles_aliases_browsers_ambiguity_and_blocked(
     # Blocked app not returned by Hands resolves to None.
     assert await resolve_app(work.computer, "vscode") is None
 
-    # When no browser is running, __browser__ falls back to Safari.
+    # When no browser is running, __browser__ falls back to the one that comes with the system.
+    monkeypatch.setattr(reflex, "_SYSTEM_BROWSER", ("com.apple.safari", "Safari"))
     fake_apps[0]["is_running"] = False
     assert (await resolve_app(work.computer, BROWSER_TARGET))["id"] == "com.apple.Safari"  # type: ignore[index]
 

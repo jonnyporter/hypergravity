@@ -10,9 +10,11 @@ import stat
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
 
+from .. import platform
+from ..platform import at, is_elsewhere
 from .readers import (
+    T3_APP_FOLDER,
     ConversationRecord,
     RefusedPath,
     SourceScan,
@@ -30,7 +32,6 @@ from .readers import (
 
 T3CODE_UNREADABLE_ERROR = "Couldn’t read T3 Code data on this computer."  # words: draft
 _SQLITE_MAGIC = b"SQLite format 3\x00"
-_IS_ELSEWHERE = 0x40000000
 _SQLITE_TIMEOUT_S = 0.5
 _MAX_THREADS = 20_000
 _MAX_MESSAGES_PER_THREAD = 5000
@@ -70,7 +71,7 @@ _WAL_MARK_TAG = 1 << 62
 
 def _ro_uri(real_path: str) -> str:
     # Omit the immutable flag so live WAL commits stay visible.
-    return f"file://{quote(real_path, safe='/')}?mode=ro"
+    return f"{Path(real_path).as_uri()}?mode=ro"
 
 
 def _is_strictly_inside(target_real: str, allow_real: str) -> bool:
@@ -97,12 +98,12 @@ def _check_sidecars(dir_fd: int, base: Path, rel_parts: tuple[str, ...], allow_r
     for suffix in ("-wal", "-shm", "-journal"):
         side_name = db_name + suffix
         try:
-            st = os.lstat(side_name, dir_fd=dir_fd)
+            st = at.lstat(side_name, dir_fd=dir_fd)
         except FileNotFoundError:
             continue
         if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
             raise RefusedPath(f"Refused symlink or non-regular SQLite sidecar: {side_name!r}")
-        if getattr(st, "st_flags", 0) & _IS_ELSEWHERE:
+        if is_elsewhere(st):
             raise RefusedPath(f"Skipped cloud-only SQLite sidecar: {side_name!r}")
         side_real = os.path.realpath(base.joinpath(*rel_parts[:-1], side_name))
         if not _is_strictly_inside(side_real, allow_real):
@@ -359,7 +360,7 @@ def read_t3code_db(
         # Compute realpath only after open_dir_chain has rejected symlink segments.
         allow_real = os.path.realpath(base.joinpath(*allow_parts))
         wal_mtime_ns, wal_size = _check_sidecars(dir_fd, base, rel_parts, allow_real)
-        header = os.pread(file_fd, len(_SQLITE_MAGIC), 0)
+        header = platform.pread(file_fd, len(_SQLITE_MAGIC), 0)
         if header != _SQLITE_MAGIC:
             raise sqlite3.DatabaseError("Not an unencrypted SQLite database.")
         effective_mtime_ns, effective_size = _db_mark(fst, wal_mtime_ns, wal_size)
@@ -371,10 +372,10 @@ def read_t3code_db(
     if dir_fd is None:
         raise FileNotFoundError(target_real)
     try:
-        lst = os.lstat(rel_parts[-1], dir_fd=dir_fd)
+        lst = at.lstat(rel_parts[-1], dir_fd=dir_fd)
         if stat.S_ISLNK(lst.st_mode) or not stat.S_ISREG(lst.st_mode):
             raise RefusedPath("Refused symlink or non-regular SQLite database.")
-        if getattr(lst, "st_flags", 0) & _IS_ELSEWHERE:
+        if is_elsewhere(lst):
             raise RefusedPath("Skipped cloud-only SQLite database.")
         if (lst.st_dev, lst.st_ino) != (fst.st_dev, fst.st_ino):
             raise RefusedPath("SQLite database changed while opening.")
@@ -415,7 +416,7 @@ def _candidate_db_paths(base: Path) -> tuple[list[Path], int, str | None]:
         os.close(userdata_fd)
         candidates.append(base.joinpath(*userdata_rel, "state.sqlite"))
 
-    app_support_rel = ("Library", "Application Support", "T3 Code")
+    app_support_rel = T3_APP_FOLDER
     try:
         app_fd = open_dir_chain(base, app_support_rel)
     except RefusedPath:
@@ -424,7 +425,7 @@ def _candidate_db_paths(base: Path) -> tuple[list[Path], int, str | None]:
         error = T3CODE_UNREADABLE_ERROR
     if app_fd is not None:
         try:
-            with os.scandir(app_fd) as entries:
+            with at.scandir(app_fd) as entries:
                 for entry in entries:
                     if is_allowed_t3_db_filename(entry.name):
                         candidates.append(base.joinpath(*app_support_rel, entry.name))

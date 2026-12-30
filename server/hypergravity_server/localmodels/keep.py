@@ -18,12 +18,14 @@ import os
 import plistlib
 import re
 import shutil
+import sys
 import time
 import zlib
 from contextlib import suppress
 from pathlib import Path
 
 from ..config import GIB, _write_private_file
+from ..last_change import last_change
 from .find import read_json
 
 logger = logging.getLogger(__name__)
@@ -198,11 +200,13 @@ class Kept:
 
 def _leave_out_of_backups(folder: Path) -> None:
     """What `tmutil addexclusion` does, which can take ten seconds."""
+    if sys.platform != "darwin":
+        return
     name, value = b"com.apple.metadata:com_apple_backup_excludeItem", b"com.apple.backupd"
     marked = plistlib.dumps(value.decode(), fmt=plistlib.FMT_BINARY)
     try:
         ctypes.CDLL(None).setxattr(os.fsencode(folder), name, marked, len(marked), 0, 0)
-    except (OSError, AttributeError):
+    except (OSError, AttributeError, TypeError):
         return
 
 
@@ -213,7 +217,7 @@ def _minute() -> int:
 def _marks(file: Path) -> tuple[int, ...]:
     """What changes when somebody writes to the file."""
     stat = file.stat()
-    return stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+    return stat.st_ino, stat.st_size, stat.st_mtime_ns, last_change(file, stat)
 
 
 def _key(conversation: str) -> str:

@@ -16,16 +16,18 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+from .. import platform
 from .. import words as texts
 from ..docs import archives, extract, tables
 from ..files.hiding import looks_secret
 from ..files.spots import Refused, find
+from ..platform.names import here
 from . import words as hyg_words
 from .commands import DONE, Desk, in_own_copy
 from .mac import HygProblem, Mac
 from .words import count, gigabytes, plain, span
 
-_OLD_HELPER = "Update Hypergravity on your Mac to use this command."
+_OLD_HELPER = here("Update Hypergravity on your Mac to use this command.")
 _DEFAULT_ROWS = 50
 _MAX_INDEX_DIGITS = 12
 _DIGITS_RE = re.compile(r"^[0-9]+$", re.ASCII)
@@ -84,7 +86,7 @@ def _parse_args(args: argparse.Namespace) -> tuple[str, str, int | None, tuple[i
     if "\x00" in raw_file:
         raise HygProblem(texts.NO_SUCH_FILE)
     expanded = Path(raw_file).expanduser()
-    if raw_file.endswith("/") or expanded.name in ("", ".", ".."):
+    if raw_file.endswith(("/", os.sep)) or expanded.name in ("", ".", ".."):
         raise HygProblem(texts.NOT_A_FILE)
     raw_page = getattr(args, "page", None)
     raw_rows = getattr(args, "rows", None)
@@ -382,7 +384,12 @@ async def _read_table(
 async def _stop_proc_group(proc: asyncio.subprocess.Process) -> None:
     if proc.returncode is not None:
         return
-    for sig, wait in ((signal.SIGTERM, extract._HELPER_EXIT_GRACE), (signal.SIGKILL, 1.0)):
+    if platform.IS_WINDOWS:
+        platform.kill_process_tree(proc.pid)
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(proc.wait(), timeout=1.0)
+        return
+    for sig, wait in ((signal.SIGTERM, extract._HELPER_EXIT_GRACE), (platform.SIGKILL, 1.0)):
         if proc.returncode is not None:
             return
         with contextlib.suppress(OSError):
@@ -394,7 +401,7 @@ async def _stop_proc_group(proc: asyncio.subprocess.Process) -> None:
             continue
         except asyncio.CancelledError:
             with contextlib.suppress(OSError):
-                os.killpg(proc.pid, signal.SIGKILL)
+                os.killpg(proc.pid, platform.SIGKILL)
             raise
 
 
@@ -414,12 +421,12 @@ async def _call_pdf_helper_async(payload: dict[str, Any], *, timeout: float) -> 
     raw_request = (json.dumps({"id": request_id, **payload}, ensure_ascii=False) + "\n").encode("utf-8")
     try:
         proc = await asyncio.create_subprocess_exec(
-            str(program),
+            *extract.helper_command(program),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env=extract._helper_env(),
-            start_new_session=True,
+            **platform.new_session_kwargs(),
         )
     except OSError as exc:
         raise Refused(503, texts.NO_DOCS_HELPER) from exc

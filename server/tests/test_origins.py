@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import subprocess
+import sys
+import time
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from statistics import median
 from time import perf_counter, process_time
@@ -10,6 +13,7 @@ from time import perf_counter, process_time
 import pytest
 
 from histories import Notes, limited, many, told
+from support.rights import has_rights
 from hypergravity_server.origins import Origins
 from hypergravity_server.origins.history import Reader
 from hypergravity_server.origins.lines import match, telling
@@ -124,7 +128,8 @@ def test_git_before_work_and_after_a_rename(repo: Path, tmp_path: Path) -> None:
         old.write_text(added)
         second = save(repo, "Read dates")
         notes.landed("a", second, ["ok"])
-        new = old.rename(repo / "renamed with a\ttab")
+        # No file of Windows can have a tab in its name.
+        new = old.rename(repo / ("renamed with a déjà vu" if sys.platform == "win32" else "renamed with a\ttab"))
         new.write_text(added.replace("date", "day").replace("    ", "  "))
         save(repo, "Rename it")
         notes.prepare(repo)
@@ -380,7 +385,7 @@ def test_nothing_that_may_be_secret_is_kept(tmp_path: Path) -> None:
         assert notes.why(tmp_path, "y", 1, "field = Password()\n")[0].message == "Add the password field to the login page"
         kept = db.read_bytes()
         assert not any(word in kept for word in (b"hunter2", b"sk-proj", b"s3cret", b"AKIA", b"8f14e45f", b".env"))
-        assert db.stat().st_mode & 0o777 == 0o600
+        assert has_rights(db, 0o600)
         notes.forget("b")
         assert b"login page" not in db.read_bytes()
         found = notes.why(tmp_path, "y", 1, "field = Password()\n")[0]
@@ -413,6 +418,22 @@ def test_a_commit_that_takes_too_long(repo: Path, tmp_path: Path, monkeypatch: p
     with Origins(tmp_path / "db") as notes, limited(5):
         notes._reader(repo).read(0.1)
         assert [notes.why(repo, "x", n, line + "print(total)\n")[0].commit for n in (1, 2)] == [first, second]
+
+
+def test_only_the_work_is_stopped_that_takes_too_long() -> None:
+    from hypergravity_server.origins.patience import _watched
+
+    here = contextmanager(_watched)
+    with pytest.raises(TimeoutError), here(0.05):
+        while True:
+            pass
+    # Waiting isn't work, and an error that comes too late is for nobody.
+    with here(0.2):
+        time.sleep(0.4)
+    for _ in range(50):
+        with suppress(TimeoutError), here(0.001):
+            sum(range(20_000))
+    assert sum(range(200_000)) == 19_999_900_000
 
 
 def test_random_work() -> None:

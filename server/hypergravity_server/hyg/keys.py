@@ -7,6 +7,7 @@ import json
 from typing import Any
 
 from .. import words as texts
+from ..platform.names import here
 from . import words as hyg_words
 from .commands import DONE, FAILED, Desk
 from .mac import HygProblem, Mac
@@ -14,7 +15,7 @@ from .screen import Screen
 from .words import plain
 
 _NOT_RUNNING = "Hypergravity isn’t running. Open the app or run hyg open."
-_OLD_HELPER = "Update Hypergravity on your Mac to use this command."
+_OLD_HELPER = here("Update Hypergravity on your Mac to use this command.")
 _UNREACHABLE = frozenset({"Hypergravity timed out.", "Hypergravity stopped responding."})
 
 
@@ -109,10 +110,7 @@ def _shortcut_label(row: dict[str, Any]) -> str:
         shown = keys_api.format_keys(raw_key, known) or raw_key
         return plain(shown, strict=True)
     key_part = plain(keys_api.format_keys(raw_key, ()) or raw_key, strict=True)
-    known_set = set(known)
-    known_part = "".join(
-        keys_api.MODIFIER_SYMBOLS[mod] for mod in keys_api.SYMBOL_MODIFIER_ORDER if mod in known_set
-    )
+    known_part = (keys_api.format_keys("", known) or "").rstrip("+")
     parts = [part for part in (known_part, *unknown, key_part) if part]
     return "+".join(parts)
 

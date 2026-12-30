@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-import stat
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
+from support.rights import has_rights, open_to_others
 from office import git, make_repo, own_surroundings
 from starlette.websockets import WebSocketDisconnect
 from test_files import Mac, Pages, client_for, mac, pages
@@ -113,7 +114,7 @@ def test_only_one_line_is_another_one_afterwards(mac: Mac) -> None:  # noqa: F81
     saved = ask(mac, "save", path=".env", set={"B": " it's # new\n"})
     assert (saved["saved"], saved["would_change"], saved["also_in"]) == (["B"], [], [])
     assert env.read_bytes() == text.replace("two", '"it\'s # new"').encode()
-    assert stat.S_IMODE(env.stat().st_mode) == 0o640
+    assert has_rights(env, 0o640)
     ask(mac, "save", path=".env", set={"NEW_ONE": f"NEW_ONE={SECRET}"}, remove=["A"])
     assert env.read_bytes() == f'# Keys\r\n\r\nB = "it\'s # new"\r\nlast=3\r\nNEW_ONE={SECRET}'.encode()
 
@@ -126,9 +127,10 @@ def test_only_one_line_is_another_one_afterwards(mac: Mac) -> None:  # noqa: F81
     ask(mac, "save", 404, path="notes.txt", set={"B": "x"})
     assert not (mac.repo / "notes.txt").exists()
     # A new file is only for the person, and Git leaves it out.
+    open_to_others(mac.repo)
     ask(mac, "save", path="apps/web/.env.local", set={"KEY": SECRET})
     made = mac.repo / "apps" / "web" / ".env.local"
-    assert made.read_text() == f"KEY={SECRET}\n" and stat.S_IMODE(made.stat().st_mode) == 0o600
+    assert made.read_text() == f"KEY={SECRET}\n" and has_rights(made, 0o600)
     assert git(mac.repo, "status", "--porcelain") == ""
 
 
@@ -162,10 +164,11 @@ def test_what_is_missing(mac: Mac) -> None:  # noqa: F811
     [key] = [one for one in page["missing"] if one["name"] == "STRIPE_KEY"]
     assert (key["path"], key["line"], key["note"]) == (".env.example", 2, "From Stripe, test mode")
 
+    open_to_others(mac.repo)
     made = ask(mac, "make")
     assert made["saved"] == ["STRIPE_KEY", "PORT"]
     assert (mac.repo / ".env").read_text() == "# From Stripe, test mode\nSTRIPE_KEY=\nPORT=3000\n"
-    assert stat.S_IMODE((mac.repo / ".env").stat().st_mode) == 0o600
+    assert has_rights((mac.repo / ".env"), 0o600)
     page = searched(mac)
     assert page["can_make"] and page["example"] == "web/.env.local.example" and page["files"] == made["env"]["files"]
     # The port is set above it, and the odd one is only named.
@@ -176,7 +179,7 @@ def test_what_is_missing(mac: Mac) -> None:  # noqa: F811
 
 
 def test_git_never_gets_them_by_accident(mac: Mac) -> None:  # noqa: F811
-    odd = "we[i]rd *\\ dir/.env"
+    odd = "we[i]rd dir/.env" if sys.platform == "win32" else "we[i]rd *\\ dir/.env"
     paths = (".env", odd, "prod.env", ".ENV.staging", "ü/.envrc")
     for path in paths:
         add(mac.repo, path, f"export KEY={SECRET}\n", commit=False)
@@ -210,7 +213,7 @@ def test_a_change_goes_into_the_copies_where_the_same_stood(mac: Mac) -> None:  
         copies.append((made["id"], Path(made["workspace_path"])))
     (first, one), (second, two) = copies
     # Each has them from the beginning, as files of its own that Git leaves out.
-    assert (one / ".env").read_text() == env.read_text() and stat.S_IMODE((one / ".env").stat().st_mode) == 0o644
+    assert (one / ".env").read_text() == env.read_text() and has_rights((one / ".env"), 0o644)
     assert not (one / ".env.shared").is_symlink() and (one / ".env.shared").read_text() == "OUT=side\n"
     assert git(one, "status", "--porcelain") == ""
 

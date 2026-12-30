@@ -29,6 +29,7 @@ from hypergravity_server.lmstudio import AccumulatedToolCall, LMStudioClient, St
 from hypergravity_server.models import PreviewPin, QueuedSteer, SessionSummary, Work
 from hypergravity_server.projects import Projects
 from hypergravity_server.work_keeper import WorkKeeper
+from tests.support.programs import SHELL, script_program
 
 LARGE_LINES = "".join(f"line_{idx} = {idx}\n" for idx in range(220))
 
@@ -164,16 +165,16 @@ async def _shutdown(runner: AgentRunner, keeper: WorkKeeper) -> None:
 
 def _install_fake_program(programs: Path, name: str, script_body: str) -> None:
     programs.mkdir(parents=True, exist_ok=True)
-    target = programs / name
-    target.write_text(f"#!{sys.executable}\n{script_body}", encoding="utf-8")
-    target.chmod(0o755)
+    script_program(programs / name, f"#!{sys.executable}\n{script_body}")
 
 
-_FAKE_EXTERNAL_SCRIPT = """
+_FAKE_EXTERNAL_SCRIPT = f"""
 from __future__ import annotations
 import json, os, subprocess, sys, threading, time, urllib.request
 from pathlib import Path
 
+SHELL = {SHELL!r}
+""" + """
 NAME = Path(sys.argv[0]).name
 HERE = Path(__file__).resolve().parent
 NOTES = HERE / "notes.jsonl"
@@ -274,7 +275,8 @@ def run_claude():
         elif word == "claude_bash_redir":
             given = {"command": ": > router.ts"}
             tool_use("b1", "Bash", given)
-            subprocess.run(given["command"], shell=True, check=True)
+            # Claude Code runs it with the shell of Git on Windows.
+            subprocess.run([SHELL, "-c", given["command"]], check=True)
             tool_res("b1", "")
         elif word == "claude_bash_rm":
             given = {"command": "rm router.ts"}
@@ -608,7 +610,9 @@ async def test_silence_and_a_dead_command(tmp_path: Path, monkeypatch: pytest.Mo
         assert ended.last_run is not None and ended.last_run.outcome == "completed"
         first, second = [c for m in await runner.db.list_messages(session.id) for c in m.tool_calls]
         assert first.status == "completed" and not first.timed_out
-        assert second.status == "error" and not second.timed_out and "exit_code: -9" in (second.output or "")
+        # The shell of Git passes the signal on as Windows can have it, in the upper half of the code.
+        killed = 9 << 8 if sys.platform == "win32" else -9
+        assert second.status == "error" and not second.timed_out and f"exit_code: {killed}" in (second.output or "")
     finally:
         await _shutdown(runner, keeper)
 

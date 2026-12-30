@@ -6,7 +6,6 @@ import asyncio
 import base64
 import hashlib
 import json
-import os
 import socket
 import sys
 import threading
@@ -17,7 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 
-from hypergravity_server import mcp_client, mcp_oauth
+from hypergravity_server import mcp_client, mcp_oauth, platform
 from hypergravity_server.mcp_client import (
     DEFAULT_CALL_TIMEOUT_SECONDS,
     MAX_CALL_TIMEOUT_SECONDS,
@@ -43,6 +42,7 @@ from hypergravity_server.mcp_client import (
     validate_outbound_url,
 )
 from hypergravity_server.mcp_oauth import OAuthManager, OAuthTokens, discover_oauth_metadata
+from tests.support.programs import script_program
 
 PUBLIC_IP = "93.184.216.34"
 
@@ -56,9 +56,7 @@ def _fake_dns(mapping: dict[str, list[str]]) -> Any:
 
 
 def _write_fake_stdio_server(path: Path, body: str) -> Path:
-    path.write_text(f"#!{sys.executable}\n{body}\n", encoding="utf-8")
-    path.chmod(0o755)
-    return path
+    return script_program(path, f"#!{sys.executable}\n{body}\n")
 
 
 class _MemoryStore:
@@ -445,8 +443,7 @@ for line in sys.stdin:
         assert first_pid is not None
         await asyncio.sleep(0.2)
         assert client.state == "stopped" and client.process_info is None
-        with pytest.raises(ProcessLookupError):
-            os.kill(first_pid, 0)
+        assert not platform.is_process_alive(first_pid)
         assert (await client.list_tools()).tools == []
         assert client.state == "ready"
     finally:
@@ -865,6 +862,9 @@ for line in sys.stdin:
 """,
     )
     client = StdioMcpClient(str(script))
+    if sys.platform == "win32":
+        # The starter of a stand-in keeps the output open for as long as it runs, so this one starts without it.
+        client = StdioMcpClient(sys._base_executable, [str(tmp_path / ".eof_srv.py.py")])
     try:
         await client.connect()
         assert client.process_info is not None
@@ -878,12 +878,9 @@ for line in sys.stdin:
             f"stderr_done={client._stderr_task.done() if client._stderr_task else None}"
         )
         assert client.process_info is None and client.state == "failed"
-        with pytest.raises(ProcessLookupError):
-            os.kill(leader_pid, 0)
+        assert not platform.is_process_alive(leader_pid)
         for _ in range(50):
-            try:
-                os.kill(grandchild_pid, 0)
-            except ProcessLookupError:
+            if not platform.is_process_alive(grandchild_pid):
                 break
             await asyncio.sleep(0.01)
         else:
@@ -919,8 +916,7 @@ for line in sys.stdin:
         with pytest.raises(asyncio.CancelledError):
             await task
         assert cancelling.process_info is None and cancelling.state == "stopped"
-        with pytest.raises(ProcessLookupError):
-            os.kill(spawned[0], 0)
+        assert not platform.is_process_alive(spawned[0])
     finally:
         release_rss.set()
         await cancelling.stop()

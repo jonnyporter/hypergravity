@@ -7,6 +7,8 @@ from typing import Any
 
 import pytest
 
+from support.programs import python_program
+
 from hypergravity_server.agents.programs import Place
 from hypergravity_server.models import SessionSummary
 from hypergravity_server.places import cloud
@@ -60,9 +62,9 @@ def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         return await original(argv, *args, **kwargs)
 
     monkeypatch.setattr(cloud.git_run, "run", offline)
-    program = tmp_path / "fake"
-    program.write_text(f"#!{sys.executable}\n" + _FAKE)
-    program.chmod(0o700)
+    script = tmp_path / "fake.script"
+    script.write_text(_FAKE)
+    program = python_program(tmp_path / "fake", script)
     monkeypatch.setattr(cloud, "find_places", lambda *_: [Place(str(program))])
     monkeypatch.setenv("ANTHROPIC_API_KEY", "not-for-cloud")
     monkeypatch.setenv("CCR_FORCE_BUNDLE", "1")

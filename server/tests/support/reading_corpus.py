@@ -128,7 +128,7 @@ MISTAKES = [
     Mutation("schema loss", "sessions.sql", "ADD COLUMN note TEXT", "DROP COLUMN title"),
     Mutation("schema loss", DB, "ADD COLUMN {col_name} {col_def}", "DROP COLUMN {col_name}"),
     Mutation("broad catch", STEPS, "except (git_work.GitProblem, CheckProblem)", "except Exception"),
-    Mutation("broad catch", RUN, "except OSError:", "except Exception:"),
+    Mutation("broad catch", RUN, "except TimeoutError:", "except Exception:"),
     Mutation("endpoint", SERVER + "config.py", "https://oovra-relay.pages.dev", "https://test.invalid"),
     Mutation("endpoint", "mac/Hypergravity/Model/LMStudio.swift", "https://lmstudio.ai/download", "http://test.invalid"),
     Mutation("file rights", "mac/make-app.sh", "install -m 755", "install -m 777"),

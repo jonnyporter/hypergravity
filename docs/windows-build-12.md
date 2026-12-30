@@ -61,3 +61,7 @@ python -m pytest -q tests/test_computer_reflex.py tests/test_computer_live.py te
 2. In a disposable long document, try “Scroll down 2 pages, no, up a little” from the middle. Verify only the correction moves. Try “Scroll to the top then down half a page”. Change windows between steps and check that the new window stays untouched.
 3. Check offline queue order on reconnect. A document upload can finish after leaving a conversation. Verify that a held message can be cancelled on another connected device without duplicate delivery.
 4. Test narrow and wide windows, large text, keyboard navigation and screen-reader labels. Use the synthetic [picture book](../mac/Tests/PictureBookTests.swift) for visual comparisons. Keep real accounts and live test logs out of fixtures.
+
+## Run on Windows for 0.1.0 (13)
+
+The two server commands above pass on Windows 11. The page layouts were checked in a narrow and a wide window, and every control has a name for a screen reader. The live runs of steps 1 to 3 with real agents, a real microphone and a phone are still open. Nothing has been run on Linux yet; there the code is only compiled. See [Hypergravity for Windows and Linux](../windows/README.md).

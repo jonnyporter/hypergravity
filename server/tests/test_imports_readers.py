@@ -7,6 +7,7 @@ import io
 import json
 import os
 import sqlite3
+import sys
 import types
 import uuid
 from datetime import datetime, timezone
@@ -28,6 +29,8 @@ from hypergravity_server.imports import (
     scan_all_sources,
 )
 from hypergravity_server.imports import readers as readers_mod
+from hypergravity_server.imports.readers import T3_APP_FOLDER
+from hypergravity_server.platform import at
 
 
 def _write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
@@ -69,6 +72,15 @@ def _track_fs_calls(monkeypatch: pytest.MonkeyPatch) -> tuple[list[tuple[str, in
         return real_io_open(file, *args, **kwargs)
 
     monkeypatch.setattr(os, "open", spy_open)
+    if sys.platform == "win32":
+        # There the helper opens files itself, as only that can refuse a link.
+        real_at_open = at.open
+
+        def spy_at_open(path: Any, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
+            opened.append((os.fsdecode(path), flags))
+            return real_at_open(path, flags, mode, dir_fd=dir_fd)
+
+        monkeypatch.setattr(at, "open", spy_at_open)
     monkeypatch.setattr(os, "lstat", spy_lstat)
     monkeypatch.setattr(os, "stat", spy_stat)
     monkeypatch.setattr(builtins, "open", spy_builtin_open)
@@ -213,8 +225,8 @@ def test_claude_allowlist_and_parsing(tmp_path: Path, monkeypatch: pytest.Monkey
     assert "RAW_CLAUDE_TOOL_RESULT" not in item.excerpt
     assert "INJECTED_META_PROMPT" not in item.excerpt
     session_opens = [flags for path, flags in opened if os.path.basename(path) == f"{session_id}.jsonl"]
-    assert session_opens and all(flags & os.O_NOFOLLOW for flags in session_opens)
-    assert f"{session_id}.jsonl" in statted
+    assert session_opens and all(flags & at.O_NOFOLLOW for flags in session_opens)
+    assert f"{session_id}.jsonl" in {os.path.basename(path) for path in statted}
     _assert_never_touched([path for path, _ in opened], forbidden)
     _assert_never_touched(statted, forbidden)
 
@@ -448,8 +460,8 @@ def test_refuses_symlink_escapes_in_files_and_directories(tmp_path: Path) -> Non
     assert pi_cwd_scan.skipped == 1
 
     app_support_home = tmp_path / "app_support_home"
-    (app_support_home / "Library" / "Application Support").mkdir(parents=True)
-    (app_support_home / "Library" / "Application Support" / "T3 Code").symlink_to(outside)
+    app_support_home.joinpath(*T3_APP_FOLDER[:-1]).mkdir(parents=True)
+    (app_support_home.joinpath(*T3_APP_FOLDER)).symlink_to(outside)
     assert read_t3code_conversations(app_support_home).error == T3CODE_UNREADABLE_ERROR
 
 
@@ -466,7 +478,7 @@ def test_t3code_wal_aware_readonly_and_allowlist(tmp_path: Path, monkeypatch: py
         )
         writer.commit()
 
-        app_support = home / "Library" / "Application Support" / "T3 Code"
+        app_support = home.joinpath(*T3_APP_FOLDER)
         app_support.mkdir(parents=True)
         forbidden_files = (
             "Cookies",
@@ -519,7 +531,7 @@ def test_t3code_wal_aware_readonly_and_allowlist(tmp_path: Path, monkeypatch: py
         writer.close()
 
     # Percent-encoded Application Support path with spaces is also supported.
-    alt_db = home / "Library" / "Application Support" / "T3 Code" / "conversations.sqlite"
+    alt_db = home.joinpath(*T3_APP_FOLDER) / "conversations.sqlite"
     _make_t3_db(alt_db, wal=False)
     alt_records = read_t3code_db(alt_db, home=home)
     assert alt_records is not None and len(alt_records) == 1
@@ -673,7 +685,7 @@ def test_t3code_payload_json_filtering_and_recursion_error(tmp_path: Path) -> No
         assert leaked not in item.excerpt
 
     # Plain-text content column keeps literal JSON objects verbatim.
-    plain_db = home / "Library" / "Application Support" / "T3 Code" / "plain.sqlite"
+    plain_db = home.joinpath(*T3_APP_FOLDER) / "plain.sqlite"
     plain_db.parent.mkdir(parents=True)
     pconn = sqlite3.connect(plain_db)
     pconn.executescript(

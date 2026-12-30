@@ -290,7 +290,7 @@ async def _path_for(root: str, seen_in: dict[str, Any] | None) -> str:
             for path in kept.examples
             if plain(os.path.dirname(path)) == folder_plain and (made := made_from(path))
         ]
-        usual = [*(os.path.join(folder, name) for name in (".env", ".env.local")), *made]
+        usual = [*(f"{folder}/{name}" if folder else name for name in (".env", ".env.local")), *made]
         if there := next((by_plain[key] for path in usual if (key := plain(path)) in by_plain), None):
             return there
         if made or not folder:

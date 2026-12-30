@@ -9,13 +9,14 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import quote
 
+from ..platform.names import here
 from . import words as hyg_words
 from .actions import _confirm_trust
 from .commands import DONE, FAILED, Desk, place_of
 from .mac import HygProblem
 from .words import one_line, plain
 
-_OLD_HELPER = "Update Hypergravity on your Mac to use this command."
+_OLD_HELPER = here("Update Hypergravity on your Mac to use this command.")
 _RETRY_TIMEOUT_SECONDS = 360.0
 
 

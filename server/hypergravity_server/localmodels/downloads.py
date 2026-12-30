@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import shutil
+import sys
 import time
 import uuid
 from collections import deque
@@ -27,6 +28,7 @@ from typing import Any, BinaryIO, NamedTuple
 import httpx
 
 from ..config import _write_private_file
+from ..night_power import KeepAwakeGuard
 from . import drives, fit, words
 from .find import drive_of, file_size, read_json
 from .finish import finish
@@ -443,8 +445,12 @@ class Downloads:
         if await _ask(download, file_size, part) > _SLOW_TO_CHECK:
             download.state = CHECKING
             await self._say(download)
-        there = await _ask(download, _Part, part, file)
+        there = _Part(part, file)
+        # If a call times out, the normal close below cannot ask the silent drive
+        # for anything. Let the worker close its own handle when it returns.
+        use = partial(_ask, download, if_left=there.close)
         try:
+            await use(there.open)
             if download.state != RUNNING:
                 download.state = RUNNING
             await self._say(download)
@@ -453,23 +459,23 @@ class Downloads:
                 headers = {"Range": f"bytes={there.size}-"} if there.size else {}
                 async with self.hub.client.stream("GET", address, headers=headers) as answer:
                     if answer.status_code == 416:
-                        await _ask(download, there.begin_again)
+                        await use(there.begin_again)
                         return False
                     if answer.status_code >= 400:
                         raise refused(answer.status_code)
                     begins = answer.headers.get("content-range", "").startswith(f"bytes {there.size}-")
                     if there.size and (answer.status_code != 206 or not begins):
                         # It sends the whole file, whatever it was asked for.
-                        await _ask(download, there.begin_again)
+                        await use(there.begin_again)
                     async for piece in answer.aiter_raw(_PIECE):
-                        await _ask(download, there.add, piece)
+                        await use(there.add, piece)
                         download.count(before + there.size)
                         if time.monotonic() - self._told > _TELL_EVERY:
-                            await _ask(download, partial(_check_room, download, exactly=False))
+                            await use(partial(_check_room, download, exactly=False))
                             await self._say(download)
             if there.size < file.size:
                 raise httpx.RemoteProtocolError("the file ended too early")
-            return bool(await _ask(download, there.finish))
+            return bool(await use(there.finish))
         finally:
             with suppress(drives.DriveSilent):
                 await asyncio.shield(_ask(download, there.close))
@@ -481,12 +487,15 @@ class _Part:
     def __init__(self, path: Path, wanted: Wanted) -> None:
         self.path, self.wanted, self.size = path, wanted, 0
         self._sum = _sum_for(wanted)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self.file: BinaryIO = open(path, "r+b" if path.exists() else "w+b")  # noqa: SIM115
+        self.file: BinaryIO
+
+    def open(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.file = open(self.path, "r+b" if self.path.exists() else "w+b")  # noqa: SIM115
         while piece := self._read():
             self._sum.update(piece)
             self.size += len(piece)
-        if self.size > wanted.size:
+        if self.size > self.wanted.size:
             self.begin_again()
 
     def _read(self) -> bytes:
@@ -522,6 +531,8 @@ class _Part:
         return True
 
     def close(self) -> None:
+        if not hasattr(self, "file"):
+            return
         try:
             self.file.close()
         except OSError:
@@ -534,7 +545,11 @@ class _AwakeMac:
 
     async def __aenter__(self) -> None:
         self._process: asyncio.subprocess.Process | None = None
-        if fit.is_plugged_in():
+        self._guard: KeepAwakeGuard | None = None
+        if sys.platform != "darwin" and await asyncio.to_thread(fit.is_plugged_in):
+            self._guard = KeepAwakeGuard("Hypergravity downloads a model")
+            await asyncio.to_thread(self._guard.set_enabled, True)
+        if sys.platform == "darwin" and fit.is_plugged_in():
             try:
                 self._process = await asyncio.create_subprocess_exec(
                     "/usr/bin/caffeinate", "-i", "-w", str(os.getpid())
@@ -543,14 +558,18 @@ class _AwakeMac:
                 return
 
     async def __aexit__(self, *_: object) -> None:
+        if self._guard is not None:
+            await asyncio.to_thread(self._guard.close)
         if self._process is not None and self._process.returncode is None:
             self._process.terminate()
             await self._process.wait()
 
 
-async def _ask(download: Download, work: Callable[..., Any], *args: Any) -> Any:
+async def _ask(
+    download: Download, work: Callable[..., Any], *args: Any, if_left: Callable[[], None] | None = None
+) -> Any:
     """Does something with its files. Raises `DriveSilent` when their drive hangs."""
-    return await asyncio.to_thread(drives.ask, download.folder, work, *args)
+    return await asyncio.to_thread(drives.ask, download.folder, work, *args, if_left=if_left)
 
 
 # --- Files -------------------------------------------------------------------------------------

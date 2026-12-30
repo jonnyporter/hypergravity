@@ -5,10 +5,8 @@ from __future__ import annotations
 import io
 import json
 import os
-import pty
 import re
 import select
-import shutil
 import signal
 import socket
 import subprocess
@@ -22,6 +20,8 @@ from typing import Any
 
 import httpx
 import pytest
+from support.programs import script_program
+from support.shell import HELPER, ConsoleTerminal, needed, path_with
 
 from hypergravity_server import words as texts
 from hypergravity_server.hyg import tools
@@ -30,9 +30,12 @@ from hypergravity_server.hyg.commands import Desk
 from hypergravity_server.hyg.mac import HygProblem
 from hypergravity_server.hyg.screen import Screen
 
+if sys.platform != "win32":
+    import pty
+
 SERVER_DIR = Path(__file__).resolve().parents[1]
 # Local copies avoid importing test_hyg -> test_agents, which hits a cycle in git_work/git_run.
-TEST_PATH = f"{Path(shutil.which('git') or '/usr/bin/git').parent}:/usr/bin:/bin:/usr/sbin:/sbin"
+TEST_PATH = path_with()
 _CODES = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
@@ -103,7 +106,8 @@ class Terminal:
 
 
 def _write_fake_mcp(path: Path) -> Path:
-    path.write_text(
+    return script_program(
+        path,
         f"#!{sys.executable}\n"
         "import json, sys\n"
         "for line in sys.stdin:\n"
@@ -119,10 +123,11 @@ def _write_fake_mcp(path: Path) -> Path:
         "        result = {'content': [{'type': 'text', 'text': 'ok'}]}\n"
         "    sys.stdout.write(json.dumps({'jsonrpc': '2.0', 'id': mid, 'result': result}) + '\\n')\n"
         "    sys.stdout.flush()\n",
-        encoding="utf-8",
     )
-    path.chmod(0o755)
-    return path
+
+
+if sys.platform == "win32":
+    Terminal = ConsoleTerminal  # type: ignore[misc,assignment]
 
 
 def _write_skill(root: Path, folder: str, *, name: str, description: str, body: str) -> None:
@@ -144,6 +149,7 @@ class ToolsHome:
         pythonpath = os.environ.get("PYTHONPATH")
         paths = [str(SERVER_DIR), *(pythonpath.split(os.pathsep) if pythonpath else [])]
         self.env = {
+            **needed(root),
             "PATH": TEST_PATH,
             "SHELL": "/bin/false",
             "HOME": str(root),
@@ -162,7 +168,7 @@ class ToolsHome:
         helper_log = root / "helper.log"
         with helper_log.open("wb") as out:
             self._proc = subprocess.Popen(
-                [sys.executable, "-m", "hypergravity_server.cli", "--app-owned", "--no-lms-autostart", "--port", str(self.port)],
+                [*HELPER, "--port", str(self.port)],
                 env=self.env, cwd=root, stdin=subprocess.PIPE, stdout=out, stderr=subprocess.STDOUT,
             )
         end = time.monotonic() + 30

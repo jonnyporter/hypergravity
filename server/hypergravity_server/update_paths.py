@@ -10,11 +10,7 @@ from functools import cache
 from pathlib import Path
 from unicodedata import normalize
 
-try:
-    import pwd
-except ImportError:  # pragma: no cover - Windows
-    pwd = None  # type: ignore[assignment]
-
+from . import platform
 from .config import get_config_path, get_db_path
 
 
@@ -22,6 +18,11 @@ def bundle() -> Path | None:
     path = Path(sys.executable).resolve()
     if path.parts[-5:] == ("Contents", "Resources", "helper", "bin", "hypergravity-helper"):
         return path.parents[4]
+    # The packages for Windows and Linux have a folder `server` with the helper in it.
+    if sys.platform == "win32" and [part.lower() for part in path.parts[-2:]] == ["server", "hypergravity-helper.exe"]:
+        return path.parents[1]
+    if path.parts[-4:] == ("Hypergravity", "server", "bin", "hypergravity-helper"):
+        return path.parents[2]
     return None
 
 
@@ -29,8 +30,8 @@ def bundle() -> Path | None:
 def roots() -> frozenset[Path]:
     app = bundle()
     homes = {Path.home()}
-    if app and pwd is not None and hasattr(os, "getuid"):
-        homes.add(Path(pwd.getpwuid(os.getuid()).pw_dir))
+    if app:
+        homes.add(platform.user_home_dir())
     places = {Path("/Applications/Hypergravity.app")}
     if app:
         places.add(app)
@@ -41,7 +42,7 @@ def roots() -> frozenset[Path]:
 
 
 def shelves() -> set[str]:
-    uid = os.getuid() if hasattr(os, "getuid") else 0
+    uid = platform.current_user_id_str()
     return {str(p.parent / f".hypergravity-update-{uid}-") for p in roots() if p.name != "updates"}
 
 
@@ -95,9 +96,30 @@ def _embedded(settings: tuple[str, ...]) -> re.Pattern[str]:
     return re.compile(rf"""(?:^|[\s"'(=<>;:|])(?:(?:{paths})(?=$|[/\s"');|])|{slots})""")
 
 
+_VARIABLE = re.compile(
+    r"%(?P<cmd>\w+)%|\$(?:env:)?(?P<plain>\w+)|\$\{(?:env:)?(?P<held>\w+)\}", re.IGNORECASE
+)
+# How Git Bash, Cygwin and WSL write C:\.
+_DRIVE = re.compile(r"""(?P<before>^|[\s"'(=<>;:|])/(?:cygdrive/|mnt/)?(?P<drive>[a-z])(?=/)""", re.IGNORECASE)
+
+
+def _said_on_windows(command: str) -> str:
+    """The same command with whole paths for the ways cmd, PowerShell and Git Bash have to name a person's folders."""
+    ways = {name: os.environ.get(name, "") for name in ("APPDATA", "LOCALAPPDATA", "PROGRAMFILES")}
+    ways |= dict.fromkeys(("HOME", "USERPROFILE"), str(Path.home()))
+
+    def whole(found: re.Match[str]) -> str:
+        return ways.get((found["cmd"] or found["plain"] or found["held"]).upper()) or found[0]
+
+    text = _VARIABLE.sub(whole, command.replace("%HOMEDRIVE%%HOMEPATH%", "%USERPROFILE%"))
+    return _DRIVE.sub(lambda found: f"{found['before']}{found['drive']}:", text)
+
+
 def mentions(command: str, folder: str) -> bool:
     """Check a bridge request, including paths relative to its working directory."""
     home = str(Path.home())
+    if os.name == "nt":
+        command = _said_on_windows(command)
     text = command.replace("${HOME}", home).replace("$HOME", home).replace("~/", home + "/")
     if os.name == "nt":
         text = text.replace("~\\", home + "\\")

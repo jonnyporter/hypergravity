@@ -23,7 +23,7 @@ from hypergravity_server.work_keeper import WorkKeeper
 
 FIX_CLASH_MESSAGE = words.fix_clash_message
 # Puts one text where both sides stand.
-DECIDE = rf""""{sys.executable}" -c '
+DECIDE = rf""""{Path(sys.executable).as_posix()}" -c '
 import re
 from pathlib import Path
 file = Path("a.txt")
@@ -92,7 +92,23 @@ async def test_both_hear_of_it_within_ten_seconds(office: Office) -> None:
     now = await office.desk.runner.db.get_session(one.id)
     assert now is not None and with_whom(again.with_work(now).work or await office.work(one)) == [("Routes", "lines", ["a.txt"], False)]
     await again.close()
+
+    # A helper that ended before it had compared them makes up for it.
+    for session in (one, two):
+        record = office.keeper.record_of(session.id)
+        assert record is not None
+        record.others = []
+        await office.keeper.save(session.id)
+    late = WorkKeeper(office.desk.runner, Engine(), office.projects)
+    await late.start()
+    assert late.record_of(one.id).others == []  # type: ignore[union-attr]
+    late._look(one.id)
+    await office.desk.until(lambda: [other.id for other in late.record_of(one.id).others] == [two.id], "the clash")  # type: ignore[union-attr]
+    await late.close()
     office.desk.runner.keeper = office.keeper
+    office.keeper.clashes._projects.clear()
+    office.keeper._look(one.id)
+    await office.until(one, lambda work: work.clash and work.clash.state == "lines")
 
     # The one that is merged first is out of it, and now main has changed the same lines.
     git(folder_of(two), "commit", "-qam", "Routes")
@@ -146,11 +162,12 @@ def answers(office: Office, monkeypatch: pytest.MonkeyPatch, script: str) -> lis
     place = office.repo.parent / "decide.sh"
     # The agents of the tests know no other programs.
     git_bin = Path(shutil.which("git") or "/usr/bin/git").parent
-    place.write_text(f"PATH={shlex.quote(str(git_bin))}:/usr/bin:/bin\n{script}\n")
+    # Git Bash writes the folders of its PATH in its own way, and has Git in it already.
+    place.write_text(f"PATH={shlex.quote(str(git_bin))}:/usr/bin:/bin\n{script}\n" if sys.platform != "win32" else f"{script}\n")
 
     def message(*given: Any, **kwargs: Any) -> str:
         told.append(FIX_CLASH_MESSAGE(*given, **kwargs))
-        return f"run /bin/sh {place}"
+        return f"run /bin/sh {place.as_posix()}"
 
     monkeypatch.setattr(words, "fix_clash_message", message)
     return told
@@ -299,7 +316,7 @@ async def test_fix_and_conclude_pass_approved_hooks_and_scrub_titles_without_goa
     marker = office.repo / "hook.log"
     approved: dict[str, str] = {}
     for name in ("pre-commit", "pre-merge-commit"):
-        script = f"#!/bin/sh\necho {name} >> {marker}\n".encode()
+        script = f"#!/bin/sh\necho {name} >> {marker.as_posix()}\n".encode()
         path = hooks_dir / name
         path.write_bytes(script)
         path.chmod(0o755)
@@ -383,6 +400,8 @@ async def test_unmarked_clash_waits_for_a_decision(tmp_path: Path, other: str) -
         (repo / "mine").write_text("same")
         (repo / "mine").chmod(0o755)
     git(repo, "add", "-A")
+    if other == "mode":
+        git(repo, "update-index", "--chmod=+x", "mine")  # The disk of Windows cannot say it.
     git(repo, "commit", "-qm", "Theirs")
     git(repo, "switch", "copy")
     if other in ("rename", "delete"):
@@ -422,4 +441,6 @@ async def test_directory_choice_alongside_marks(tmp_path: Path) -> None:
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "Move b")
     choices = await git_merge.begin_merge(str(repo), "main")
-    assert {item.path for item in choices} == {"shared", "lib/b.txt", "b.txt"}
+    # Git 2.41 also marks the file as undecided in the index. Newer ones only say so.
+    is_marked = "b.txt" in git(repo, "diff", "--name-only", "--diff-filter=U").splitlines()
+    assert {item.path for item in choices} == {"shared", "b.txt"} | (set() if is_marked else {"lib/b.txt"})

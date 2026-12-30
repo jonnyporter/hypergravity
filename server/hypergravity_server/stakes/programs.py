@@ -3,16 +3,18 @@ write or delete files. Git, the tools of a project and small scripts have module
 
 from __future__ import annotations
 
+import base64
 import os
 import re
 import shutil
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from . import texts
-from .files import NAMES, NUMBER, UNKNOWN, Arg, Files
+from .files import NAMES, NUMBER, UNKNOWN, Arg, Files, is_whole, on_disk
 from .places import fold, is_shown, runs_when_opened
 from .options import Given, spec, split
 from .shell import Text, Unclear
@@ -29,11 +31,18 @@ _TOOL_FOLDERS = re.compile(
     r"~/(?:\.asdf|\.rbenv|\.pyenv|\.local/share/mise)/shims|~/\.nvm/versions/node/[^/]+/bin|~/Library/pnpm|~/\.local/share/(?:uv|mise|fnm)/.+/bin"
 )
 _PROJECT_FOLDERS = re.compile(r".*/(?:node_modules/\.bin|\.?venv[^/]*/bin|env/bin|vendor/bin|\.bundle/bin|\.swiftpm/bin)")
+if os.name == "nt":
+    _TOOL_FOLDERS = re.compile(
+        _TOOL_FOLDERS.pattern + r"|/mingw64/bin|[a-z]:/windows(?:/system32(?:/(?:openssh|windowspowershell/v1\.0))?)?|"
+        r"[a-z]:/program files(?: \(x86\))?/(?:git/(?:cmd|(?:usr/|mingw64/)?bin)|nodejs|powershell/\d+|dotnet|go/bin|docker/docker/resources/bin|github cli|cmake/bin)|"
+        r"~/appdata/(?:local/(?:programs/(?:git/(?:cmd|(?:usr/|mingw64/)?bin)|python/[^/]+(?:/scripts)?)|microsoft/windowsapps|pnpm)|roaming/npm)|~/scoop/shims", re.I
+    )
+    _PROJECT_FOLDERS = re.compile(_PROJECT_FOLDERS.pattern + r"|.*/(?:\.?venv[^/]*|env)/scripts", re.I)
 
 
 def is_tool_folder(folder: str, files: Files) -> bool:
-    folder = os.path.normpath(folder)
-    home = str(files.home)
+    folder = os.path.normpath(folder).replace(os.sep, "/")
+    home = files.home.as_posix()
     named = "~" + folder[len(home) :] if folder.startswith(home + "/") else folder
     return bool(_TOOL_FOLDERS.fullmatch(named)) or bool(_PROJECT_FOLDERS.fullmatch(folder))
 
@@ -144,19 +153,25 @@ def start(walk: Walk, words: list[Arg], state: State, given: Arg, where: str, en
 def _find(call: Call) -> None:
     """Which program a name leads to: one of the Mac, one of the project, or a file that somebody wrote."""
     files, name = call.walk.files, call.name
+    if os.name == "nt":  # It finds a program by its name alone, and by its whole one.
+        name = call.name = name.replace("\\", "/")
+        if "/" not in name:
+            name = call.name = re.sub(r"\.(?:exe|cmd)$", "", name, flags=re.I)
     if "/" not in name:
         for folder in call.state.paths:
             if os.path.lexists(os.path.join(folder, name)):
-                call.is_project = bool(_PROJECT_FOLDERS.fullmatch(os.path.normpath(folder)))
+                call.is_project = bool(_PROJECT_FOLDERS.fullmatch(os.path.normpath(folder).replace(os.sep, "/")))
                 break
         return
     if name.startswith("/dev/"):
         raise Unclear("unseen_code", name)
-    path = os.path.normpath(os.path.join(call.state.folder or "/nowhere", name))
-    folder, base = os.path.split(path)
+    path = os.path.normpath(os.path.join(call.state.folder or "/nowhere", on_disk(name) if re.match("/[a-zA-Z]/", name) else name))
+    folder, base = os.path.split(path.replace(os.sep, "/"))
     if is_tool_folder(folder, files):
         if files.changed.covers(Path(path)):
             raise Unclear("changed_before", name)
+        if os.name == "nt":
+            base = re.sub(r"\.(?:exe|cmd)$", "", base, flags=re.I)
         call.name, call.is_project = base, bool(_PROJECT_FOLDERS.fullmatch(folder))
     # Everything else keeps its path as its name, and tools.other() looks into it.
 
@@ -166,8 +181,10 @@ def _find(call: Call) -> None:
 
 def _cd(call: Call) -> None:
     given, state, files = call.split("-LPqse"), call.state, call.walk.files
-    target = given.rest[0] if given.rest else Arg(str(files.home))
-    if len(given.rest) > 1 or not target.known or target.glob or target == "-" or state.folder is None and not target.startswith("/"):
+    target = given.rest[0] if given.rest else Arg(files.home.as_posix())
+    if target.known:
+        target = Arg(on_disk(target), glob=target.glob, made=target.made)
+    if len(given.rest) > 1 or not target.known or target.glob or target == "-" or state.folder is None and not is_whole(target):
         if target.made and not target.known:
             state.folder = files.temps[-1] / "made-by-this-command"
             files.made.add(state.folder)
@@ -286,12 +303,12 @@ def _source(call: Call) -> Arg | None:
     if not file.known:
         raise Unclear("unknown_value", file)
     path = call.walk.files.at(file, call.state.folder)
-    if path.name == "activate" and _PROJECT_FOLDERS.fullmatch(str(path.parent)) and path.parent not in call.walk.files.changed:
+    if path.name == "activate" and _PROJECT_FOLDERS.fullmatch(path.parent.as_posix()) and path.parent not in call.walk.files.changed:
         call.state.paths.insert(0, str(path.parent))
         call.state.vars["VIRTUAL_ENV"] = Arg(str(path.parent.parent))
         call.fact("runs_project", file)
         return None
-    if call.walk.files.home in path.parents and _HOME_SCRIPTS.fullmatch(str(path.relative_to(call.walk.files.home))):
+    if call.walk.files.home in path.parents and _HOME_SCRIPTS.fullmatch(path.relative_to(call.walk.files.home).as_posix()):
         return None  # The person's own, it runs whenever they open a window.
     if args:
         raise Unclear("not_understood", call.where)
@@ -379,7 +396,7 @@ _SHELL: dict[str, Callable[[Call], Arg | None]] = {
     "noglob": _command, "type": _where, "which": _where, "whence": _where, "where": _where, "test": _test, "[": _test, "let": _let,
     "shift": _shift, ":": _nothing, "true": _nothing, "false": _nothing, "wait": _nothing, "jobs": _nothing, "bg": _nothing,
     "fg": _nothing, "times": _nothing, "umask": _nothing, "ulimit": _nothing, "rehash": _nothing, "sleep": _nothing, "kill": _kill,
-    "pwd": lambda call: Arg(f"{call.state.folder}\n") if call.state.folder and not call.args else UNKNOWN,
+    "pwd": lambda call: Arg(f"{call.state.folder.as_posix()}\n") if call.state.folder and not call.args else UNKNOWN,
 }  # fmt: skip
 
 
@@ -548,6 +565,38 @@ def _sudo(call: Call) -> Arg:
     return call.again(call.split("-EHnkS -u= -g=", stops=True).rest)
 
 
+def _powershell(call: Call) -> Arg:
+    """PowerShell and cmd. What they are told is put into the words of sh first."""
+    from .powershell import translated
+    from .walk import State
+
+    args, is_cmd, text = list(call.args), call.name == "cmd", None
+    while args and args[0].known and re.match(r"-|//?\w", args[0]):
+        option = args.pop(0).lstrip("-/").lower()
+        if is_cmd and option in ("c", "k") or not is_cmd and option and "command".startswith(option):
+            text = " ".join(args)
+            break
+        if not is_cmd and option and ("encodedcommand".startswith(option) or option in ("ec", "enc")) and args and args[0].known:
+            try:
+                text = base64.b64decode(args[0], validate=True).decode("utf-16-le")
+            except ValueError:
+                raise Unclear("unseen_code", call.where) from None
+            break
+        if not is_cmd and option == "file" and args:
+            text = call.text_of(args[0])
+            break
+        if not is_cmd and re.match(r"(?:ex|ep|o|in|w|v|conf|cus|set)", option) and args:  # They have a value, such as Bypass.
+            args.pop(0)
+    if text is None and args and not is_cmd:  # What stands there alone is a command as well.
+        text = " ".join(args)
+    if not all(arg.known for arg in args) or text is None and not call.given.known or text == "-":
+        raise Unclear("unseen_code", call.where)
+    inner = State(call.state.folder, paths=list(call.state.paths), inside=(*call.state.inside, "sh"))
+    if len(inner.inside) > 6:
+        raise Unclear("too_long")
+    return call.walk.read_script(translated(call.given if text is None else text, is_cmd=is_cmd), inner, call.given, "bash")
+
+
 # Programs that change files
 
 
@@ -611,7 +660,7 @@ def _link(call: Call) -> None:
     call.write(name)
     entry = files.at(os.path.dirname(name) or ".", call.state.folder) / os.path.basename(name)
     files.changed.add(entry)
-    files.links[fold(str(entry))] = entry, str(target) if given.has("-s", "--symbolic") else str(files.at(target, call.state.folder))
+    files.links[fold(entry.as_posix())] = entry, str(target) if given.has("-s", "--symbolic") else str(files.at(target, call.state.folder))
 
 
 def _remove(call: Call) -> None:
@@ -915,6 +964,30 @@ _SPECIAL: dict[str, Callable[[Call], Arg | None]] = {
     "pbpaste": lambda call: call.fact("gives_access", "clipboard", "secret"), "pbcopy": lambda call: call.fact("replaces", "clipboard"),
     **dict.fromkeys(("head", "tail", "sort", "uniq", "tac", "rev"), _filter),
 }  # fmt: skip
+
+
+def _change_windows(call: Call) -> None:
+    call.fact("changes_setting", call.args[0] if call.args else call.name)
+
+
+# What changes the computer itself, where that is no Mac. The programs that a Mac has too are in the list before.
+ELSEWHERE: dict[str, Callable[[Call], Arg | None]] = {
+    "win32": {
+        "powershell": _powershell, "pwsh": _powershell, "cmd": _powershell, "change-windows": _change_windows, "clip": lambda call: call.fact("replaces", "clipboard"),
+        "taskkill": lambda call: call.fact("stops", next((arg for arg in call.args if not arg.startswith("/")), "?")), "reg": _only("query|compare|//?\\?", "changes_setting"),
+        "schtasks": _only("//?(?:query|\\?)"), "sc": _only("query|queryex|qc"), "net": _only("view|statistics|help"), "netsh": lambda call: None if "show" in call.args else _change_windows(call),
+        "winget": _only("list|search|show|--version|--info|source"), "choco": _only("list|search|info|outdated"), "scoop": _only("list|search|info|status"),
+        "powercfg": _only("[/-]{1,2}(?:l|list|q|query|a|getactivescheme|batteryreport|sleepstudy)"), "icacls": _only("(?!)"),
+        **dict.fromkeys("setx regedit regsvr32 bcdedit takeown attrib cipher diskpart format chkdsk vssadmin dism sfc msiexec shutdown wmic".split(), _only("(?!)")),
+    },
+    "linux": {
+        "systemctl": _only("(?:--user|status|show|cat|list-\\S+|is-\\S+|--version)"), "gsettings": _only("get|list-\\S+|range|describe"), "dconf": _only("read|list|dump"),
+        "loginctl": _only("list-\\S+|show-\\S+|\\S+-status"), "nmcli": _only("(?!)"), "flatpak": _only("list|info|search|remotes|history"), "snap": _only("list|info|find|version"),
+        **dict.fromkeys("apt apt-get dnf yum pacman zypper apk".split(), _only("list|search|show|info|policy|-Q\\w*|-Ss|--version")),
+        **dict.fromkeys("ufw iptables nft mount umount mkfs fdisk parted useradd usermod userdel update-alternatives shutdown reboot hostnamectl timedatectl".split(), _only("(?!)")),
+    },
+}.get(sys.platform, {})  # fmt: skip
+_SPECIAL.update(ELSEWHERE)
 
 # Programs that need no more than a description: their options, and what they do with the files they are given.
 _LINES = """

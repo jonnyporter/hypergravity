@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from . import git_solve
+from . import git_solve, platform
 from .models import SolvedPlace
 from .git_run import GitProblem, ask, do, in_words, run
 from .git_work import (
@@ -32,6 +32,7 @@ from .git_work import (
     unmerged,
     with_marks,
 )
+from .platform.names import here
 from .words import files_named
 
 _ALL_MERGE_HOOKS = tuple(dict.fromkeys((*MERGE_HOOKS, *COMMIT_HOOKS)))
@@ -228,8 +229,8 @@ class SameName(GitProblem):
 
     def __init__(self, files: list[str]) -> None:
         super().__init__(
-            f"{files[0]} and {files[1]} differ only in case and can’t share a folder on macOS, so nothing was merged. "
-            "Rename one so neither is lost."
+            here(f"{files[0]} and {files[1]} differ only in case and can’t share a folder on macOS, so nothing was merged. "
+            "Rename one so neither is lost.")
         )
         self.files = files
 
@@ -269,7 +270,11 @@ async def _version(root: str, side: str | Path, path: str) -> tuple[str, str] | 
                 mode = os.fstat(stream.fileno()).st_mode
             return ("100755" if mode & 0o100 else "100644", data.decode()) if len(data) <= git_solve.LIMIT else None
 
-        return await asyncio.to_thread(read)
+        found = await asyncio.to_thread(read)
+        if platform.IS_WINDOWS and found and (kept := await _version(str(side), "HEAD", path)):
+            # The disk does not know what can be started, and Git may write other line ends there than it keeps.
+            found = kept[0], found[1] if "\r\n" in kept[1] else found[1].replace("\r\n", "\n")
+        return found
     row = await do(root, "--literal-pathspecs", "ls-tree", "-lz", "--full-tree", side, "--", path)
     if not row:
         return None
@@ -292,7 +297,7 @@ async def solves(
                 or any(part.casefold() in ("", ".", "..", ".git") for part in path.split("/"))):
             continue
         try:
-            async with asyncio.timeout(0.5):
+            async with asyncio.timeout(5 if platform.IS_WINDOWS else 0.5):  # Windows takes far longer to start a program.
                 tips = [await do(s, "rev-parse", "HEAD") if isinstance(s, Path) else s for s in (ours, theirs)]
                 bases = (await do(root, "merge-base", "--all", *tips)).split()
                 if len(bases) != 1:

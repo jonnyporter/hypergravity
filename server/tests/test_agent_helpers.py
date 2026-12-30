@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from support.programs import script_program
 from test_agents import Desk
 
 from hypergravity_server.agent import (
@@ -26,11 +27,12 @@ from hypergravity_server.agents.turn import AgentTurn
 from hypergravity_server.db import Database, utc_now
 from hypergravity_server.lmstudio import LMStudioClient
 from hypergravity_server.models import ChatMessage, ToolCallItem
+from hypergravity_server.platform import is_process_alive
 
 _CLAUDE_SUBAGENT_SCRIPT = r"""
 import json
 import os
-import signal
+import time
 import subprocess
 import sys
 import urllib.request
@@ -127,7 +129,7 @@ def main():
                 "parent_tool_use_id": "p1",
                 "message": {"id": "c_msg", "content": [{"type": "tool_use", "id": "c1", "name": "Bash", "input": {"command": "sleep 60"}}]},
             })
-            signal.pause()
+            time.sleep(60)
         if word in ("write", "plan", "ask", "read_only"):
             out({
                 "type": "assistant",
@@ -378,15 +380,12 @@ main()
 
 def _write_program(path: Path, source: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"#!{sys.executable}\n{source}")
-    path.chmod(0o755)
+    script_program(path, f"#!{sys.executable}\n{source}")
 
 
 async def _wait_gone(pid: int) -> None:
     for _ in range(200):
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
+        if not is_process_alive(pid):
             return
         await asyncio.sleep(0.01)
     raise AssertionError(f"Child process {pid} survived parent stop")

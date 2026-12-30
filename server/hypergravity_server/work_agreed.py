@@ -30,6 +30,7 @@ from .files.where import LARGEST, _MOST_WALKED, _WALKS, files_with_keys, listed,
 from .git_run import ask
 from .git_work import TOOL_FOLDERS, current_branch, project_of
 from .models import SessionSummary
+from .platform import is_elsewhere
 from .projects import ChosenCheck, Projects
 from .work import FAILED_TRIES_LIMIT, Agreed, FailedTry, WorkRecord
 from .work_checks import CheckProblem, WrittenCheck
@@ -38,7 +39,6 @@ if TYPE_CHECKING:
     from .agent import AgentRunner
     from .work_keeper import WorkKeeper
 
-_IS_ELSEWHERE = 0x40000000
 _MOST_FOLDERS = 40
 _MOST_SECRET_FILES = 200
 MAX_AGREED_ITEM_LENGTH = 500
@@ -488,13 +488,13 @@ def _walk_secret_dirs(real_root: str, dirs: list[str]) -> list[str]:
             continue
         for folder, folders, names in os.walk(base):
             folders[:] = sorted(name for name in folders if name not in TOOL_FOLDERS and name != ".git")
-            inside = os.path.relpath(folder, real_root)
+            inside = os.path.relpath(folder, real_root).replace(os.sep, "/")
             here = "" if inside == "." else inside
             for name in sorted(names):
                 seen += 1
                 if name == ".DS_Store":
                     continue
-                rel = unicodedata.normalize("NFC", os.path.join(here, name))
+                rel = unicodedata.normalize("NFC", f"{here}/{name}" if here else name)
                 if looks_secret(rel):
                     found.append(rel)
                 if seen > _MOST_WALKED or len(found) >= _MOST_SECRET_FILES or time.monotonic() > until:
@@ -562,7 +562,7 @@ def _learn_file(values: Values, path: str, name: str) -> None:
         found = os.stat(path)
         if found.st_size > LARGEST or not stat.S_ISREG(found.st_mode):
             return
-        if getattr(found, "st_flags", 0) & _IS_ELSEWHERE:
+        if is_elsewhere(found):
             return
         with open(path, "rb") as file:
             data = file.read(LARGEST)

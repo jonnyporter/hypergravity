@@ -12,6 +12,7 @@ import contextvars
 import json
 import re
 import secrets
+import sys
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
@@ -23,6 +24,7 @@ from ..docs.tools import (
 )
 from ..files.hiding import _HAS_A_PASSWORD, _TOKEN_PREFIX_IN_TEXT, _is_worth_it, has_secret
 from ..files.net import get_global_values
+from ..platform.names import here
 from ..preview.browser_tools import (
     BROWSER_CLICK_TOOL_NAME,
     BROWSER_CONSOLE_TOOL_NAME,
@@ -56,10 +58,14 @@ APP_INPUTS = {
 }
 # Agents that only read the names of the tools until they need one have to know what these are for. How to work with them
 # comes with the first answer, see `AgentTurn.in_apps`.
+_APPS_THERE, _NOT_WITH = {
+    "darwin": ("Notes, Numbers or Mail", "osascript, screencapture"),
+    "win32": ("Notepad, Excel or Outlook", "SendKeys, AutoHotkey"),
+}.get(sys.platform, ("Files, Calc or Thunderbird", "xdotool, scrot"))
 _ABOUT_APPS = (
-    "With these tools you can also work in other apps on this Mac, such as Notes, Numbers or Mail, in the background while "
+    here(f"With these tools you can also work in other apps on this Mac, such as {_APPS_THERE}, in the background while "
     "the person goes on working. When they name an app or want what only an app can do, begin with app_look and its name. "
-    "Use these tools for it, not osascript, screencapture or others that control the screen."
+    f"Use these tools for it, not {_NOT_WITH} or others that control the screen.")
 )
 # What the conversation can show.
 _ABOUT_PICTURES = (
@@ -569,7 +575,7 @@ def _proxy_tool_definitions() -> list[dict[str, Any]]:
     return [
         {
             "name": WEB_SEARCH_TOOL_NAME,
-            "description": "Search the web when web access is enabled in This Mac, Tools.",
+            "description": here("Search the web when web access is enabled in This Mac, Tools."),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -581,7 +587,7 @@ def _proxy_tool_definitions() -> list[dict[str, Any]]:
         },
         {
             "name": WEB_FETCH_TOOL_NAME,
-            "description": "Read a web page URL when web access is enabled in This Mac, Tools.",
+            "description": here("Read a web page URL when web access is enabled in This Mac, Tools."),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -593,7 +599,7 @@ def _proxy_tool_definitions() -> list[dict[str, Any]]:
         },
         {
             "name": DESCRIBE_TOOL_NAME,
-            "description": "List, search, or inspect enabled MCP tools configured in This Mac, Tools.",
+            "description": here("List, search, or inspect enabled MCP tools configured in This Mac, Tools."),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -607,7 +613,7 @@ def _proxy_tool_definitions() -> list[dict[str, Any]]:
         },
         {
             "name": CALL_TOOL_NAME,
-            "description": "Call an enabled tool on an MCP server configured in This Mac, Tools.",
+            "description": here("Call an enabled tool on an MCP server configured in This Mac, Tools."),
             "inputSchema": {
                 "type": "object",
                 "properties": {

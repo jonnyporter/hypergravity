@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-fit-this-window"
+description = "Enables the fit_this_window command without any pre-configured scope."
+commands.allow = ["fit_this_window"]
+
+[[permission]]
+identifier = "deny-fit-this-window"
+description = "Denies the fit_this_window command without any pre-configured scope."
+commands.deny = ["fit_this_window"]

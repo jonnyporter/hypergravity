@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -14,6 +15,7 @@ from urllib.parse import urlparse
 
 from ..plan_limits import uses_24_hour_clock as uses_24_hour_clock
 from .. import i18n as _i
+from .. import platform
 
 MODES = {
     "ask": _i.Word("hyg.MODES", "answers without changing files"),
@@ -317,6 +319,9 @@ def folder_of(session: dict[str, Any]) -> str:
 
 def short_path(path: str) -> str:
     home, path = str(Path.home()), plain(path, strict=True)
+    if platform.IS_WINDOWS:
+        inside = os.path.normcase(path).startswith(os.path.normcase(home) + "\\")
+        return "~" + path[len(home) :].replace("\\", "/") if inside or os.path.normcase(path) == os.path.normcase(home) else path
     return "~" + path[len(home) :] if path == home or path.startswith(home + "/") else path
 
 

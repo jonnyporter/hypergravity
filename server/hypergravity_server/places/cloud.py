@@ -16,12 +16,13 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field, StrictBool
 
-from .. import git_run, git_work, words
+from .. import git_run, git_work, platform, words
 from ..agents.programs import find_places, search_path
 from ..db import Database
 from ..files.hiding import has_secret, without_secrets
 from ..models import SessionSummary
 from ..rights import allow
+from ..starting import own_group, startable
 from ..sure import recheck
 from .move import MoveError, scan_git_secret_history
 
@@ -31,8 +32,12 @@ _REMOTE = r"(?:session|cse)_[a-zA-Z0-9_-]{6,120}"
 _LINK = re.compile(r"https://claude\.ai/code/(" + _REMOTE + r")(?=[?\s]|$)")
 
 
+# Only a whole path. On Windows that begins with a drive or with a computer in the network.
+_WHOLE = r"^(?:[A-Za-z]:[\\/]|\\\\)[^\x00]*$" if os.name == "nt" else r"^/[^\x00]*$"
+
+
 class Project(BaseModel, extra="forbid"):
-    folder: str = Field(min_length=1, max_length=4096, pattern=r"^/[^\x00]*$")
+    folder: str = Field(min_length=1, max_length=4096, pattern=_WHOLE)
 
 
 class Inspect(Project):
@@ -108,12 +113,18 @@ async def _identity(folder: str) -> tuple[str | None, str | None]:
         return None, None
 
 
+_WINDOWS_NEEDS = ("SystemRoot", "SystemDrive", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "ProgramData", "ProgramFiles", "COMSPEC", "TEMP", "TMP")
+
+
 async def _run(folder: str, *args: str, given: str | None = None, timeout: int = 30) -> str:
     # In particular no API keys, GIT_DIR, project settings or CCR_FORCE_BUNDLE.
     env = {"HOME": str(Path.home()), "PATH": await search_path(), "GIT_CONFIG_GLOBAL": os.devnull,
            "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0", "NO_COLOR": "1"}
+    if platform.IS_WINDOWS:
+        # Where Windows itself and the sign-in are. Nothing of it is a secret.
+        env |= {name: os.environ[name] for name in _WINDOWS_NEEDS if name in os.environ}
     process = await asyncio.create_subprocess_exec(
-        *args, cwd=folder, env=env, start_new_session=True,
+        *startable(args, env["PATH"]), cwd=folder, env=env, **own_group(),
         stdin=asyncio.subprocess.PIPE if given else asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
     )

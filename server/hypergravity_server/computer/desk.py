@@ -12,6 +12,7 @@ import asyncio
 import base64
 import logging
 import os
+import sys
 import time
 import urllib.parse
 from collections import Counter
@@ -23,11 +24,12 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 
 from ..config import get_config_path, get_db_path
 from ..files.hiding import has_secret, looks_secret
+from ..platform.names import here
 from ..stakes import Outside, Step, judge
 from . import asking, scripts, words
 from .allowed import AFTER_OUTSIDE, CLIPBOARD, WITHOUT_PROJECT, Until, files, kind, site, typing
 from .hands import HandsProblem
-from .kinds import App, kind_of
+from .kinds import App, kind_of, shows_files
 from .learned import Template, without_entries, words as task_words
 from .looks import (
     Look, Thing, cut, difference, extra_choices, find, framed, in_short, lines, named, on_screen, opened_list,
@@ -67,8 +69,19 @@ _MOST_NOES = 3
 # Files that start something, or change what this Mac may do. The hands have the same list.
 _STARTING = frozenset(
     ".app .command .tool .terminal .workflow .action .scpt .scptd .applescript .shortcut .pkg .mpkg .dmg .iso .prefpane .saver "
+    ".webloc .inetloc .fileloc .mobileconfig .sh .zsh .bash .jar .kext .plugin .bundle .appex "
+    # Windows and Linux
+    ".exe .com .bat .cmd .ps1 .ps1xml .ps2 .psm1 .psd1 .psc1 .vb .vbs .vbe .js .jse .wsf .wsh .wsc .ws .sct .msc .msi .msp .mst .msix "
+    ".msixbundle .appx .appxbundle .appinstaller .lnk .url .website .scf .pif .scr .cpl .hta .jnlp .reg .inf .ins .isp .gadget .application "
+    ".appref-ms .settingcontent-ms .library-ms .search-ms .searchconnector-ms .theme .themepack .deskthemepack .diagcab .diagpkg .chm .hlp "
+    ".img .vhd .vhdx .dll .ocx .sys .drv .xll .rdp .py .pyw .pyz .shb .shs .cer .crt .p12 .pfx .der .vsix .ahk .au3 .desktop .appimage .run "
+    ".deb .rpm .flatpakref".split()
+    if sys.platform != "darwin"
+    else ".app .command .tool .terminal .workflow .action .scpt .scptd .applescript .shortcut .pkg .mpkg .dmg .iso .prefpane .saver "
     ".webloc .inetloc .fileloc .mobileconfig .sh .zsh .bash .jar .kext .plugin .bundle .appex".split()
 )
+# Folders in which apps keep what is theirs.
+_OF_APPS = {"darwin": ("library",), "win32": ("appdata", "programdata")}.get(sys.platform, ())
 _SWITCHED_OFF = "Work in other apps is switched off in this session. Only the person can switch it on."
 _UNTIL: dict[str, Until] = {"approve": "run", "approve_session": "session", "approve_always": "project"}
 
@@ -90,7 +103,7 @@ _HINTS = {
     "press": "Nothing that can be read changed. If something should have, wait with app_wait, or it was the wrong thing.",
     "write": "The field already had this text, or it takes none.",
     "choose": "Nothing that can be read changed. That is normal for some commands, such as Save.",
-    "keys": "Nothing that can be read changed. That is normal for some keys, such as cmd+s.",
+    "keys": "Nothing that can be read changed. That is normal for some keys, such as " + here("cmd+s") + ".",
     "scroll": "It is at the end already.",
     "drag": "Nothing changed. The thing may not take what you drop.",
     "wait_for": "The time was over before that happened.",
@@ -1272,9 +1285,9 @@ class Desk:
         if (looks_secret(str(path)) or path.is_relative_to(self._computer.folder.resolve())
                 or any(secret.exists() and path.samefile(secret) for secret in private)):
             raise Refusal("never", "Private files are not opened.")
-        if path.suffix.casefold() in _STARTING or not path.suffix and path.is_file() and os.access(path, os.X_OK):
+        if path.suffix.casefold() in _STARTING or not path.suffix and path.is_file() and sys.platform != "win32" and os.access(path, os.X_OK):
             raise Refusal("never", "Files that start something are not opened.")
-        if any(part.startswith(".") for part in path.parts) or "Library" in path.relative_to(path.anchor).parts[:3]:
+        if any(part.startswith(".") for part in path.parts) or any(part.casefold() in _OF_APPS for part in path.relative_to(path.anchor).parts[:3]):
             raise Refusal("never", "Hidden files and the files of other apps are not opened.")
         if not path.is_relative_to(self._project.folder.resolve()):
             await self._may(
@@ -1492,8 +1505,8 @@ class Desk:
                 case "no":
                     raise Refusal(
                         "not_possible",
-                        f"macOS doesn't let scripts work in {app.name}. Do it with app_look, app_press, app_write and app_choose. "
-                        "They are allowed.",
+                        here(f"macOS doesn't let scripts work in {app.name}. Do it with app_look, app_press, app_write and app_choose. "
+                        "They are allowed."),
                     )
         # Without an app it asks macOS itself, and nobody was asked about that.
         is_quiet = bool(apps) and scripts.is_reading(script)
@@ -1521,7 +1534,7 @@ class Desk:
         text = self._clean(text)
         mark = ""
         for app in apps:
-            if text and (kind_of(app.id) in ("mail", "messages", "browser") or app.id.casefold() == "com.apple.finder"):
+            if text and (kind_of(app.id) in ("mail", "messages", "browser") or shows_files(app.id)):
                 self._note_outside(app, {f"{app.name}, script": [text]})
                 mark = " (outside)"
         if is_done:

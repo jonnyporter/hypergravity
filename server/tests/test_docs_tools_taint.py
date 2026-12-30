@@ -38,6 +38,8 @@ from hypergravity_server.models import ApprovalRequest, ChatMessage, ToolCallIte
 from hypergravity_server.projects import Projects
 from hypergravity_server.work_details import doing, is_at_stake, stake_of
 from hypergravity_server.work_keeper import WorkKeeper
+from support.programs import script_program
+from support.rights import has_rights
 from tests.test_server import MockLMStudioClient
 
 
@@ -99,9 +101,7 @@ for line in sys.stdin:
     sys.stdout.write(json.dumps(reply) + "\\n")
     sys.stdout.flush()
 """
-    script.write_text(code, encoding="utf-8")
-    os.chmod(script, 0o755)
-    return script
+    return script_program(script, code)
 
 
 def _write_fake_pdf(path: Path, pages: list[str], *, title: str = "") -> Path:
@@ -755,6 +755,10 @@ def test_read_document_snapshot_prevents_toctou_swap(
 
     def swapping_open(workspace_path: str | Path, target_path: str) -> tuple[int, Path, str]:
         result = orig_open(workspace_path, target_path)
+        if sys.platform == "win32":  # There a folder stays where it is as long as a file in it is open.
+            with pytest.raises(PermissionError):
+                sub.rename(ws / "sub_old")
+            return result
         sub.rename(ws / "sub_old")
         sub.symlink_to(outside)
         return result
@@ -762,7 +766,11 @@ def test_read_document_snapshot_prevents_toctou_swap(
     def recording_extract(path: str | os.PathLike[str], **kwargs: Any) -> Any:
         snap = Path(path)
         seen_paths.append(snap)
-        seen_modes.append((stat.S_IMODE(snap.stat().st_mode), stat.S_IMODE(snap.parent.stat().st_mode)))
+        if sys.platform == "win32":
+            assert has_rights(snap, 0o600) and has_rights(snap.parent, 0o700)
+            seen_modes.append((0o600, 0o700))
+        else:
+            seen_modes.append((stat.S_IMODE(snap.stat().st_mode), stat.S_IMODE(snap.parent.stat().st_mode)))
         return orig_extract(path, **kwargs)
 
     monkeypatch.setattr(doc_tools, "_open_doc_readonly", swapping_open)

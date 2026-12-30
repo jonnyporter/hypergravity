@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import os
 import re
-import signal
 import subprocess
 import tempfile
 import time
@@ -19,8 +18,10 @@ from itertools import chain
 from pathlib import Path
 from typing import Any
 
+from ..starting import quietly
 from .journal import FOUND, STEP, Edit, Journal, Patch, by_path, short
 from .lines import Hunk, again, alike, differences, hunks, key, lines, match, run_of, slack, telling
+from .patience import at_most
 
 # An edit in the journal, the commit that brought it, and whether that was seen all the way. Without an edit it is
 # the commit itself. The line may also be known again only by what it says.
@@ -101,6 +102,7 @@ def git(folder: str | Path, *args: str, given: bytes | None = None) -> bytes | N
     done = subprocess.run(
         ["git", "--no-replace-objects", "-c", "core.fsmonitor=false", *args], cwd=folder, input=given or b"",
         capture_output=True, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "GIT_NO_LAZY_FETCH": "1"},
+        **quietly(),
     )  # fmt: skip
     return done.stdout if done.returncode == 0 else None
 
@@ -127,7 +129,7 @@ def _changes(folder: str | Path, pairs: list[tuple[str, str | None]]) -> Iterato
         process = subprocess.Popen(
             ["git", "--no-replace-objects", "diff-tree", "--stdin", "--root", "--always", "-r", "-z", "--raw", "-p", "-U0",
              "-M", "--no-abbrev", "--full-index", "--inter-hunk-context=0", "--no-ext-diff", "--no-textconv", "--no-color"],
-            cwd=folder, stdin=given, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            cwd=folder, stdin=given, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **quietly(),
         )  # fmt: skip
         assert process.stdout
         end, held, seen = mark.encode(), bytearray(), 0
@@ -288,15 +290,11 @@ class Reader:
             sides = [(trees[oid] if oid else {}, next(told)) for oid in commit.parents or [None]]
             self._is_plain = False
             try:
-                if longest:
-                    signal.setitimer(signal.ITIMER_PROF, longest)
-                tree = self._advance(commit, sides, is_cut_off=commit.oid in shallow)
+                with at_most(longest):
+                    tree = self._advance(commit, sides, is_cut_off=commit.oid in shallow)
             except TimeoutError:
                 self._is_plain = True
                 tree = self._advance(commit, sides, is_cut_off=commit.oid in shallow)
-            finally:
-                if longest:
-                    signal.setitimer(signal.ITIMER_PROF, 0)
             trees[commit.oid] = tree
             for oid in commit.parents:
                 children[oid] -= 1

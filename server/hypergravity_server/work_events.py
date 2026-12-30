@@ -35,7 +35,7 @@ class EventWait(BaseModel):
             return None
         if not os.path.isabs(path) or "\0" in path:
             raise ValueError("Expected an absolute project folder.")
-        return os.path.normpath(path)
+        return os.path.normcase(os.path.normpath(path))
 
 
 def transitions(previous: Work | None, work: Work) -> list[Kind]:
@@ -140,7 +140,7 @@ class WorkEvents:
                 missed = since < self._floor or since > self._cursor
                 events = [
                     row for project, row in self._history
-                    if row["number"] > since and (not query.project or project == query.project)
+                    if row["number"] > since and (not query.project or os.path.normcase(project) == query.project)
                     and (not query.kind or query.kind == row["kind"])
                 ]
                 left = deadline - time.monotonic()

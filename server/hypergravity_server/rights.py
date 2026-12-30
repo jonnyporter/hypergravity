@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import secrets
 from collections.abc import AsyncIterator
 from typing import Any, Literal
@@ -12,6 +13,7 @@ from fastapi.routing import APIRoute, APIWebSocketRoute
 from starlette.routing import Route, WebSocketRoute
 
 from . import words
+from .callers import FROM_AN_AGENT
 from .clients import is_this_mac
 
 Scope = Literal["public", "guest", "look", "answer", "all", "mac_only"]
@@ -71,6 +73,37 @@ def token_matches(provided: str | None, expected: str) -> bool:
     return secrets.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
 
 
+def _app_key(state: Any) -> str | None:
+    """The one the app has made for this run and told nobody else. Not every app does."""
+    key = getattr(state, "app_key", None)
+    return key if isinstance(key, str) and key else None
+
+
+def is_known_key(token: str | None, state: Any) -> bool:
+    if (own := _app_key(state)) and token_matches(token, own):
+        return True
+    saved = getattr(getattr(state, "config", None), "token", None)
+    if not isinstance(saved, str):
+        return False
+    # Where the app has a key of its own, the saved one alone says nothing. It has to be seen who calls.
+    return (own is None or getattr(state, "callers", None) is not None) and token_matches(token, saved)
+
+
+async def problem_with_peer(connection: HTTPConnection, token: str | None) -> str | None:
+    """Why the program that calls is sent away, though it knows a key."""
+    state = connection.scope["app"].state
+    callers = getattr(state, "callers", None)
+    if callers is None:
+        return None
+    host, port = connection.client or ("", 0)
+    if (own := _app_key(state)) is None or not token_matches(token, own):
+        return await callers.problem(host, port)
+    if await asyncio.to_thread(callers.is_app, host, port) is True:
+        return None
+    # Whoever else has the key of the app has taken it from there.
+    return await callers.problem(host, port) or FROM_AN_AGENT
+
+
 def caller_rights(connection: HTTPConnection) -> str | None:
     """Return rights for the caller: None for guests or unverified callers, device rights
     for paired remote devices, or 'mac_only' for verified loopback callers."""
@@ -88,12 +121,7 @@ def caller_rights(connection: HTTPConnection) -> str | None:
         return None
     app = scope.get("app")
     state = getattr(app, "state", None)
-    config = getattr(state, "config", None)
-    expected = getattr(config, "token", None)
-    if not isinstance(expected, str):
-        return None
-    token = extract_bearer(connection.headers.get("authorization"))
-    if not token_matches(token, expected):
+    if not is_known_key(extract_bearer(connection.headers.get("authorization")), state):
         return None
     # When Callers is enabled on the app, require_auth must have verified the peer process.
     if getattr(state, "callers", None) is not None and not scope.get(MAC_VERIFIED_SCOPE_KEY, False):
@@ -133,19 +161,14 @@ async def _verify_ws_loopback(websocket: WebSocket) -> None:
         return
     app = scope.get("app")
     state = getattr(app, "state", None)
-    config = getattr(state, "config", None)
-    expected = getattr(config, "token", None)
     token = extract_bearer(websocket.headers.get("authorization"))
-    if not isinstance(expected, str) or not token_matches(token, expected):
+    if not is_known_key(token, state):
         raise WebSocketException(code=4401, reason="Unauthorized")
     host = websocket.client.host if websocket.client else None
     if not is_this_mac(host):
         raise WebSocketException(code=4403, reason=_ws_reason(words.MAC_ONLY))
-    callers = getattr(state, "callers", None)
-    if callers is not None:
-        problem = await callers.problem(*(websocket.client or ("", 0)))
-        if problem:
-            raise WebSocketException(code=4403, reason=_ws_reason(problem))
+    if problem := await problem_with_peer(websocket, token):
+        raise WebSocketException(code=4403, reason=_ws_reason(problem))
     scope[MAC_VERIFIED_SCOPE_KEY] = True
 
 

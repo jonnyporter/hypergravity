@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from typing import IO, Any, BinaryIO, cast
 from urllib.parse import unquote
 
+from ..platform import at
+
 _CHUNK_SIZE = 64 * 1024
 _RAW_READ_SIZE = 16 * 1024
 _DECL_TAIL_BYTES = 64
@@ -514,6 +516,14 @@ def _check_member_path(name: str) -> None:
         raise OOXMLSafeError("Archive contains an unsafe member path.", reason="path")
 
 
+def member_name(info: zipfile.ZipInfo) -> str:
+    """The name as the archive has it. On Windows Python turns every backslash around, which would hide where it leads."""
+    if os.sep == "/":
+        return info.filename
+    written = info.orig_filename.split("\0", 1)[0]
+    return written if written.replace(os.sep, "/") == info.filename else info.filename
+
+
 def _validate_zip(
     zf: zipfile.ZipFile,
     *,
@@ -536,7 +546,7 @@ def _validate_zip(
     total_compress = 0
     try:
         for info in infos:
-            name = info.filename
+            name = member_name(info)
             _check_member_path(name)
             key = name.casefold()
             if key in seen:
@@ -720,8 +730,8 @@ def check_relationships(archive: SafeZip) -> None:
 
 
 def _open_regular_file(path: str | os.PathLike[str]) -> BinaryIO:
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    fd = os.open(path, flags)
+    flags = os.O_RDONLY | at.O_NOFOLLOW | at.O_NONBLOCK
+    fd = at.open(path, flags)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise OOXMLSafeError("Document path is not a regular file.", reason="path")

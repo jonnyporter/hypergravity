@@ -29,13 +29,15 @@ from ..git_run import GitProblem
 from ..git_work import TOOL_FOLDERS, make_copy, remove_copy
 from ..models import SessionSummary
 from . import ALLOWED_SOURCES, ConversationRecord, SourceScan, scan_all_sources
+from ..platform import at, is_elsewhere
 from .readers import SUMMARY_MAX_CHARS
 
 logger = logging.getLogger(__name__)
 
 _LOCAL_AGENT = "local"
-_BLOCKED_TCC_NAMES = ("Desktop", "Documents", "Downloads")
-_VOLUMES_ROOTS = ("/Volumes", "/System/Volumes/Data/Volumes")
+# macOS asks the person before anything looks in there. Nobody else does, and on Windows many projects are in Documents.
+_BLOCKED_TCC_NAMES = ("Desktop", "Documents", "Downloads") if sys.platform == "darwin" else ()
+_VOLUMES_ROOTS = ("/Volumes", "/System/Volumes/Data/Volumes") if sys.platform == "darwin" else ()
 _ENV_SCAN_TIMEOUT_S = 1.5
 _NON_GIT_WALK_LIMIT = 5_000
 _NON_GIT_MAX_DEPTH = 4
@@ -47,8 +49,6 @@ _INCOMPLETE_RECHECK_S = 5.0
 _MAX_TERMS = 16
 _MAX_QUERY_LEN = 500
 _MAX_FILTER_BATCHES = 10
-# macOS SF_DATALESS marks cloud-only files that would download on read.
-_IS_ELSEWHERE = 0x40000000
 _ALNUM_RUN = re.compile(r"[^\W_]+")
 
 _SCAN_KEY_AT = "scanned_at"
@@ -119,6 +119,8 @@ def _trim_words(text: str, limit: int) -> str:
 
 def _norm_for_compare(path: str) -> str:
     norm = unicodedata.normalize("NFC", path)
+    if sys.platform == "win32":
+        return os.path.normcase(norm).casefold()
     return norm.casefold() if sys.platform == "darwin" else norm
 
 
@@ -132,6 +134,9 @@ def _is_same_or_inside(path: str, base: str) -> bool:
 
 def _is_volume_path(path: str) -> bool:
     norm = os.path.normpath(path)
+    if sys.platform == "win32":
+        # A share of another computer, which can keep us waiting for long.
+        return norm.startswith("\\\\") and not norm.startswith("\\\\?\\")
     return any(_is_same_or_inside(norm, root) for root in _VOLUMES_ROOTS)
 
 
@@ -356,7 +361,7 @@ def _scan_dir_marks(
             break
         folder = stack.pop()
         try:
-            with os.scandir(folder) as entries:
+            with at.scandir(folder) as entries:
                 for entry in entries:
                     if len(marks) >= _MAX_DIR_MARKS or time.monotonic() >= deadline:
                         complete = False
@@ -417,7 +422,7 @@ def _walk_non_git_env_files(
             break
         folder, depth = stack.pop()
         try:
-            with os.scandir(folder) as entries:
+            with at.scandir(folder) as entries:
                 items = sorted(entries, key=lambda entry: entry.name)
         except OSError:
             continue
@@ -472,7 +477,7 @@ def _load_changed_files(
             info = os.stat(real)
             if not stat.S_ISREG(info.st_mode) or info.st_size > LARGEST:
                 continue
-            if getattr(info, "st_flags", 0) & _IS_ELSEWHERE:
+            if is_elsewhere(info):
                 continue
             mark = (info.st_mtime_ns, info.st_size, info.st_ino)
         except OSError:

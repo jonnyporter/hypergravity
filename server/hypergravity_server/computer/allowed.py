@@ -15,6 +15,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, Literal
 
+from .. import platform
 from . import words
 
 Until = Literal["run", "session", "project"]
@@ -179,7 +180,7 @@ class Allowed:
             self._save()
 
     def _save(self) -> None:
-        self._file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        platform.create_private_dir(self._file.parent)
         number, name = tempfile.mkstemp(dir=self._file.parent, prefix=".allowed-")
         with os.fdopen(number, "w", encoding="utf-8") as file:
             known = {"is_on": self.is_on_here, "asks": self.asks, "sessions": self._sessions, "projects": self._projects}

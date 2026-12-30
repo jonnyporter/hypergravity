@@ -8,10 +8,16 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from collections.abc import Iterable
 from pathlib import Path
 
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
+
+
+def is_available() -> bool:
+    """Whether macOS sandbox-exec should wrap child engine processes."""
+    return sys.platform == "darwin" and os.path.exists(SANDBOX_EXEC)
 
 # Where people and apps keep their files.
 _PRIVATE = ("/Users", "/Volumes", "/private/var/folders", "/private/tmp", "/private/var/root")
@@ -40,6 +46,8 @@ def built_by_macos(program: Path, own_name: str = "") -> list[Path]:
     """Where macOS keeps what it has built for the graphics chip, so that it is not built every time.
     With `own_name` a program has folders of that name to itself, one among the caches and one among
     the temporary files, where macOS also builds programs for the Neural Engine."""
+    if sys.platform != "darwin" or not hasattr(os, "confstr"):
+        return []
     temporary, caches = (
         Path(os.path.realpath(os.confstr(which) or "/private/var/empty")) for which in (_TEMPORARY, _CACHES)
     )

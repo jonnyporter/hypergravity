@@ -5,17 +5,20 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
+import ssl
 import subprocess
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, Self
 from urllib.parse import quote
 
 import httpx
 from websockets.asyncio.client import ClientConnection, connect
 
-from .. import i18n
-from ..config import DEFAULT_PORT, get_config_path, get_db_path
+from .. import i18n, platform
+from ..config import DEFAULT_PORT, get_config_path, get_db_path, read_saved_config
 from ..lifecycle import lock_path_for
 
 if TYPE_CHECKING:
@@ -56,6 +59,11 @@ def _json_file(path: Any) -> dict[str, Any]:
     return found if isinstance(found, dict) else {}
 
 
+def trusts_nobody() -> ssl.SSLContext:
+    """`hyg` only calls the helper on this Mac, without TLS. Reading all certificates first takes a second on Windows."""
+    return ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+
+
 def preferred_language() -> str:
     return i18n.language(os.getenv("HYPERGRAVITY_LANG") or os.getenv("LC_ALL") or os.getenv("LANG"))
 
@@ -68,7 +76,9 @@ class Mac:
         self.has_sure = False
         self.address = address
         self._headers = {"Authorization": f"Bearer {token}", "Accept-Language": i18n.CURRENT_LOCALE.get(None) or preferred_language()}
-        self._http = client or httpx.AsyncClient(base_url=address, headers=self._headers, trust_env=False)
+        self._http = client or httpx.AsyncClient(
+            base_url=address, headers=self._headers, trust_env=False, verify=trusts_nobody()
+        )
 
     async def __aenter__(self) -> Self:
         return self
@@ -103,7 +113,7 @@ class Mac:
     async def _look(cls) -> Self | None:
         path = get_config_path()
         try:
-            settings = json.loads(path.read_text(encoding="utf-8"))
+            settings = read_saved_config(path)
         except FileNotFoundError:
             return None  # The app has never run. It writes the file when it starts.
         except OSError as exc:
@@ -121,7 +131,7 @@ class Mac:
         for port in dict.fromkeys(str(p) for p in ports if str(p).isdecimal()):
             address = f"http://127.0.0.1:{port}"
             try:
-                async with httpx.AsyncClient(trust_env=False, timeout=2) as http:
+                async with httpx.AsyncClient(trust_env=False, timeout=2, verify=trusts_nobody()) as http:
                     health = (await http.get(f"{address}/health")).json()
             except (httpx.HTTPError, httpx.InvalidURL, ValueError):
                 continue
@@ -218,7 +228,42 @@ class Mac:
 Live = ClientConnection
 
 
+def _app_program() -> str | None:
+    """The app on Windows and Linux: the one `hyg` belongs to, or the one that is installed."""
+    if app := os.environ.get(APP_VARIABLE):
+        return app if os.path.isfile(app) else None
+    end = ".exe" if platform.IS_WINDOWS else ""
+    names = (f"Hypergravity{end}", f"hypergravity-windows{end}")  # As installed, and as built in the checkout
+    # The helper is in a folder beside the app, or below it.
+    places = list(Path(__file__).resolve().parents[2:5])
+    if platform.IS_WINDOWS:
+        installed = (("LOCALAPPDATA", ""), ("LOCALAPPDATA", "Programs"), ("PROGRAMFILES", ""))
+        places += [Path(os.environ[folder], below, "Hypergravity") for folder, below in installed if os.environ.get(folder)]
+    return next((str(place / name) for place in places for name in names if (place / name).is_file()), None) or shutil.which(names[0])
+
+
+def _start_app(*paths: str, in_background: bool) -> None:
+    """The app lets the one that runs already do it. In the background, no window comes up."""
+    app = _app_program()
+    if app is None:
+        raise HygProblem(i18n.t("hyg.mac.open_app", "Hypergravity isn’t installed on this computer."))
+    # It must not end with this terminal.
+    alone: dict[str, Any] = {"start_new_session": True}
+    if platform.IS_WINDOWS:
+        alone = {"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP}  # type: ignore[attr-defined]
+    nothing = subprocess.DEVNULL
+    try:
+        subprocess.Popen(
+            [app, *(["--login"] if in_background else []), *paths],
+            stdin=nothing, stdout=nothing, stderr=nothing, cwd=os.path.dirname(app) or None, **alone,
+        )  # fmt: skip
+    except OSError as exc:
+        raise HygProblem(i18n.t("hyg.mac.open_app", "Hypergravity isn’t installed on this computer.")) from exc
+
+
 def open_app(*paths: str, in_background: bool = False) -> None:
+    if not platform.IS_MACOS and not os.environ.get(OPEN_VARIABLE):
+        return _start_app(*paths, in_background=in_background)
     app = os.environ.get(APP_VARIABLE)
     which = ["-a", app] if app else ["-b", APP_ID]
     opener = os.environ.get(OPEN_VARIABLE) or "/usr/bin/open"

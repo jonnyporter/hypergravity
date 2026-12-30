@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -113,7 +114,8 @@ def test_long_names_and_texts_take_little_time(piece: str) -> None:
     long = (piece * 40_000)[:40_000]
     look = _look({"role": "field", "name": long, "value": long, "is_web": True}, f"text {long} 12 EUR", f"button {long}", title=long)
     for step in (_step(look, 3, app=_SAFARI), _step(look | {"over": "alert"}, 3), _step(look, 1, do="write", app=_SAFARI, text=long)):
-        assert min(_timed(step) for _ in range(3)) < 0.05
+        # Windows counts this time in steps of 16 ms. A pattern that is kept busy takes many seconds with a text like that.
+        assert min(_timed(step) for _ in range(3)) < (0.2 if sys.platform == "win32" else 0.05)
 
 
 # Names

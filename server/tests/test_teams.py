@@ -1,6 +1,7 @@
 """Cross-provider workflows on temporary projects, without live account access."""
 import asyncio
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -83,7 +84,7 @@ async def test_peer_is_bound_to_own_team(desk: Desk) -> None:  # noqa: F811
     session = await desk.session("antigravity",agent_mode="auto")
     await desk.runner.handle_user_message(session.id, "@sonnet:claude @codex long")
     try:
-        async with asyncio.timeout(5):
+        async with asyncio.timeout(30 if sys.platform == "win32" else 5):
             while True:
                 steps = [json.loads(t.arguments_json) for t in await help_steps(desk, session)]
                 if len(steps) == 2 and all(s.get("session") for s in steps):

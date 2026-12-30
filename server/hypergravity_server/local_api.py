@@ -41,6 +41,7 @@ from .rights import ALL, RIGHTS_RANK, VALID_DEVICE_RIGHTS, allow, caller_rights
 from .work import can_bundle_approval
 
 if TYPE_CHECKING:
+    from .agent import AgentRunner
     from .work_keeper import WorkKeeper
 
 

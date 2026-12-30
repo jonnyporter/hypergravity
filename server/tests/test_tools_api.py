@@ -6,7 +6,6 @@ import asyncio
 import json
 import logging
 import os
-import stat
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -14,12 +13,14 @@ from typing import Any
 
 import httpx
 import pytest
+from support.programs import private, script_program
 
 from hypergravity_server.config import decode_key, load_or_create_config
 from hypergravity_server.main import create_app
 from hypergravity_server.mcp_client import McpAuthError, McpError, McpTool, McpToolList, schema_hash
 from hypergravity_server.mcp_oauth import OAuthManager, OAuthSignInState, OAuthTokens
 from hypergravity_server.mcp_secrets import SecretStoreError
+from hypergravity_server.platform import desktop
 from hypergravity_server.projects import AllowedTool, Project
 from hypergravity_server.tools_store import ToolsStore, _SecretsOAuthStore
 from tests.phone import DoorPhone, Keys
@@ -70,9 +71,7 @@ for line in sys.stdin:
     sys.stdout.write(json.dumps(reply) + "\\n")
     sys.stdout.flush()
 """
-    path.write_text(f"#!{sys.executable}\n{code}\n", encoding="utf-8")
-    path.chmod(0o755)
-    return path
+    return script_program(path.with_suffix(""), f"#!{sys.executable}\n{code}\n")
 
 
 class _FakeClient:
@@ -216,7 +215,7 @@ async def test_web_settings_ssrf_loopback_and_origin_wipe(tmp_path: Path, monkey
         assert moved.status_code == 200
         assert moved.json()["has_secret"] is False
         assert secret not in store.path.read_text(encoding="utf-8")
-        assert stat.S_IMODE(store.path.stat().st_mode) == 0o600
+        assert private(store.path, 0o600)
 
         # Mac can configure loopback custom search URL.
         mac_loop = await mac.patch("/api/tools/web", json={"custom_url": "http://127.0.0.1:8080/search"})
@@ -547,6 +546,8 @@ async def test_oauth_skills_and_reset_care(tmp_path: Path, monkeypatch: pytest.M
 
         with monkeypatch.context() as mp:
             mp.setattr(asyncio, "create_subprocess_exec", _fake_exec)
+            if sys.platform != "darwin":
+                mp.setattr(desktop, "show_in_folder", lambda path: seen_open.append(("/usr/bin/open", "-R", path)))
             assert (await phone.request("POST", f"/api/tools/skills/{sk_id}/reveal")).status == 403
             assert (await mac.post(f"/api/tools/skills/{sk_id}/reveal")).json() == {"status": "shown"}
         assert seen_open == [("/usr/bin/open", "-R", os.path.realpath(str(skill_dir)))]

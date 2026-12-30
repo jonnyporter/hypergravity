@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import errno
-import fcntl
 import hashlib
 import json
 import os
 import sqlite3
 import stat
+import sys
 from pathlib import Path
+
+if sys.platform != "win32":
+    import fcntl
+else:
+    fcntl = None  # type: ignore[assignment]
 
 import pytest
 
@@ -575,9 +580,10 @@ def test_atomic_rule_toml_and_instruction_writes(tmp_path: Path, monkeypatch: py
     # Mode is preserved across atomic replace.
     toml_path = project / written.rel_path
     os.chmod(toml_path, 0o664)
+    mode = stat.S_IMODE(os.stat(toml_path).st_mode)  # Windows only knows whether it may be written.
     updated_spec = _sample_spec(name="Updated issues")
     updated = write_rule_toml(project, updated_spec, expected_hash=digest)
-    assert stat.S_IMODE(os.stat(toml_path).st_mode) == 0o664
+    assert stat.S_IMODE(os.stat(toml_path).st_mode) == mode and (mode == 0o664 or sys.platform == "win32")
     digest = updated.sha256
     text = format_rule_toml(updated_spec)
 
@@ -592,15 +598,23 @@ def test_atomic_rule_toml_and_instruction_writes(tmp_path: Path, monkeypatch: py
         assert exc_race.value.status_code == 409
 
     # ENOSPC during disk barrier leaves original TOML intact and removes temp file.
-    real_fcntl = fcntl.fcntl
-
-    def _enospc(fd: int, cmd: int, *args: object) -> object:
-        if cmd == disk._BARRIER:
-            raise OSError(errno.ENOSPC, "No space left on device")
-        return real_fcntl(fd, cmd, *args)
-
     with monkeypatch.context() as mp:
-        mp.setattr(disk.fcntl, "fcntl", _enospc)
+        if sys.platform == "win32":
+            from hypergravity_server import platform as hg_platform
+
+            def _enospc_barrier(_fd: int) -> None:
+                raise OSError(errno.ENOSPC, "No space left on device")
+
+            mp.setattr(hg_platform, "fsync_barrier", _enospc_barrier)
+        else:
+            real_fcntl = fcntl.fcntl
+
+            def _enospc(fd: int, cmd: int, *args: object) -> object:
+                if cmd == disk._BARRIER:
+                    raise OSError(errno.ENOSPC, "No space left on device")
+                return real_fcntl(fd, cmd, *args)
+
+            mp.setattr(disk.fcntl, "fcntl", _enospc)
         with pytest.raises(Refused) as exc_space:
             write_rule_toml(project, _sample_spec(name="Changed"), expected_hash=digest)
         assert exc_space.value.status == 507

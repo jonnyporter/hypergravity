@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
@@ -21,6 +21,7 @@ from starlette.websockets import WebSocketDisconnect
 from hypergravity_server import devices as devices_module
 from hypergravity_server import words
 from hypergravity_server.agent import ResolveOutcome
+from hypergravity_server.callers import FROM_AN_AGENT
 from hypergravity_server.config import ServerConfig, decode_key, encode_key, load_or_create_config
 from hypergravity_server.db import Database
 from hypergravity_server.devices import Devices, NotKnown, secret_id
@@ -34,6 +35,8 @@ from hypergravity_server.rights import (
     MAC_VERIFIED_SCOPE_KEY,
     allow,
     caller_rights,
+    is_known_key,
+    problem_with_peer,
     route_scopes,
     verify_route_scopes,
 )
@@ -327,6 +330,27 @@ def _connection(
     if extra_scope:
         scope.update(extra_scope)
     return HTTPConnection(scope)
+
+
+async def test_the_key_of_the_app_counts_for_nobody_else() -> None:
+    """An app that makes a key for each run of its helper. `hyg` has the saved one."""
+    app_port, others = 50000, Mock(problem=AsyncMock(return_value=None), is_app=Mock(side_effect=lambda host, port: port == 50000))
+
+    async def said(key: str, port: int, *, callers: Any = others) -> tuple[bool, str | None]:
+        connection = _connection(authorization=f"Bearer {key}", callers=callers, extra_scope={"client": ("127.0.0.1", port)})
+        connection.app.state.app_key = "made-for-this-run-only"
+        return is_known_key(key, connection.app.state), await problem_with_peer(connection, key)
+
+    assert await said("made-for-this-run-only", app_port) == (True, None)
+    assert await said("made-for-this-run-only", 50001) == (True, FROM_AN_AGENT)
+    assert await said(_TOKEN, 50001) == (True, None)
+    # Nobody sees who calls, so the saved key isn't enough.
+    assert (await said(_TOKEN, 50001, callers=None))[0] is False
+    # The person starts over with the phones, which makes a new key in the file. The app goes on.
+    connection = _connection(token="another-key-in-the-file", callers=others)
+    connection.app.state.app_key = "made-for-this-run-only"
+    assert is_known_key("made-for-this-run-only", connection.app.state)
+    assert not is_known_key(_TOKEN, connection.app.state)
 
 
 def _with_scope(app: Any, extra: dict[str, Any]) -> Any:

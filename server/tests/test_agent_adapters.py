@@ -6,6 +6,7 @@ import json
 import os
 import shlex
 import stat
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -13,6 +14,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
+from support.programs import there
 from test_agents import Desk, put_stand_in
 
 from hypergravity_server import words
@@ -125,13 +127,13 @@ async def test_removed_and_restored_optional_agent(
         by_id = {info.id: info for info in await catalog.settled()}
         assert by_id["opencode"].state == "ready"
 
-        (programs_dir / "opencode").rename(programs_dir / "opencode-away")
+        there(programs_dir / "opencode").rename(programs_dir / "opencode-away")
         await catalog.look()
         by_id = {info.id: info for info in await catalog.settled()}
         assert by_id["opencode"].state == "missing"
         assert "installed on your computer" in (by_id["opencode"].detail or "")
 
-        (programs_dir / "opencode-away").rename(programs_dir / "opencode")
+        (programs_dir / "opencode-away").rename(there(programs_dir / "opencode"))
         await catalog.look()
         by_id = {info.id: info for info in await catalog.settled()}
         assert by_id["opencode"].state == "ready"
@@ -176,11 +178,13 @@ def test_empty_agents_in_does_not_fall_back(
     assert programs.find_places("opencode", str(decoy)) == []
     assert programs.find_places("codex", str(apps_dir)) == []
     assert programs.find_old_app("codex") is None
-    assert programs.find_program("opencode", f":{decoy}") == str(decoy / "opencode")
+    assert programs.find_program("opencode", f"{os.pathsep}{decoy}") == str(there(decoy / "opencode"))
     assert programs.find_program("../opencode", str(decoy)) is None
     assert programs.find_program("decoy/opencode", str(tmp_path)) is None
     assert programs.opener() is None
 
+    if sys.platform != "darwin":
+        return  # Below are the apps of a Mac. test_agent_programs.py has those of Windows.
     monkeypatch.setenv("HYPERGRAVITY_AGENTS_IN", f":{apps_dir}:{old_apps_dir}")
     found_codex = programs.find_places("codex", "")
     assert [place.program for place in found_codex] == [str(new_codex)]
@@ -209,7 +213,7 @@ async def test_signed_out_states_for_builtin_acp_agents(
             ("copilot", "copilot", "GitHub Copilot", ("login",)),
         ):
             info = found[agent_id]
-            expected_cmd = shlex.join([str(programs_dir / binary), *expected_args])
+            expected_cmd = programs.line_for_terminal([str(there(programs_dir / binary)), *expected_args])
             assert info.state == "signed_out"
             assert info.command == expected_cmd
             assert info.sign_in_on == []

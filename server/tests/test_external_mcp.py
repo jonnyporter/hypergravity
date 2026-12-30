@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -15,10 +14,11 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from support.programs import private
 
 from hypergravity_server import tools as tools_mod, words
 from hypergravity_server.agents import bridge as bridge_mod, external_mcp as external_mcp_mod
-from hypergravity_server.agents.claude_code import ClaudeCode
+from hypergravity_server.agents.claude_code import ClaudeCode, _in_rules
 from hypergravity_server.agents.external_mcp import (
     EXTERNAL_MCP_TOOLS,
     mcp_json_path,
@@ -227,6 +227,7 @@ def test_claude_code_denies_mcp_token_and_mcp_json(tmp_path: Path, monkeypatch: 
         str((cfg_dir / "mcp.json").resolve()),
         str((get_db_path().parent / "computer").resolve()),
     ]
+    expected = [_in_rules(path) for path in expected]
     turn = SimpleNamespace(_runner=SimpleNamespace(tainted_by=lambda _sid: []), given_folder=lambda: None)
     claude = ClaudeCode("claude", {}, turn, None)  # type: ignore[arg-type]
 
@@ -248,7 +249,7 @@ def test_claude_code_denies_mcp_token_and_mcp_json(tmp_path: Path, monkeypatch: 
     for path in expected:
         assert f"Read(/{path})" in deny
         assert f"Edit(/{path})" in deny
-    updates = sorted(map(str, update_paths.roots())) + [p + "*" for p in sorted(update_paths.shelves())]
+    updates = [*map(_in_rules, sorted(map(str, update_paths.roots()))), *(_in_rules(p) + "*" for p in sorted(update_paths.shelves()))]
     assert "sandbox" not in settings
     assert args[args.index("--permission-mode") + 1] == "auto"
 
@@ -308,8 +309,8 @@ async def test_mcp_toggle_files_modes_rotate_and_restart(
         discovery_file = mcp_json_path()
         assert token_file.parent == get_config_path().parent
         assert discovery_file.parent == get_config_path().parent
-        assert stat.S_IMODE(token_file.stat().st_mode) == 0o600
-        assert stat.S_IMODE(discovery_file.stat().st_mode) == 0o600
+        assert private(token_file, 0o600)
+        assert private(discovery_file, 0o600)
 
         mcp_token = token_file.read_text(encoding="utf-8").strip()
         assert json.loads(discovery_file.read_text(encoding="utf-8")) == {"port": port}
@@ -335,7 +336,7 @@ async def test_mcp_toggle_files_modes_rotate_and_restart(
         assert rotated.status_code == 200
         assert rotated.headers["cache-control"] == "no-store"
         assert rotated.json() == {"rotated": True}
-        assert stat.S_IMODE(token_file.stat().st_mode) == 0o600
+        assert private(token_file, 0o600)
         new_token = token_file.read_text(encoding="utf-8").strip()
         assert new_token != mcp_token
         assert (await _raw_mcp(port, token=mcp_token, payload=ping))[0] == 401
@@ -367,7 +368,7 @@ async def test_mcp_toggle_files_modes_rotate_and_restart(
         state = (await client.get("/api/agents/mcp")).json()
         assert state["enabled"] is True and isinstance(state["port"], int)
         assert mcp_json_path().exists()
-        assert stat.S_IMODE(mcp_json_path().stat().st_mode) == 0o600
+        assert private(mcp_json_path(), 0o600)
         assert json.loads(mcp_json_path().read_text(encoding="utf-8")) == {"port": state["port"]}
 
         # PATCH {"enabled": true} and POST /rotate refresh Callers when started_by_app drifts.
@@ -696,8 +697,8 @@ async def test_check_clash_run_checks_and_make_checkpoint(
         assert seen_policies == ["workspace"]
         sandbox = fake.calls[-1][1]["sandbox"]
         assert sandbox.startswith("profile:workspace")
-        assert str(mcp_token_path().resolve()) in sandbox
-        assert str(mcp_json_path().resolve()) in sandbox
+        assert json.dumps(str(mcp_token_path().resolve())) in sandbox
+        assert json.dumps(str(mcp_json_path().resolve())) in sandbox
 
         # check_clash rejects outside paths in `other` and forwards valid branch names.
         _, is_error, data = await _call_tool(port, mcp_token, "check_clash", {"path": str(repo), "other": str(outside)})
@@ -1090,20 +1091,22 @@ def test_check_sandbox_protects_mcp_files_and_read_only(
     monkeypatch.setenv("HYPERGRAVITY_CONFIG", str(config_file))
     monkeypatch.setattr(tools_mod, "_probe_sandbox_exec", lambda: True)
     monkeypatch.setattr(sys, "platform", "darwin")
+    if os.name == "nt":  # The program itself is only on a Mac. The rules for it can be read anywhere.
+        monkeypatch.setattr(tools_mod, "is_shell_sandbox_enabled", lambda policy: policy != "unrestricted")
 
     profile = external_mcp_mod._check_sandbox("workspace")
     assert profile is not None
     for path in (config_file, token_file, discovery_file):
-        assert f'"{path}"' in profile
-        assert f'"{path.resolve()}"' in profile
+        assert json.dumps(str(path)) in profile
+        assert json.dumps(str(path.resolve())) in profile
 
     # Read-only check profile grants no write access to FOLDER or SCRATCH and denies MCP files.
     read_only = external_mcp_mod._check_sandbox("read_only")
     assert read_only is not None
     assert '(param "FOLDER")' not in read_only
     assert '(param "SCRATCH")' not in read_only
-    assert f'"{token_file.resolve()}"' in read_only
-    assert f'"{discovery_file.resolve()}"' in read_only
+    assert json.dumps(str(token_file.resolve())) in read_only
+    assert json.dumps(str(discovery_file.resolve())) in read_only
 
     # Hard links to mcp-token or mcp.json refuse check execution.
     hardlink = tmp_path / "mcp-link"
@@ -1347,7 +1350,10 @@ async def test_run_checks_uses_read_only_profile(
             checks=[{"id": "c1", "name": "pytest", "command": "pytest", "folder": ""}],
         )
         monkeypatch.setattr(tools_mod, "_probe_sandbox_exec", lambda: True)
-        monkeypatch.setattr(sys, "platform", "darwin")
+        if sys.platform == "win32":  # The whole helper runs here, and cannot do so as if on a Mac.
+            monkeypatch.setattr(external_mcp_mod, "command_profile", lambda policy: f"({policy})")
+        else:
+            monkeypatch.setattr(sys, "platform", "darwin")
         port = (await client.patch("/api/agents/mcp", json={"enabled": True})).json()["port"]
         mcp_token = mcp_token_path().read_text(encoding="utf-8").strip()
 
@@ -1357,8 +1363,8 @@ async def test_run_checks_uses_read_only_profile(
         assert profile is not None
         assert '(param "FOLDER")' not in profile
         assert '(param "SCRATCH")' not in profile
-        assert str(mcp_token_path().resolve()) in profile
-        assert str(mcp_json_path().resolve()) in profile
+        assert json.dumps(str(mcp_token_path().resolve())) in profile
+        assert json.dumps(str(mcp_json_path().resolve())) in profile
 
 
 async def test_idle_unauthenticated_socket_times_out_and_not_counted(

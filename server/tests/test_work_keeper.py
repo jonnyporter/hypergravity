@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from office import Desk, Office, client, desk, git, make_repo, needs_engine, office, own_surroundings, put  # noqa: F401
+from support.programs import script_program
 
 from hypergravity_server import git_work, words, work_keeper
 from hypergravity_server.engine import Engine, EngineGone, EngineProblem
@@ -213,6 +214,39 @@ async def test_what_the_system_never_told_shows_to_the_one_who_has_it_in_front(o
     live.looked_at, live.look_took = live.looked_at - 60, 1.0
     keeper.is_in_front(session.id)
     assert is_quiet(), "A large project is looked at less often"
+
+
+async def test_one_look_waits_however_often_someone_asks(office: Office) -> None:
+    session = await office.copy()
+    await office.writes(session)
+    await office.settled(session)
+    keeper, live = office.keeper, office.keeper.live(session.id)
+    record = keeper.record_of(session.id)
+    assert record is not None and record.facts is not None
+    before = record.facts.files
+    keeper._engine.on_change = lambda path: None
+    await office.desk.until(lambda: live.later is None or live.later.done(), "the looks from before")
+    asked: list[str] = []
+    ask = keeper._engine.ask
+
+    async def counts(do: str, **more: Any) -> Any:
+        asked.append(do)
+        return await ask(do, **more)
+
+    keeper._engine.ask = counts  # type: ignore[method-assign]
+    async with keeper.turn(record.project or record.folder):
+        for _ in range(5):
+            live.is_stale = True
+            keeper._look(session.id)
+            await asyncio.sleep(0)
+        put(Path(session.workspace_path), 5, "changed while it waited")
+        assert "facts" not in asked
+    await office.desk.until(lambda: record.facts.files == before + 1, "the other file")
+    await office.settled(session)
+    assert asked.count("facts") == 1
+    live.is_stale = True
+    keeper._look(session.id)
+    await office.desk.until(lambda: asked.count("facts") == 2, "a look at what came after")
 
 
 async def test_a_commit_that_comes_before_the_first_look_is_followed_into_main(office: Office) -> None:
@@ -493,7 +527,7 @@ async def test_answers_many_side_by_side_and_comes_back_after_an_end(
         async with asyncio.timeout(30):
             asking = asyncio.create_task(engine.ask("facts", path=str(repo)))
             await sending.wait()
-            os.kill(process._process.pid, 9)
+            process._process.kill()
             assert (await asking)["is_repo"]
             # No watcher could see this edit. Restoring the watch must trigger a fresh look.
             put(repo, 3, "three")
@@ -508,9 +542,7 @@ async def test_answers_many_side_by_side_and_comes_back_after_an_end(
 
 
 async def test_is_left_alone_when_it_keeps_ending(tmp_path: Path) -> None:
-    program = tmp_path / "hypergravity-engine"
-    program.write_text(f"#!{sys.executable}\nimport sys\nopen({str(tmp_path / 'starts')!r}, 'a').write('x')\nsys.exit('Broken')\n")
-    program.chmod(0o755)
+    program = script_program(tmp_path / "hypergravity-engine", f"#!{sys.executable}\nimport sys\nopen({str(tmp_path / 'starts')!r}, 'a').write('x')\nsys.exit('Broken')\n")
     engine = Engine(program)
     for _ in range(4):
         with pytest.raises(EngineGone):
@@ -520,9 +552,7 @@ async def test_is_left_alone_when_it_keeps_ending(tmp_path: Path) -> None:
 
 
 async def test_a_question_does_not_wait_forever(tmp_path: Path) -> None:
-    program = tmp_path / "hypergravity-engine"
-    program.write_text(f"#!{sys.executable}\nimport sys\nfor line in sys.stdin:\n    open({str(tmp_path / 'told')!r}, 'a').write(line)\n")
-    program.chmod(0o755)
+    program = script_program(tmp_path / "hypergravity-engine", f"#!{sys.executable}\nimport sys\nfor line in sys.stdin:\n    open({str(tmp_path / 'told')!r}, 'a').write(line)\n")
     # On a busy Mac it takes a while to begin.
     (tmp_path / "told").touch()
     engine = Engine(program)

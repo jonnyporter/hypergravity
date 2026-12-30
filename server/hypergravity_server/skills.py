@@ -20,6 +20,8 @@ from .config import is_config_file
 from .files.hiding import looks_secret
 from .files.spots import _is_git
 from .files.text import _UNSEEN, unseen
+from .platform import at
+from .platform.names import here
 from .tools import MAX_OUTPUT_CHARS, _SETS_THINGS_IN_MOTION, truncate_output
 
 MAX_SKILL_BODY_BYTES = 64 * 1024
@@ -57,8 +59,8 @@ def _agent_skill_dirs() -> tuple[tuple[str, str, str], ...]:
 
 AGENT_SKILL_DIRS: tuple[tuple[str, str, str], ...] = _agent_skill_dirs()
 
-_DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_DIR_FLAGS = os.O_RDONLY | at.O_DIRECTORY
+_NOFOLLOW = at.O_NOFOLLOW
 _FILLERS = frozenset("\u115f\u1160\u3164\uffa0")
 _FM_DELIM_RE = re.compile(r"^(?:---|\.\.\.)[ \t]*$")
 _FM_OPEN_RE = re.compile(r"^---[ \t]*$")
@@ -490,6 +492,10 @@ def scan_cues(text: str, *, allowed_tools: Sequence[str] = ()) -> list[str]:
 def _normalize_rel_path(rel_path: str) -> list[str]:
     if not rel_path or "\0" in rel_path:
         raise SkillSecurityError(f"Invalid path inside skill: {rel_path!r}")
+    if os.sep == "\\":
+        rel_path = rel_path.replace("\\", "/")
+        if ":" in rel_path:
+            raise SkillSecurityError(f"Absolute path rejected inside skill: {rel_path!r}")
     if rel_path.startswith("/"):
         raise SkillSecurityError(f"Absolute path rejected inside skill: {rel_path!r}")
     parts: list[str] = []
@@ -508,14 +514,14 @@ def _normalize_rel_path(rel_path: str) -> list[str]:
 
 def _is_symlink_path(name: str, *, dir_fd: int | None = None) -> bool:
     try:
-        return stat.S_ISLNK(os.stat(name, dir_fd=dir_fd, follow_symlinks=False).st_mode)
+        return stat.S_ISLNK(at.stat(name, dir_fd=dir_fd, follow_symlinks=False).st_mode)
     except OSError:
         return False
 
 
 def _open_dir_nofollow(real_dir: str) -> int:
     try:
-        return os.open(real_dir, _DIR_FLAGS | _NOFOLLOW)
+        return at.open(real_dir, _DIR_FLAGS | _NOFOLLOW)
     except OSError as exc:
         if exc.errno == errno.ELOOP or (exc.errno == errno.ENOTDIR and _is_symlink_path(real_dir)):
             raise SkillSecurityError(f"Symlink skill folder rejected: {real_dir}") from exc
@@ -529,7 +535,7 @@ def _open_file_from_dir_fd(root_fd: int, parts: list[str], rel_display: str) -> 
     try:
         for part in parts[:-1]:
             try:
-                next_fd = os.open(part, _DIR_FLAGS | _NOFOLLOW, dir_fd=cur_fd)
+                next_fd = at.open(part, _DIR_FLAGS | _NOFOLLOW, dir_fd=cur_fd)
             except OSError as exc:
                 if exc.errno == errno.ELOOP or (
                     exc.errno == errno.ENOTDIR and _is_symlink_path(part, dir_fd=cur_fd)
@@ -539,7 +545,7 @@ def _open_file_from_dir_fd(root_fd: int, parts: list[str], rel_display: str) -> 
             os.close(cur_fd)
             cur_fd = next_fd
         try:
-            file_fd = os.open(parts[-1], os.O_RDONLY | os.O_NONBLOCK | _NOFOLLOW, dir_fd=cur_fd)
+            file_fd = at.open(parts[-1], os.O_RDONLY | at.O_NONBLOCK | _NOFOLLOW, dir_fd=cur_fd)
         except OSError as exc:
             if exc.errno == errno.ELOOP:
                 raise SkillSecurityError(f"Symlink rejected: {rel_display}") from exc
@@ -554,7 +560,7 @@ def _open_file_from_dir_fd(root_fd: int, parts: list[str], rel_display: str) -> 
     try:
         st = os.fstat(file_fd)
         if is_config_file(file_fd):
-            raise SkillSecurityError("This file contains your Mac’s pairing key.")
+            raise SkillSecurityError(here("This file contains your Mac’s pairing key."))
         if stat.S_ISDIR(st.st_mode):
             raise IsADirectoryError(f"Not a file in skill: {rel_display}")
         if not stat.S_ISREG(st.st_mode):
@@ -643,7 +649,7 @@ def _inspect_skill_dir(real_dir: str) -> _InspectedSkill | None:
         def _walk(cur_fd: int, prefix: str, depth: int) -> None:
             nonlocal script_count, file_count, total_bytes, found_unseen
             try:
-                names = os.listdir(cur_fd)
+                names = at.listdir(cur_fd)
             except OSError:
                 return
             names.sort(key=lambda n: (0 if depth == 0 and n == "scripts" else 1, n))
@@ -657,7 +663,7 @@ def _inspect_skill_dir(real_dir: str) -> _InspectedSkill | None:
                 if not found_unseen and has_unseen_chars(name):
                     found_unseen = True
                 try:
-                    st = os.stat(name, dir_fd=cur_fd, follow_symlinks=False)
+                    st = at.stat(name, dir_fd=cur_fd, follow_symlinks=False)
                 except OSError:
                     continue
                 if stat.S_ISLNK(st.st_mode):
@@ -665,7 +671,7 @@ def _inspect_skill_dir(real_dir: str) -> _InspectedSkill | None:
                 if stat.S_ISDIR(st.st_mode):
                     if depth < _MAX_WALK_DEPTH:
                         try:
-                            sub_fd = os.open(name, _DIR_FLAGS | _NOFOLLOW, dir_fd=cur_fd)
+                            sub_fd = at.open(name, _DIR_FLAGS | _NOFOLLOW, dir_fd=cur_fd)
                         except OSError:
                             continue
                         try:
@@ -684,7 +690,7 @@ def _inspect_skill_dir(real_dir: str) -> _InspectedSkill | None:
                     if rel == "SKILL.md" or looks_secret(rel) or scan_budget[bucket] <= 0:
                         continue
                     try:
-                        chunk_fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | _NOFOLLOW, dir_fd=cur_fd)
+                        chunk_fd = at.open(name, os.O_RDONLY | at.O_NONBLOCK | _NOFOLLOW, dir_fd=cur_fd)
                     except OSError:
                         continue
                     try:

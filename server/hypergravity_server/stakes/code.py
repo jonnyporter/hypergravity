@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .files import Arg, Files
+from .files import Arg, Files, is_whole
 from .places import fold
 from .shell import Unclear
 from .variables import is_harmless
@@ -128,7 +128,7 @@ def is_clean(folder: Path | None, files: Files | None = None) -> bool:
     except OSError:
         return False
     if files is not None:  # also what this command has put there
-        names += [os.path.basename(one) for one in files.changed.names if os.path.dirname(one) == fold(str(folder))]
+        names += [os.path.basename(one) for one in files.changed.names if os.path.dirname(one) == fold(folder.as_posix())]
     for name in names:
         first = name.split(".")[0]
         if first in sys.stdlib_module_names and (name.endswith((".py", ".so", ".pyc")) or name == first and (folder / name / "__init__.py").exists()):
@@ -532,7 +532,7 @@ class _Reader:
                     joined.append(start)
                     continue
                 lead = start.rstrip("/") + "/" if is_path else str(start)
-                joined += [end if is_path and end.startswith("/") else Arg(lead + end, end.known, safe=end.safe) for end in part] if part else [Arg(lead, False)]
+                joined += [end if is_path and is_whole(end) else Arg(lead + end, end.known, safe=end.safe) for end in part] if part else [Arg(lead, False)]
             whole = joined
         return whole
 
@@ -548,7 +548,7 @@ class _Reader:
             is_module = bool(self.dotted(node.func))
             pattern = node.args[0].value if node.args and isinstance(node.args[0], ast.Constant) else "*"
             bases = [Arg(re.split(r"[*?\[]", str(pattern))[0].rpartition("/")[0] or ".")] if is_module else value(node.func.value)
-            if isinstance(pattern, str) and ".." not in pattern and (is_module or not pattern.startswith("/")) and bases and all(one.known for one in bases):
+            if isinstance(pattern, str) and ".." not in pattern and (is_module or not is_whole(pattern)) and bases and all(one.known for one in bases):
                 return [Arg(one.rstrip("/") + "/", False, safe="name") for one in bases]
         if isinstance(node, ast.Name) and len(self.stored.get(node.id, [])) == 1 and isinstance(self.stored[node.id][0], (ast.List, ast.Tuple, ast.Set, ast.Call)):
             return self._each(self.stored[node.id][0], of)  # type: ignore[arg-type]
@@ -563,7 +563,7 @@ class _Reader:
         if name in ("os.getcwd", "pathlib.Path.cwd"):
             return [Arg(".")]
         if name == "pathlib.Path.home":
-            return [Arg(str(self.call.walk.files.home))]
+            return [Arg(self.call.walk.files.home.as_posix())]
         if node.keywords:
             return None
         if name in ("pathlib.Path", "pathlib.PurePath", "os.path.join") or isinstance(func, ast.Name) and func.id == "str" and len(node.args) == 1:
@@ -588,7 +588,7 @@ class _Reader:
         return None
 
     def _home(self, one: Arg) -> Arg:
-        return Arg(str(self.call.walk.files.home) + one[1:], one.known) if one.startswith("~/") or one == "~" else one
+        return Arg(self.call.walk.files.home.as_posix() + one[1:], one.known) if one.startswith("~/") or one == "~" else one
 
 
 def _is_error(name: str) -> bool:

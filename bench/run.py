@@ -18,6 +18,7 @@ import secrets
 import signal
 import sys
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -256,7 +257,8 @@ async def ended_in_order(choice: argparse.Namespace) -> None:
     """Also when it is told to end: the model leaves the memory first."""
     work = asyncio.ensure_future(measure(choice))
     for sign in (signal.SIGTERM, signal.SIGINT):
-        asyncio.get_running_loop().add_signal_handler(sign, work.cancel)
+        with suppress(NotImplementedError):  # Windows has no such signals.
+            asyncio.get_running_loop().add_signal_handler(sign, work.cancel)
     await work
 
 

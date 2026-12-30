@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import codecs
-import errno
 import logging
 import os
 import re
@@ -21,15 +20,6 @@ import threading
 import time
 import uuid
 import weakref
-
-try:
-    import fcntl
-    import pty
-    import termios
-except ImportError:  # pragma: no cover - Windows
-    fcntl = None  # type: ignore[assignment]
-    pty = None  # type: ignore[assignment]
-    termios = None  # type: ignore[assignment]
 from collections import deque
 from collections.abc import Mapping
 from contextlib import suppress
@@ -38,7 +28,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from . import words
+from . import platform, words
 from .config import get_db_path
 from .db import utc_now
 from .files import text as texts
@@ -46,6 +36,17 @@ from .files.hiding import Stream, Values, looks_secret, without_secrets
 from .files.net import get_global_values
 from .files.where import LARGEST, files_with_keys
 from .git_run import GitProblem, ask
+from .platform import is_elsewhere
+from .starting import end_shell, newest_path, works_in
+
+if not platform.IS_WINDOWS:
+    import fcntl
+    import pty
+    import termios
+else:
+    fcntl = None  # type: ignore[assignment]
+    pty = None  # type: ignore[assignment]
+    termios = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
@@ -66,14 +67,63 @@ TERMINATE_TIMEOUT_SECONDS = 1.0
 TERMINAL_BEGIN = "<terminal_output>"
 TERMINAL_END = "</terminal_output>"
 
-_IS_ELSEWHERE = 0x40000000
 _MOST_FOLDERS = 40
 _READ_CHUNK_BYTES = 65_536
+# On Windows: how long to look for more at once, how long at most, and how long a shell that has ended may still speak.
+_READ_GAP_SECONDS, _READ_TOGETHER_SECONDS, _LAST_WORDS_SECONDS = 0.003, 0.01, 0.1
 _SUBSCRIBER_QUEUE_SIZE = 1024
 _SAFE_ID = re.compile(r"^[A-Za-z0-9._-]+$")
 _END_TAG = re.compile(r"<(/\s*terminal_output\b)", re.IGNORECASE)
 _STRIPPED_ENV_PREFIXES = ("HYPERGRAVITY_", "CLAUDE_CODE_", "CLAUDE_AGENT_")
-_STRIPPED_ENV_KEYS = frozenset({"CLAUDECODE", "CLAUDE_EFFORT", "CLAUDE_PID"})
+_STRIPPED_ENV_KEYS = frozenset({
+    "CLAUDECODE",
+    "CLAUDE_EFFORT",
+    "CLAUDE_PID",
+    "VITE_HG_TOKEN",
+    "PYTHONPATH",
+    "PYTHONHOME",
+    "NODE_OPTIONS",
+    "PSMODULEPATH",
+    "SSH_AUTH_SOCK",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+})
+_STRIPPED_ENV_SUFFIXES = ("_TOKEN", "_SECRET", "_API_KEY")
+_WINDOWS_ALLOWED_ENV_KEYS = (
+    "SYSTEMROOT",
+    "WINDIR",
+    "PATH",
+    "TEMP",
+    "TMP",
+    "COMSPEC",
+    "PATHEXT",
+    "USERPROFILE",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "HOME",
+    "USERNAME",
+    "PS1",
+    "TERM",
+    "COLORTERM",
+    "LANG",
+    # Where programs are and keep their things. Without these npm, winget and most installers do not work.
+    "SYSTEMDRIVE", "OS", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "ALLUSERSPROFILE", "PUBLIC", "PROGRAMFILES",
+    "PROGRAMFILES(X86)", "PROGRAMW6432", "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)", "COMMONPROGRAMW6432",
+    "COMPUTERNAME", "USERDOMAIN", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "PROCESSOR_IDENTIFIER",
+    "PROCESSOR_LEVEL", "PROCESSOR_REVISION", "ONEDRIVE",
+    "JAVA_HOME", "ANDROID_HOME", "ANDROID_SDK_ROOT", "GOPATH", "GOROOT", "CARGO_HOME", "RUSTUP_HOME", "NVM_HOME",
+    "NVM_SYMLINK", "PNPM_HOME", "VOLTA_HOME", "BUN_INSTALL", "DENO_INSTALL", "PYENV", "PYENV_HOME", "PYENV_ROOT",
+    "CHOCOLATEYINSTALL", "SCOOP", "DOTNET_ROOT", "VCPKG_ROOT", "POSH_THEMES_PATH", "EDITOR", "VISUAL", "PAGER",
+    "LC_ALL", "TZ", "NO_COLOR",
+)  # fmt: skip
+# What an installer or an update needs of them.
+_SETUP_NEEDS = frozenset({
+    "SYSTEMROOT", "WINDIR", "COMSPEC", "USERPROFILE", "HOME", "HOMEDRIVE", "HOMEPATH", "USERNAME", "TEMP", "TMP",
+    "TMPDIR", "LANG", "TERM", "PATHEXT", "SYSTEMDRIVE", "OS", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES",
+    "PROGRAMFILES(X86)", "PROGRAMW6432", "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)", "COMMONPROGRAMW6432",
+    "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "NVM_HOME", "NVM_SYMLINK", "PNPM_HOME", "VOLTA_HOME", "BUN_INSTALL",
+})  # fmt: skip
 _PTY_TRAMPOLINE = (
     "import fcntl, os, sys, termios; "
     "os.setsid(); "
@@ -151,13 +201,63 @@ def decode_input_frame(data_b64: str) -> bytes:
     return base64.b64decode(data_b64, validate=True)
 
 
+def _find_git_bash() -> str | None:
+    for candidate in (
+        r"C:\Program Files\Git\bin\bash.exe",
+        r"C:\Program Files\Git\usr\bin\bash.exe",
+        r"C:\Program Files (x86)\Git\bin\bash.exe",
+        os.path.join(os.environ.get("LOCALAPPDATA", ""), r"Programs\Git\bin\bash.exe"),
+    ):
+        if os.path.isfile(candidate):
+            return candidate
+    found = shutil.which("bash")
+    # Avoid WSL bash.exe stub in System32 when looking for native Git Bash.
+    if found and "system32" not in found.lower():
+        return found
+    return None
+
+
+def shell_title(path: str) -> str:
+    """The name of a shell as a tab shows it, which is without the ending of a Windows program."""
+    name = Path(path).name
+    return name[:-4] if name.lower().endswith(".exe") else name
+
+
 def resolve_shell(shell: str | None = None) -> str:
+    if platform.IS_WINDOWS:
+        chosen = shell or os.environ.get("SHELL")
+        if chosen:
+            if os.path.isabs(chosen) and os.path.isfile(chosen):
+                return chosen
+            if chosen in ("/bin/sh", "/bin/bash", "/bin/zsh", "sh", "bash"):
+                if git_bash := _find_git_bash():
+                    return git_bash
+            elif found := shutil.which(chosen):
+                return found
+        for candidate in ("pwsh.exe", "powershell.exe"):
+            if found := shutil.which(candidate):
+                return found
+        comspec = os.environ.get("COMSPEC")
+        if comspec and os.path.isfile(comspec):
+            return comspec
+        return r"C:\Windows\System32\cmd.exe"
     chosen = shell or os.environ.get("SHELL") or "/bin/zsh"
     if os.path.isabs(chosen) and os.path.isfile(chosen) and os.access(chosen, os.X_OK):
         return chosen
     if os.path.isfile("/bin/zsh") and os.access("/bin/zsh", os.X_OK):
         return "/bin/zsh"
+    if sys.platform == "linux" and os.access("/bin/bash", os.X_OK):
+        return "/bin/bash"
     return "/bin/sh"
+
+
+def _is_stripped_env_key(key: str) -> bool:
+    check = key.upper() if platform.IS_WINDOWS else key
+    if check.startswith(_STRIPPED_ENV_PREFIXES) or check in _STRIPPED_ENV_KEYS:
+        return True
+    if platform.IS_WINDOWS and check.endswith(_STRIPPED_ENV_SUFFIXES):
+        return True
+    return False
 
 
 def terminal_env(
@@ -167,12 +267,39 @@ def terminal_env(
     base: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     source = os.environ if base is None else base
-    env = {
-        key: value
-        for key, value in source.items()
-        if not key.startswith(_STRIPPED_ENV_PREFIXES) and key not in _STRIPPED_ENV_KEYS
-    }
     cwd_str = str(cwd)
+    if platform.IS_WINDOWS:
+        # Strict allowlist on Windows: never inherit arbitrary env vars or credentials.
+        env: dict[str, str] = {}
+        seen_upper: set[str] = set()
+        for key, value in source.items():
+            if not key or "\0" in key or "\0" in value or "=" in key:
+                continue
+            upper = key.upper()
+            if upper in seen_upper or _is_stripped_env_key(key):
+                continue
+            if upper in _WINDOWS_ALLOWED_ENV_KEYS:
+                seen_upper.add(upper)
+                canonical = "SystemRoot" if upper == "SYSTEMROOT" else ("WINDIR" if upper == "WINDIR" else key)
+                env[canonical] = value
+        if "SystemRoot" not in env:
+            env["SystemRoot"] = os.environ.get("SystemRoot", r"C:\Windows")
+        if "WINDIR" not in env:
+            env["WINDIR"] = env["SystemRoot"]
+        if "TEMP" not in env:
+            env["TEMP"] = tempfile.gettempdir()
+        if "TMP" not in env:
+            env["TMP"] = env["TEMP"]
+        if base is None:
+            # What somebody installed after we started is only in the PATH of new terminals.
+            key = next((key for key in env if key.upper() == "PATH"), "PATH")
+            env[key] = newest_path()
+    else:
+        env = {
+            key: value
+            for key, value in source.items()
+            if not _is_stripped_env_key(key)
+        }
     env["T3CODE_PROJECT_ROOT"] = str(project_root) if project_root is not None else cwd_str
     env["T3CODE_WORKTREE_PATH"] = cwd_str
     env["PWD"] = cwd_str
@@ -184,6 +311,8 @@ def terminal_env(
 
 
 def _set_winsize(fd: int, rows: int, cols: int) -> None:
+    if fcntl is None or termios is None:
+        return
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
 
 
@@ -198,18 +327,22 @@ def _make_private_dir(path: Path, *, chmod_existing: bool = False) -> None:
     existed = path.exists()
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
     if not existed or chmod_existing:
-        os.chmod(path, 0o700)
+        platform.chmod_private(path, 0o700)
 
 
 def _ensure_log_file(path: Path) -> int:
     if path.is_symlink():
         raise ValueError("Refusing symlink terminal log.")
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+    fd = os.open(
+        path,
+        os.O_WRONLY | os.O_CREAT | os.O_APPEND | platform.O_NOFOLLOW | platform.O_BINARY,
+        0o600,
+    )
     try:
         about = os.fstat(fd)
         if not stat.S_ISREG(about.st_mode):
             raise ValueError("Terminal log path is not a regular file.")
-        os.fchmod(fd, 0o600)
+        platform.fchmod(fd, 0o600)
         return about.st_size
     finally:
         os.close(fd)
@@ -219,7 +352,7 @@ def _write_ring_log_atomic(path: Path, data: bytes) -> None:
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
     tmp_path = Path(tmp_name)
     try:
-        os.fchmod(fd, 0o600)
+        platform.fchmod(fd, 0o600)
         view = memoryview(data)
         while view:
             view = view[os.write(fd, view) :]
@@ -237,8 +370,10 @@ def _write_ring_log_atomic(path: Path, data: bytes) -> None:
 def _read_file_tail(path: Path, max_bytes: int) -> bytes:
     if max_bytes <= 0:
         return b""
+    if platform.IS_WINDOWS and path.is_symlink():
+        return b""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        fd = os.open(path, os.O_RDONLY | platform.O_NONBLOCK | platform.O_NOFOLLOW | platform.O_BINARY)
     except FileNotFoundError:
         return b""
     try:
@@ -264,7 +399,7 @@ def _read_secret_file(path: str, known_mark: tuple[int, int, int] | None) -> tup
         mark = (about.st_mtime_ns, about.st_size, about.st_ino)
         if known_mark == mark or about.st_size > LARGEST or not stat.S_ISREG(about.st_mode):
             return None
-        if getattr(about, "st_flags", 0) & _IS_ELSEWHERE:
+        if is_elsewhere(about):
             return None
         with open(path, "rb") as handle:
             data = handle.read(LARGEST)
@@ -480,6 +615,7 @@ class TerminalSession:
         self._write_lock = threading.Lock()
         self._write_buf = bytearray()
         self._stop_reader = False
+        self._typed = threading.Event()
         self._removing_log = False
         self._io_closed = False
         self._exit_sent = False
@@ -487,12 +623,38 @@ class TerminalSession:
         self._setup_folder = tempfile.TemporaryDirectory(prefix="setup-") if setup_command else None
         if self._setup_folder:
             self.cwd = cwd = self._setup_folder.name
+        self._win_pty: Any = None
+        self._win_pid: int | None = None
+        self._win_exit_code: int | None = None
+        self._write_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        self._wake_r: int | None = None
+        self._wake_w: int | None = None
+        self._master_fd: int | None = None
+        self._proc: subprocess.Popen[bytes] | None = None
+
+        if platform.IS_WINDOWS:
+            try:
+                self._spawn_conpty(shell_path, cwd, project_root, cols, rows, setup_command, setup_path)
+            except BaseException:
+                if self._setup_folder is not None:
+                    with suppress(OSError):
+                        self._setup_folder.cleanup()
+                raise
+            self._thread = threading.Thread(
+                target=self._reader_main_windows,
+                name=f"conpty-{terminal_id[:8]}",
+                daemon=True,
+            )
+            self._thread.start()
+            return
+
         wake_r: int | None = None
         wake_w: int | None = None
         master_fd: int | None = None
         slave_fd: int | None = None
         proc: subprocess.Popen[bytes] | None = None
         try:
+            assert pty is not None
             wake_r, wake_w = os.pipe()
             os.set_blocking(wake_r, False)
             os.set_blocking(wake_w, False)
@@ -536,9 +698,9 @@ class TerminalSession:
                     self._setup_folder.cleanup()
             raise
 
-        self._wake_r: int | None = wake_r
-        self._wake_w: int | None = wake_w
-        self._master_fd: int | None = master_fd
+        self._wake_r = wake_r
+        self._wake_w = wake_w
+        self._master_fd = master_fd
         self._proc = proc
         self._thread = threading.Thread(
             target=self._reader_main,
@@ -546,6 +708,58 @@ class TerminalSession:
             daemon=True,
         )
         self._thread.start()
+
+    def _spawn_conpty(
+        self,
+        shell_path: str,
+        cwd: str,
+        project_root: str | None,
+        cols: int,
+        rows: int,
+        setup_command: str | None,
+        setup_path: str | None,
+    ) -> None:
+        import winpty
+        from winpty.enums import Backend
+
+        env = terminal_env(cwd, project_root)
+        shell_name = Path(shell_path).name.lower()
+        cmdline: str | None = None
+        if setup_command:
+            env = {k: v for k, v in env.items() if k.upper() in _SETUP_NEEDS}
+            env["PATH"] = setup_path or os.environ.get("PATH", os.defpath)
+            if "bash" in shell_name or shell_name in ("sh", "sh.exe"):
+                cmdline = subprocess.list2cmdline(["-o", "pipefail", "-c", setup_command])
+            elif "powershell" in shell_name or "pwsh" in shell_name:
+                # Windows only lets the scripts of npm run when that is said here. It counts for this one command.
+                options = ["-NoLogo", "-NoProfile", "-ExecutionPolicy", "RemoteSigned", "-Command"]
+                cmdline = subprocess.list2cmdline([*options, setup_command])
+            else:
+                cmdline = f"/c {setup_command}"
+        else:
+            if "powershell" in shell_name or "pwsh" in shell_name:
+                cmdline = "-NoLogo"
+            elif "bash" in shell_name or shell_name in ("sh", "sh.exe"):
+                cmdline = "-l -i"
+                env["CHERE_INVOKING"] = "1"  # Otherwise a login shell of Git Bash goes to the home folder.
+
+        env_pairs = [
+            f"{k}={v}"
+            for k, v in sorted(env.items())
+            if k and "=" not in k and "\0" not in k and "\0" not in v
+        ]
+        env_block = "\0".join(env_pairs) + "\0"
+        conpty = winpty.PTY(cols, rows, backend=Backend.ConPTY)
+        try:
+            if cmdline is not None:
+                conpty.spawn(shell_path, cmdline=cmdline, cwd=cwd, env=env_block)
+            else:
+                conpty.spawn(shell_path, cwd=cwd, env=env_block)
+        except Exception as exc:
+            raise TerminalError(f"Failed to start ConPTY shell {shell_path}: {exc}") from exc
+        self._win_pty = conpty
+        # Windows itself ends what is in a console that is gone, also when this helper ends hard.
+        self._win_pid = int(conpty.pid) if conpty.pid else None
 
     @property
     def is_history(self) -> bool:
@@ -578,6 +792,17 @@ class TerminalSession:
     def write(self, data: bytes) -> None:
         if not data or self._io_closed or self.status != "running":
             return
+        if self._win_pty is not None:
+            with self._write_lock:
+                conpty = self._win_pty
+                if conpty is None:
+                    return
+                text = self._write_decoder.decode(data, final=False)
+                if text:
+                    with suppress(Exception):
+                        conpty.write(text)
+                    self._typed.set()
+            return
         should_wake = False
         with self._write_lock:
             if self._master_fd is None:
@@ -602,6 +827,10 @@ class TerminalSession:
         self.cols, self.rows = new_cols, new_rows
         self.updated_at = utc_now()
         with self._write_lock:
+            if self._win_pty is not None:
+                with suppress(Exception):
+                    self._win_pty.set_size(new_cols, new_rows)
+                return
             fd = self._master_fd
             if fd is None:
                 return
@@ -650,6 +879,53 @@ class TerminalSession:
             return
         with suppress(BlockingIOError, OSError):
             os.write(wake_w, b"\x01")
+
+    def _reader_main_windows(self) -> None:
+        conpty = self._win_pty
+        if conpty is None:
+            return
+        last = time.monotonic()
+        is_open = True
+        try:
+            while is_open and not self._stop_reader:
+                # When it waits by itself it gives some letters and sleeps, which holds up a build that says much. So this
+                # asks again at once while something comes, and rests when nothing does.
+                parts: list[str] = []
+                size, began = 0, time.monotonic()
+                while size < _READ_CHUNK_BYTES and time.monotonic() - began < _READ_TOGETHER_SECONDS:
+                    try:
+                        text = conpty.read(blocking=False)
+                    except Exception:
+                        is_open = False
+                        break
+                    if text:
+                        parts.append(text)
+                        size += len(text)
+                        last = time.monotonic()
+                    elif time.monotonic() - last > _READ_GAP_SECONDS:
+                        break
+                    else:
+                        time.sleep(0)
+                if parts:
+                    chunk = "".join(parts).encode("utf-8", errors="replace")
+                    with suppress(RuntimeError):
+                        self._loop.call_soon_threadsafe(self._handle_chunk, chunk)
+                    continue
+                quiet = time.monotonic() - last
+                try:
+                    # What it said last can still be on its way when the shell is gone.
+                    if quiet > _LAST_WORDS_SECONDS and not conpty.isalive():
+                        break
+                except Exception:
+                    break
+                self._typed.wait(0.005 if quiet < 1 else 0.05)
+                self._typed.clear()
+        finally:
+            with suppress(Exception):
+                self._win_exit_code = conpty.get_exitstatus()
+            if not self._stop_reader:
+                with suppress(RuntimeError):
+                    self._loop.call_soon_threadsafe(self._schedule_eof)
 
     def _reader_main(self) -> None:
         master_fd, wake_r = self._master_fd, self._wake_r
@@ -721,7 +997,23 @@ class TerminalSession:
     async def _handle_eof(self) -> None:
         self._cancel_flush()
         async with self._close_lock:
-            if self._proc.returncode is None:
+            if self._win_pty is not None:
+                def _wait_win() -> None:
+                    conpty = self._win_pty
+                    if conpty is None:
+                        return
+                    deadline = time.monotonic() + 2.0
+                    while time.monotonic() < deadline:
+                        with suppress(Exception):
+                            if not conpty.isalive():
+                                self._win_exit_code = conpty.get_exitstatus()
+                                return
+                        time.sleep(0.02)
+                    with suppress(Exception):
+                        self._win_exit_code = conpty.get_exitstatus()
+
+                await asyncio.to_thread(_wait_win)
+            elif self._proc is not None and self._proc.returncode is None:
                 with suppress(TimeoutError, subprocess.TimeoutExpired, OSError):
                     await asyncio.wait_for(asyncio.to_thread(self._proc.wait, 2.0), 2.5)
             await self._stop_reader_thread()
@@ -819,9 +1111,13 @@ class TerminalSession:
                 _write_ring_log_atomic(self.log_path, trimmed)
                 self._log_bytes = len(trimmed)
                 return
-            fd = os.open(self.log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+            fd = os.open(
+                self.log_path,
+                os.O_WRONLY | os.O_CREAT | os.O_APPEND | platform.O_NOFOLLOW | platform.O_BINARY,
+                0o600,
+            )
             try:
-                os.fchmod(fd, 0o600)
+                platform.fchmod(fd, 0o600)
                 view = memoryview(chunk)
                 while view:
                     view = view[os.write(fd, view) :]
@@ -841,7 +1137,13 @@ class TerminalSession:
 
     def _finish_status(self) -> None:
         self.status = "exited"
-        self.exit_code = self._proc.returncode
+        if platform.IS_WINDOWS:
+            if self._win_exit_code is None and self._win_pty is not None:
+                with suppress(Exception):
+                    self._win_exit_code = self._win_pty.get_exitstatus()
+            self.exit_code = self._win_exit_code
+        else:
+            self.exit_code = self._proc.returncode if self._proc is not None else None
         if self._setup_folder:
             with suppress(OSError):
                 self._setup_folder.cleanup()
@@ -851,6 +1153,9 @@ class TerminalSession:
             self._broadcast({"type": "exit", "code": self.exit_code})
 
     def _target_pgids(self) -> list[int]:
+        if platform.IS_WINDOWS:
+            return [self._win_pid] if self._win_pid else []
+        assert self._proc is not None
         pgids = [self._proc.pid]
         with self._write_lock:
             fd = self._master_fd
@@ -862,7 +1167,21 @@ class TerminalSession:
         return pgids
 
     async def _terminate_process(self) -> None:
-        if self._proc.returncode is not None:
+        if platform.IS_WINDOWS:
+            def _kill_win() -> None:
+                conpty = self._win_pty
+                if conpty is not None:
+                    with suppress(Exception):
+                        conpty.cancel_io()
+                if self._win_pid:
+                    end_shell(self._win_pid)
+                if conpty is not None:
+                    with suppress(Exception):
+                        self._win_exit_code = conpty.get_exitstatus()
+
+            await asyncio.to_thread(_kill_win)
+            return
+        if self._proc is None or self._proc.returncode is not None:
             return
         # Interactive shells ignore SIGTERM; SIGHUP ends them promptly and propagates to child jobs.
         for sig, timeout in ((signal.SIGHUP, TERMINATE_TIMEOUT_SECONDS), (signal.SIGKILL, 1.0)):
@@ -883,7 +1202,12 @@ class TerminalSession:
 
     async def _stop_reader_thread(self) -> None:
         self._stop_reader = True
-        self._wake()
+        self._typed.set()
+        if self._win_pty is not None:
+            with suppress(Exception):
+                self._win_pty.cancel_io()
+        else:
+            self._wake()
         if self._thread.is_alive():
             await asyncio.to_thread(self._thread.join, 2.0)
 
@@ -912,6 +1236,10 @@ class TerminalSession:
         with self._write_lock:
             self._write_buf.clear()
             master_fd, self._master_fd = self._master_fd, None
+            conpty, self._win_pty = self._win_pty, None
+        if conpty is not None:
+            with suppress(Exception):
+                conpty.cancel_io()
         wake_r, self._wake_r = self._wake_r, None
         wake_w, self._wake_w = self._wake_w, None
         for fd in (master_fd, wake_r, wake_w):
@@ -967,6 +1295,8 @@ class TerminalManager:
         return self._history_info(session_id, tid, path)
 
     def has_command(self) -> bool:
+        if platform.IS_WINDOWS:
+            return any(item.status == "running" and item._win_pid and works_in(item._win_pid) for item in self._sessions.values())
         return any(item.status == "running" and len(item._target_pgids()) > 1 for item in self._sessions.values())
 
     def _active_count(self, session_id: str) -> int:
@@ -1015,7 +1345,14 @@ class TerminalManager:
             raise TooManyTerminals(words.TOO_MANY_TERMINALS)
 
         cwd_path = Path(cwd)
-        if not cwd_path.is_dir():
+        if platform.IS_WINDOWS:
+            if platform.is_reparse_point(cwd_path):
+                raise ValueError(f"Refusing symlink or reparse directory: {cwd}")
+            if not cwd_path.is_dir():
+                raise FileNotFoundError(f"Directory not found: {cwd}")
+            if project_root is not None and platform.is_reparse_point(Path(project_root)):
+                raise ValueError(f"Refusing symlink or reparse project root: {project_root}")
+        elif not cwd_path.is_dir():
             raise FileNotFoundError(f"Directory not found: {cwd}")
         cwd_str = str(cwd_path.resolve())
         root_str = str(Path(project_root).resolve()) if project_root is not None else None
@@ -1040,7 +1377,7 @@ class TerminalManager:
         log_path = self._log_path(safe_session, safe_tid)
 
         shell_path = resolve_shell(shell)
-        shown_title = (title or "").strip() or Path(shell_path).name
+        shown_title = (title or "").strip() or shell_title(shell_path)
         clamped_cols, clamped_rows = clamp_size(cols, rows)
         session = TerminalSession(
             terminal_id=safe_tid,
@@ -1082,7 +1419,7 @@ class TerminalManager:
             id=terminal_id,
             session_id=session_id,
             cwd="",
-            title=Path(resolve_shell(None)).name,
+            title=shell_title(resolve_shell(None)),
             cols=DEFAULT_COLS,
             rows=DEFAULT_ROWS,
             status="exited",

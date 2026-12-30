@@ -7,11 +7,10 @@ import base64
 import io
 import json
 import os
-import pty
 import re
 import shlex
 import signal
-import termios
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -30,6 +29,10 @@ from hypergravity_server.hyg.__main__ import HELP, read
 from hypergravity_server.hyg.commands import Desk
 from hypergravity_server.hyg.mac import HygProblem, Mac
 from hypergravity_server.hyg.screen import Screen
+
+if sys.platform != "win32":
+    import pty
+    import termios
 
 MAIN_PATH = Path(__file__).resolve().parents[1] / "hypergravity_server" / "hyg" / "__main__.py"
 
@@ -493,6 +496,7 @@ async def test_terminal_history_snapshot_and_ws_errors(tmp_path: Path) -> None:
             await action(pipe_desk)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no terminal files: test_hyg_console.py has its console")
 async def test_terminal_attach_live_raw_pty_and_restore(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -543,6 +547,7 @@ async def test_terminal_attach_live_raw_pty_and_restore(
         os.close(slave_fd)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no terminal files: test_hyg_console.py has its console")
 async def test_terminal_piped_stdout_avoids_raw_mode(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -591,6 +596,7 @@ async def test_terminal_piped_stdout_avoids_raw_mode(
         os.close(slave_fd)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no terminal files: test_hyg_console.py has its console")
 async def test_terminal_attach_cancel_during_finally_restores_termios(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

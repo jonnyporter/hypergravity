@@ -16,6 +16,7 @@ from ..efforts import nearest
 from ..files.rules import for_agent
 from ..models import PlanStep, SessionSummary, ToolCallItem
 from ..outcomes import record_ending
+from ..starting import of_powershell
 from ..tools import _make_unified_diff
 from ..words import UPDATE_PRIVATE, clean_error, program_failed, sign_in_first
 from ..work_details import Guard, limit_of, moment
@@ -677,7 +678,8 @@ class Codex:
                 return "list_dir", {"path": path}
             if only.get("type") == "search" and only.get("query"):
                 return "search_files", {"query": only["query"], "path": path}
-            return "run_command", {"command": plain_command(str(item.get("command") or ""))}
+            command = str(item.get("command") or "")
+            return "run_command", {"command": of_powershell(command) or plain_command(command)}
         if kind == "webSearch":
             return "web_search", {"query": item.get("query") or ""}
         if kind in ("mcpToolCall", "dynamicToolCall"):
@@ -792,17 +794,18 @@ class Codex:
             if self._turn.has_step(id) and self._turn.parent_of(id) != parent_call_id:
                 return {"decision": "decline"}
             command = plain_command(str(params.get("command") or ""))
+            typed = of_powershell(command) or command
             if command:
                 # In full, whatever it was shown as before.
                 await self._turn.step(
                     id,
                     "run_command",
-                    {"command": command},
+                    {"command": typed},
                     parent_call_id=parent_call_id,
                     helper_name=helper,
                 )
             cwd = str(params.get("cwd") or self._turn.folder)
-            if (update_paths.protected(cwd, self._turn.folder) or update_paths.mentions(command, cwd)
+            if (update_paths.protected(cwd, self._turn.folder) or update_paths.mentions(typed, cwd)
                     or _private_permission(params.get("additionalPermissions"), cwd)):
                 await self._turn.refuse_step(id, UPDATE_PRIVATE)
                 return {"decision": "decline"}

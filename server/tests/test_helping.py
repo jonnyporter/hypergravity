@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from typing import Any
 
 import pytest
@@ -349,7 +350,7 @@ async def test_named_swarm_really_overlaps_and_stops_with_parent(desk: Desk) -> 
 
     session = await desk.session("antigravity", agent_mode="auto")
     await desk.runner.handle_user_message(session.id, "Use a swarm of Claude and Codex to long")
-    async with asyncio.timeout(5):
+    async with asyncio.timeout(30 if sys.platform == "win32" else 5):
         # The board lists waiting assignments before either session has launched.
         while len(await help_steps(desk, session)) != 2 or len(await helpers_of(desk, session)) != 2:
             await asyncio.sleep(0.01)

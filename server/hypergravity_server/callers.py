@@ -19,12 +19,18 @@ import struct
 import sys
 from contextlib import suppress
 
+from typing import Any
+
+from . import platform
+
 logger = logging.getLogger("hypergravity.callers")
 
 # words: draft. Both are read in Terminal, or by an agent. The first when an agent, or a command of one,
 # has started `hyg`. The second when macOS doesn't show us the program, as with `sudo hyg`.
 FROM_AN_AGENT = "An agent started this program, so it can\u2019t use Hypergravity."
 UNKNOWN = "Hypergravity can\u2019t tell which program this is. Try again without sudo."
+if sys.platform == "win32":
+    UNKNOWN = "Hypergravity can\u2019t tell which program this is. Try again without running it as administrator."
 
 LAUNCHD = 1
 # From <sys/proc_info.h>: what to ask for, and where the few things that count here stand in the answer.
@@ -82,40 +88,151 @@ class _Mac:
         return False
 
 
+class _Linux:
+    """The same questions, answered by the files that Linux has about every program."""
+
+    def __init__(self, about: str = "/proc") -> None:
+        self._about = about
+        os.stat(f"{about}/self/stat")
+
+    def _read(self, place: str) -> str:
+        with suppress(OSError), open(f"{self._about}/{place}", encoding="utf-8", errors="replace") as file:
+            return file.read()
+        return ""
+
+    def programs(self) -> list[int]:
+        return sorted((int(name) for name in os.listdir(self._about) if name.isdecimal()), reverse=True)
+
+    def parent(self, pid: int) -> int | None:
+        # The name of a program stands in brackets before it, and can have spaces and brackets of its own.
+        told = self._read(f"{pid}/stat").rpartition(")")[2].split()
+        return int(told[1]) if len(told) > 1 else None
+
+    def coalition(self, pid: int) -> str | None:
+        """The desktop starts every app in a control group of its own, and what comes from the app stays in there."""
+        return self._read(f"{pid}/cgroup") or None
+
+    def is_apart(self, pid: int) -> bool:
+        """Whether the group is there for this program, and not for the terminal that it was started in."""
+        parent = self.parent(pid)
+        own, above = self.coalition(pid), self.coalition(parent) if parent else None
+        return own is not None and above is not None and own != above
+
+    def socket(self, own: int, theirs: int) -> str | None:
+        """The number of the open connection between these two ports, both on 127.0.0.1."""
+        here = struct.unpack("=I", socket.inet_aton(_HERE))[0]
+        # A program that speaks IPv6 can call 127.0.0.1 too, and stands in the other list then.
+        mapped = "0000000000000000" + "".join(f"{struct.unpack('=I', part)[0]:08X}" for part in (b"\0\0\xff\xff", socket.inet_aton(_HERE)))
+        for name, address in (("tcp", f"{here:08X}"), ("tcp6", mapped)):
+            wanted = [f"{address}:{own:04X}", f"{address}:{theirs:04X}", "01"]
+            for line in self._read(f"self/net/{name}").splitlines()[1:]:
+                told = line.split()
+                if told[1:4] == wanted and len(told) > 9:
+                    return told[9]
+        return None
+
+    def holds(self, pid: int, own: int, theirs: int) -> bool:
+        number = self.socket(own, theirs)
+        return number is not None and self.has(pid, number)
+
+    def has(self, pid: int, number: str) -> bool:
+        folder = f"{self._about}/{pid}/fd"
+        with suppress(OSError):  # It has gone, or belongs to somebody else.
+            for name in os.listdir(folder):
+                with suppress(OSError):
+                    if os.readlink(f"{folder}/{name}") == f"socket:[{number}]":
+                        return True
+        return False
+
+
 class Callers:
-    def __init__(self, port: int, *, started_by_app: bool) -> None:
-        self._port, self._mac = port, _Mac()
-        self._app = os.getppid() if started_by_app else None
-        # When macOS has started the app, everything in this coalition comes from the app or from this helper.
-        # Started in Terminal, both are in the one of Terminal, with the person's own programs.
-        is_apart = self._app is not None and self._mac.parent(self._app) == LAUNCHD
-        self._coalition = self._mac.coalition(os.getpid()) if is_apart else None
+    def __init__(self, port: int, *, started_by_app: bool, supervisor_pid: int | None = None) -> None:
+        self._port = port
+        self._is_windows = sys.platform == "win32"
+        self._started_by_app = started_by_app
+        if self._is_windows:
+            from .platform.win_callers import resolve_supervisor_pid
+
+            resolved_sup = resolve_supervisor_pid(supervisor_pid) if started_by_app else None
+            supervisor = platform.ProcessIdentity(resolved_sup) if resolved_sup is not None else None
+            self._win: Any = platform.WindowsCallers(
+                port=port,
+                supervisor=supervisor,
+                from_agent_message=FROM_AN_AGENT,
+                unknown_message=UNKNOWN,
+            )
+            self._mac: Any = self._win
+            self._app: int | None = supervisor.pid if supervisor is not None else None
+            self._coalition: int | str | None = None
+        elif sys.platform == "linux":
+            self._win = None
+            self._mac = _Linux()
+            self._app = (supervisor_pid or os.getppid()) if started_by_app else None
+            is_apart = self._app is not None and self._mac.is_apart(self._app)
+            self._coalition = self._mac.coalition(os.getpid()) if is_apart else None
+        else:
+            self._win = None
+            self._mac = _Mac()
+            self._app = os.getppid() if started_by_app else None
+            # When macOS has started the app, everything in this coalition comes from the app or from this helper.
+            # Started in Terminal, both are in the one of Terminal, with the person's own programs.
+            is_apart = self._app is not None and self._mac.parent(self._app) == LAUNCHD
+            self._coalition = self._mac.coalition(os.getpid()) if is_apart else None
         self._has_seen_app = False
         # Who was let in is looked at first. It is only faster, nobody is trusted because of it.
         self._known: list[int] = []
 
     @classmethod
-    def when_possible(cls, port: int, *, started_by_app: bool) -> Callers | None:
-        """Nothing, and a line in the log, on a macOS that answers in another way. Then the token alone counts."""
+    def when_possible(
+        cls,
+        port: int,
+        *,
+        started_by_app: bool,
+        supervisor_pid: int | None = None,
+    ) -> Callers | None:
+        """Nothing, and a line in the log, on an OS that answers in another way.
+
+        On Windows, verifies live `GetExtendedTcpTable` ownership of an ESTABLISHED loopback
+        socket and (when `started_by_app=True`) retains the supervisor's `ProcessIdentity`.
+        """
         with suppress(OSError, AttributeError, struct.error):
             with socket.create_server((_HERE, 0)) as server:
                 there = server.getsockname()[1]
                 with socket.create_connection((_HERE, there)) as here:
-                    callers, me = cls(port, started_by_app=started_by_app), os.getpid()
-                    if callers._mac.holds(me, here.getsockname()[1], there) and callers._mac.coalition(me):
+                    callers, me = (
+                        cls(port, started_by_app=started_by_app, supervisor_pid=supervisor_pid),
+                        os.getpid(),
+                    )
+                    if callers._is_windows:
+                        assert callers._win is not None
+                        if callers._win.holds(me, here.getsockname()[1], there):
+                            if not started_by_app or (
+                                callers._win.supervisor is not None
+                                and callers._win.supervisor.is_alive()
+                                and callers._win.supervisor.creation_time_matches()
+                            ):
+                                return callers
+                    elif callers._mac.holds(me, here.getsockname()[1], there) and callers._mac.coalition(me):
                         return callers
-        if sys.platform == "darwin":
-            logger.warning("macOS doesn't tell which program is calling")
+        if sys.platform in ("darwin", "win32", "linux"):
+            logger.warning("The system doesn't tell which program is calling")
         return None
 
     def is_app(self, host: str, port: int) -> bool:
         """Only the app that launched this helper. No fallback for an unknown caller."""
+        if self._is_windows:
+            assert self._win is not None
+            return bool(self._win.is_app(host, port))
         return host == _HERE and self._app is not None and self._mac.holds(self._app, port, self._port)
 
     async def problem(self, host: str, port: int) -> str | None:
         """Why the program that calls from there is sent away. `None` for one that the person uses."""
+        if self._is_windows:
+            assert self._win is not None
+            # Fail closed on Windows: never apply the macOS pre-first-request unknown fallback.
+            return await self._win.problem(host, port)
         if host != _HERE:
-            return UNKNOWN  # A program may also call from the address this Mac has in the network.
+            return UNKNOWN  # A program may also call from the address this machine has in the network.
         if self.is_app(host, port):
             self._has_seen_app = True
             return None
@@ -127,8 +244,15 @@ class Callers:
         return found
 
     def _look(self, port: int) -> str | None:
+        if self._is_windows:
+            assert self._win is not None
+            return self._win._check(port)
         everybody = (*self._known, *self._mac.programs())
-        pid = next((pid for pid in everybody if self._mac.holds(pid, port, self._port)), None)
+        if sys.platform == "linux":
+            number = self._mac.socket(port, self._port)
+            pid = next((pid for pid in everybody if self._mac.has(pid, number)), None) if number else None
+        else:
+            pid = next((pid for pid in everybody if self._mac.holds(pid, port, self._port)), None)
         if pid is None:
             return UNKNOWN  # It belongs to somebody else, or has hung up already.
         found = self._problem_with(pid)
@@ -139,6 +263,9 @@ class Callers:
     def _problem_with(self, pid: int) -> str | None:
         if pid == self._app:
             return None
+        if self._is_windows:
+            assert self._win is not None
+            return self._win._problem_with_pid(pid)
         if self._coalition is not None and self._mac.coalition(pid) == self._coalition:
             return FROM_AN_AGENT
         above: int | None = pid

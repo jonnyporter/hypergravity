@@ -86,6 +86,11 @@ class WorkClashes:
             if self._keeper.record_of(other.id) is not None
         ]
 
+    def catch_up(self, project: str) -> None:
+        """The helper may have ended before it compared what changed last."""
+        if project not in self._projects:
+            self.compare_later(project)
+
     def compare_later(self, project: str) -> None:
         """Soon, but not more often than makes sense."""
         known = self._projects.setdefault(project, _Compared())

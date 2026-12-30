@@ -14,11 +14,13 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import platform
 from .conversation import as_told
 from .files import spots
 from .files import text as texts
 from .files.hiding import looks_secret
 from .models import Instructions
+from .platform import at
 
 # Of each folder only the first that is there. The others say the same to another agent.
 _NAMES = ("AGENTS.md", "CLAUDE.md", "GEMINI.md")
@@ -119,10 +121,14 @@ def rule_lines(
             if not spot.path or looks_secret(spot.path):
                 continue
             with spots.held(spot) as opened:
-                info = os.stat(spot.name, dir_fd=opened, follow_symlinks=False)
+                info = platform.dir_stat(opened, spot.name, follow_symlinks=False)
                 if not stat.S_ISREG(info.st_mode) or info.st_size > max_bytes:
                     continue
-                fd = os.open(spot.name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=opened)
+                fd = platform.dir_open(
+                    opened,
+                    spot.name,
+                    os.O_RDONLY | at.O_NONBLOCK | at.O_NOFOLLOW | platform.O_BINARY,
+                )
                 try:
                     data = _read_all(fd, max_bytes)
                 finally:
@@ -190,7 +196,7 @@ class _Place:
     mark: str = ""
 
     def name(self, file: Path) -> str:
-        return f"{self.mark}{file.relative_to(self.top)}"
+        return f"{self.mark}{file.relative_to(self.top).as_posix()}"
 
     def files_of(self, folder: Path) -> list[_File]:
         for name in _NAMES:
@@ -202,7 +208,7 @@ class _Place:
 
     def _file(self, file: Path, lines: list[str]) -> _File:
         inside = not self.mark and file.is_relative_to(self.here)
-        return _File(self.name(file), lines, str(file.relative_to(self.here)) if inside else None)
+        return _File(self.name(file), lines, file.relative_to(self.here).as_posix() if inside else None)
 
     def _imports(self, file: Path, lines: list[str]) -> Iterator[_File]:
         """Files that this one takes in, and those that they take in."""

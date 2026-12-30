@@ -11,13 +11,14 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+from ..platform.names import here
 from . import words as hyg_words
 from .commands import DONE, FAILED, Desk, reviews, find_session
 from .mac import HygProblem
 from .screen import Screen
 from .words import count, plain, span
 
-_OLD_HELPER = "Update Hypergravity on your Mac to use this command."
+_OLD_HELPER = here("Update Hypergravity on your Mac to use this command.")
 _RUN_TIMEOUT_SECONDS = 360.0
 
 

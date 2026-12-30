@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
-import stat
 import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -13,6 +12,7 @@ from typing import Any
 
 import httpx
 import pytest
+from support.programs import private, script_program
 from test_agents import put_stand_in
 
 from hypergravity_server import agents_api, words
@@ -167,8 +167,8 @@ async def test_accounts_create_list_cancel_signin_and_delete(
         assert row is not None
         env_dir = Path(row.env_dir)
         assert env_dir.parent == cfg_dir / "accounts"
-        assert ":" not in str(env_dir)
-        assert stat.S_IMODE(env_dir.stat().st_mode) == 0o700
+        assert ":" not in env_dir.relative_to(env_dir.anchor).as_posix()
+        assert private(env_dir)
 
         # Duplicate label for the same maker returns 409.
         dup = await client.post(
@@ -254,14 +254,14 @@ async def test_acp_probe_save_persist_and_delete(
     programs.forget_search_path()
 
     good_log = tmp_path / "good.jsonl"
-    good_script = tmp_path / "my-acp"
-    good_script.write_text(_fake_acp_script(good_log, reject_version=True, protocol_version=1))
-    good_script.chmod(0o755)
+    good_script = script_program(
+        tmp_path / "my-acp", _fake_acp_script(good_log, reject_version=True, protocol_version=1)
+    )
 
     bad_log = tmp_path / "bad.jsonl"
-    bad_script = tmp_path / "old-acp"
-    bad_script.write_text(_fake_acp_script(bad_log, reject_version=False, protocol_version=2))
-    bad_script.chmod(0o755)
+    bad_script = script_program(
+        tmp_path / "old-acp", _fake_acp_script(bad_log, reject_version=False, protocol_version=2)
+    )
 
     non_exec = tmp_path / "not-exec"
     non_exec.write_text("#!/bin/sh\n")
@@ -950,9 +950,7 @@ async def test_acp_create_shares_catalog_probe_limit(
 ) -> None:
     monkeypatch.setenv("SHELL", "/bin/false")
     programs.forget_search_path()
-    script = tmp_path / "shared-limit-acp"
-    script.write_text("#!/bin/sh\nexit 0\n")
-    script.chmod(0o755)
+    script = script_program(tmp_path / "shared-limit-acp", f"#!{sys.executable}\n")
 
     in_flight = 0
     max_in_flight = 0

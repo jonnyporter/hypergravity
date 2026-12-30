@@ -7,7 +7,6 @@ from .. import i18n
 import asyncio
 import contextlib
 import json
-import signal
 import time
 from datetime import datetime
 from typing import Any
@@ -18,7 +17,7 @@ from ..config import get_config_path
 from .. import words as texts
 from . import computer
 from .mac import HygProblem, Live, Mac
-from .screen import Keyboard, Screen
+from .screen import Keyboard, Screen, on_interrupt
 from .words import count, ending_of, lines_changed, moment, one_line, plain, sentence, span, step_of, took, wish_of
 
 DONE, FAILED, STOPPED = 0, 1, 130
@@ -111,8 +110,9 @@ class Follower:
         """Sends `words`, if there are any, and stays until the work is over."""
         loop = asyncio.get_running_loop()
         self._leave = loop.create_future()
+        stop_waiting = None
         with contextlib.suppress(NotImplementedError, RuntimeError, ValueError):
-            loop.add_signal_handler(signal.SIGINT, self._interrupted)
+            stop_waiting = on_interrupt(loop, self._interrupted)
         async with self._mac.live(self._id) as live:
             self._live = live
             detail = await self._mac.get(f"/api/sessions/{self._id}")
@@ -143,7 +143,8 @@ class Follower:
             finally:
                 await _end(listening, ticking, *self._asking)
                 with contextlib.suppress(NotImplementedError, RuntimeError, ValueError):
-                    loop.remove_signal_handler(signal.SIGINT)
+                    if stop_waiting:
+                        stop_waiting()
                 self._screen.status(None)
                 self._screen.end_answer()
 

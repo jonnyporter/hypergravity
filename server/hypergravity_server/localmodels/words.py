@@ -6,6 +6,10 @@ in docs/voice.md.
 
 from __future__ import annotations
 
+import sys
+
+from ..platform.names import here
+
 GB = 1e9
 
 
@@ -22,7 +26,10 @@ LOADED = "Loaded"
 READY = "Fits in memory"
 # Help for the figure that says how much memory a loaded model takes. The Activity Monitor shows much
 # less in the row of our engine, because the model's file is used where it is. 110 characters.
-MEMORY_NOTE = "Activity Monitor counts this full amount in Wired Memory. Individual process rows show less."
+MEMORY_NOTE = {
+    "darwin": "Activity Monitor counts this full amount in Wired Memory. Individual process rows show less.",
+    "win32": "Task Manager can show less, because it leaves out the model file and graphics memory.",
+}.get(sys.platform, "System monitors can show less, because they leave out the model file and graphics memory.")
 # On the disk and fits into this Mac, but only when other apps give memory back.
 READY_TIGHT = "Fits if you close other apps"
 # The weights and a short conversation need more than this computer can ever give.
@@ -250,27 +257,27 @@ def not_loaded_by_lm_studio(name: str, reason: str) -> str:
 # helper model, when that goes along because no other model uses it.
 def ask_trash(name: str, size: float, helper: float = 0) -> str:
     if helper:
-        return f"Move {name} and its helper model to the Trash? They use {gb(size + helper)} GB of disk space."
-    return f"Move {name} to the Trash? It uses {gb(size)} GB of disk space."
+        return here(f"Move {name} and its helper model to the Trash? They use {gb(size + helper)} GB of disk space.")
+    return here(f"Move {name} to the Trash? It uses {gb(size)} GB of disk space.")
 
 
 # The same, when the files lie in the folder of another app, which loses the model too.
 def ask_trash_shared(name: str, app: str, size: float, helper: float = 0) -> str:
     if helper:
         return (
-            f"Move {name} and its helper model to the Trash? "
-            f"{app} will lose this model too. They use {gb(size + helper)} GB of disk space."
+            here(f"Move {name} and its helper model to the Trash? "
+            f"{app} will lose this model too. They use {gb(size + helper)} GB of disk space.")
         )
     return (
-        f"Move {name} to the Trash? "
-        f"{app} will lose this model too. It uses {gb(size)} GB of disk space."
+        here(f"Move {name} to the Trash? "
+        f"{app} will lose this model too. It uses {gb(size)} GB of disk space.")
     )
 
 
 TRASH_IN_USE = "This model is loaded. Unload it first."
 # Ollama keeps a list of its models, and would miss the files.
 TRASH_IN_OLLAMA = "This model belongs to Ollama. Remove it there."
-TRASH_FAILED = "Couldn’t move this model to the Trash."
+TRASH_FAILED = here("Couldn’t move this model to the Trash.")
 
 
 # --- Helper models ----------------------------------------------------------------------------

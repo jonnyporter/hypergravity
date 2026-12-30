@@ -16,13 +16,14 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .. import words as texts
 from .. import i18n
+from ..platform.names import here
 from . import words as hyg_words
 from .commands import DONE, FAILED, Desk, reviews
 from .mac import HygProblem
 from .screen import Screen
 from .words import MODE_NAMES, count, moment, one_line, plain, uses_24_hour_clock, when
 
-_OLD_HELPER = "Update Hypergravity on your Mac to use this command."
+_OLD_HELPER = here("Update Hypergravity on your Mac to use this command.")
 _TIMED_OUT = "Hypergravity timed out."
 _DEFAULT_HISTORY_LIMIT = 50
 _MAX_HISTORY_LIMIT = 200
@@ -284,7 +285,7 @@ def _format_slot(stamp: str, zone_name: str | None) -> str:
     clock = i18n.clock(at, uses_24_hour_clock())
     if i18n.CURRENT_LOCALE.get() != "en":
         return texts.at_a_time(clock, i18n.date(at, False))
-    return f"{at:%a %b %-d} at {clock}"
+    return f"{at:%a %b} {at.day} at {clock}"
 
 
 def _paused_reason_text(reason: str | None, failures: int = 0) -> str:

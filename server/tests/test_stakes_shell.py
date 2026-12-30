@@ -7,12 +7,17 @@ import json
 import os
 import random
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
+from support.programs import SHELL
 from hypergravity_server.stakes.walk import of_command
 
+IS_WINDOWS = sys.platform == "win32"
+# On Windows it is the one of Git, as for the agents.
+BASH = str(Path(SHELL).with_name("bash.exe")) if IS_WINDOWS else "/bin/bash"
 _COUNT = int(os.environ.get("STAKES_PROGRAMS", "300"))
 _PROBE = """#!/bin/sh
 { printf '%s' probe; for word in "$@"; do printf '\\037%s' "$word"; done; printf '\\036'; } >> "$PROBE_LOG"
@@ -75,17 +80,20 @@ def _really(programs: list[str], shell: str, folder: Path) -> list[list[list[str
     (folder / "empty").mkdir()
     for n, text in enumerate(programs):
         (folder / f"{n}.program").write_text(text + "\n")
-    start = f'''cd {folder}/empty; for n in $(seq {{0}} 4 {len(programs) - 1}); do PROBE_LOG={folder}/$n.log /bin/{shell} {"-f" if shell == "zsh" else "--norc"} {folder}/$n.program </dev/null >/dev/null 2>&1; done; true'''
+    place = folder.as_posix()
+    start = f'''cd {place}/empty; for n in $(seq {{0}} 4 {len(programs) - 1}); do PROBE_LOG={place}/$n.log /bin/{shell} {"-f" if shell == "zsh" else "--norc"} {place}/$n.program </dev/null >/dev/null 2>&1; done; true'''
     env = {"PATH": f"{folder}/bin:/usr/bin:/bin", "p": "probe", "v": "val", "v2": "3", "HOME": str(folder / "empty")}
-    running = [subprocess.Popen(["/bin/bash", "-c", start.format(first)], env=env, stdin=subprocess.DEVNULL) for first in range(4)]
+    if IS_WINDOWS:
+        env = {**os.environ, **env, "USERPROFILE": str(folder / "empty"), "PATH": f"{folder / 'bin'};{Path(SHELL).parents[1] / 'usr' / 'bin'}"}
+    running = [subprocess.Popen([BASH, "-c", start.format(first)], env=env, stdin=subprocess.DEVNULL) for first in range(4)]
     for one in running:
         assert one.wait(120) == 0
     logs = [folder / f"{n}.log" for n in range(len(programs))]
-    texts = [log.read_text(errors="replace").replace(str(log.with_suffix(".program")), f"/bin/{shell}") if log.exists() else "" for log in logs]  # $0
+    texts = [log.read_text(errors="replace").replace(log.with_suffix(".program").as_posix(), f"/bin/{shell}") if log.exists() else "" for log in logs]  # $0
     return [[call.split("\x1f") for call in text.split("\x1e") if call] for text in texts]
 
 
-@pytest.mark.parametrize("shell", ["zsh", "bash"])
+@pytest.mark.parametrize("shell", ["bash"] if IS_WINDOWS else ["zsh", "bash"])
 def test_every_program_that_starts_was_seen(tmp_path: Path, shell: str) -> None:
     first = int(os.environ.get("STAKES_SEED", "1"))
     programs = [_Writer(seed, shell).program() for seed in range(first, first + _COUNT)]

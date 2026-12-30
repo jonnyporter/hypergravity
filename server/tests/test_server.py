@@ -6,7 +6,6 @@ import asyncio
 import json
 import os
 import re
-import stat
 import subprocess
 import sys
 from collections.abc import AsyncIterator
@@ -18,6 +17,8 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from support.programs import script_program
+from support.rights import has_rights, is_private
 from hypergravity_server.agent import (
     build_system_prompt,
     parse_atem_fallback_tool_calls,
@@ -179,7 +180,7 @@ def workspace() -> Any:
     import shutil
     import tempfile
 
-    base = Path(os.environ.get("TMPDIR") or "/tmp")
+    base = Path(os.environ.get("TMPDIR") or (tempfile.gettempdir() if sys.platform == "win32" else "/tmp"))
     tmp_dir = Path(tempfile.mkdtemp(prefix="hg-tests-", dir=str(base)))
     ws = tmp_dir / "workspace"
     ws.mkdir()
@@ -255,8 +256,7 @@ def test_config_creation_permissions_and_pairing(tmp_path: Path) -> None:
     cfg_path = tmp_path / "conf" / "config.json"
     cfg = load_or_create_config(cfg_path)
     assert cfg_path.exists()
-    mode = stat.S_IMODE(os.stat(cfg_path).st_mode)
-    assert mode == 0o600
+    assert has_rights(cfg_path, 0o600)
     assert len(cfg.token) >= 32
     assert cfg.port == 8765
 
@@ -671,8 +671,8 @@ async def test_lmstudio_load_model_streaming_subprocess(
     assert clean == "Loading model... 65%"
 
     # Create a tiny fake `lms` script that prints progress percentages with \r and \n.
-    fake_lms = tmp_path / "fake_lms.py"
-    fake_lms.write_text(
+    fake_lms = script_program(
+        tmp_path / "fake_lms.py",
         f"#!{sys.executable}\n"
         "import sys\n"
         "if sys.argv[1] == 'ps':\n"
@@ -684,9 +684,7 @@ async def test_lmstudio_load_model_streaming_subprocess(
         "    sys.stdout.flush()\n"
         "    sys.stderr.write('Finalizing 100%\\n')\n"
         "    sys.stderr.flush()\n",
-        encoding="utf-8",
     )
-    fake_lms.chmod(0o755)
 
     monkeypatch.setattr(
         "hypergravity_server.lmstudio.find_lms_binary", lambda: str(fake_lms)
@@ -2047,8 +2045,8 @@ async def test_h12_h11_lmstudio_context_length_reload_and_inference_lease(
     state_file = tmp_path / "lms_ctx.txt"
     state_file.write_text("8192", encoding="utf-8")
 
-    fake_lms = tmp_path / "fake_lms_ctx.py"
-    fake_lms.write_text(
+    fake_lms = script_program(
+        tmp_path / "fake_lms_ctx.py",
         f"#!{sys.executable}\n"
         "import json, sys, pathlib\n"
         f"log = pathlib.Path({str(log_file)!r})\n"
@@ -2068,9 +2066,7 @@ async def test_h12_h11_lmstudio_context_length_reload_and_inference_lease(
         "    idx = sys.argv.index('--context-length')\n"
         "    state.write_text(sys.argv[idx + 1])\n"
         "    print('Loading 100%')\n",
-        encoding="utf-8",
     )
-    fake_lms.chmod(0o755)
     monkeypatch.setattr(
         "hypergravity_server.lmstudio.find_lms_binary", lambda: str(fake_lms)
     )
@@ -2137,7 +2133,7 @@ async def test_h08_c01_run_command_kills_background_child_strips_env_and_caps_ou
 
     big_res = await run_command_detailed(
         workspace,
-        f"{sys.executable} -c \"print('X' * 200000)\"",
+        f"{Path(sys.executable).as_posix()} -c \"print('X' * 200000)\"",
         on_output_delta=_on_delta,
     )
     assert big_res.truncated is True
@@ -2574,7 +2570,7 @@ def test_c02_h01_m09_m14_identity_cors_pairing_encoding_and_config_safety(
     os.chmod(custom_dir, 0o755)
     cfg_path = custom_dir / "config.json"
     cfg = load_or_create_config(cfg_path)
-    assert stat.S_IMODE(os.stat(custom_dir).st_mode) == 0o755
+    assert has_rights(custom_dir, 0o755)
     assert cfg.server_id
 
     # 2. Corrupt config raises ConfigError instead of silently overwriting token (M14).
@@ -3070,7 +3066,8 @@ def test_sandbox_policy_crud_profiles_and_approval_invalidation(
         str(home / "Library" / "Caches"),
         str(home / "Library" / "Developer" / "Xcode" / "DerivedData"),
     ):
-        assert f'(subpath "{expected_subpath}")' in ws_profile
+        written = expected_subpath.replace("\\", "\\\\")
+        assert f'(subpath "{written}")' in ws_profile
     for dev_entry in (
         '(literal "/dev/null")',
         '(literal "/dev/zero")',
@@ -3723,7 +3720,7 @@ def test_standalone_questions_have_private_empty_folders(tmp_path: Path, workspa
             assert data["agent_mode"] == "ask" and not data["auto_approve"]
             assert data["sandbox_policy"] == "read_only"
             path = Path(data["workspace_path"])
-            assert path != workspace and not list(path.iterdir()) and not path.stat().st_mode & 0o077
+            assert path != workspace and not list(path.iterdir()) and is_private(path)
             return path
         first = create()
         (first / "one").write_text("only here")

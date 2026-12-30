@@ -27,6 +27,8 @@ from urllib.parse import urlparse
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
+from . import platform
+
 DEFAULT_CONFIG_DIR = Path.home() / ".hypergravity"
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8765
@@ -362,10 +364,24 @@ def get_peers_path(config_path: Path | None = None) -> Path:
 
 
 def _ensure_config_parent_dir(parent: Path) -> None:
-    """Create parent directory if missing; only chmod if newly created or app-owned."""
+    """Create parent directory if missing; only apply private ACL/chmod if newly created or app-owned."""
     parent_existed = parent.exists()
-    parent.mkdir(parents=True, exist_ok=True)
     is_default_app_dir = False
+    if platform.IS_WINDOWS:
+        if not parent_existed:
+            platform.create_private_dir(parent)
+            return
+        try:
+            is_default_app_dir = parent.resolve() == DEFAULT_CONFIG_DIR.resolve()
+        except OSError:
+            is_default_app_dir = False
+        if is_default_app_dir:
+            try:
+                platform.apply_private_acl(parent, directory=True)
+            except OSError:
+                pass
+        return
+    parent.mkdir(parents=True, exist_ok=True)
     try:
         is_default_app_dir = parent.resolve() == DEFAULT_CONFIG_DIR.resolve()
     except OSError:
@@ -377,6 +393,56 @@ def _ensure_config_parent_dir(parent: Path) -> None:
             pass
 
 
+def _should_use_windows_dpapi_config() -> bool:
+    return platform.IS_WINDOWS and os.environ.get("HYPERGRAVITY_CONFIG_PLAINTEXT", "").strip() != "1"
+
+
+def _read_config_dict(path: Path) -> dict[str, object]:
+    """Read and parse `config.json`, transparently decrypting Windows DPAPI envelopes.
+
+    Fails closed (`ConfigError`) on corrupt JSON, tampered DPAPI ciphertext, or wrong entropy.
+    """
+    try:
+        raw_bytes = platform.read_shared_bytes(path) if platform.IS_WINDOWS else path.read_bytes()
+        parsed = json.loads(raw_bytes.decode("utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError, OSError) as exc:
+        raise ConfigError(
+            f"Couldn’t read settings at {path}: {exc}. "
+            "Fix or delete the file to start fresh. Existing pairing keys weren’t replaced."
+        ) from exc
+    if not isinstance(parsed, dict):
+        raise ConfigError(f"Invalid settings file at {path}: expected a JSON object.")
+    if parsed.get("format") == platform.CONFIG_DPAPI_FORMAT:
+        if not platform.IS_WINDOWS:
+            raise ConfigError(f"Settings file at {path} is encrypted with Windows DPAPI.")
+        try:
+            unwrapped = platform.unwrap_config_dict(parsed)
+        except platform.SecretProtectionError as exc:
+            raise ConfigError(
+                f"Couldn’t unlock protected settings at {path}: {exc}. "
+                "Existing pairing keys weren’t replaced."
+            ) from exc
+        return unwrapped
+    return parsed
+
+
+def read_saved_config(path: Path) -> dict[str, object]:
+    """What the settings file says, for `hyg`. On Windows the file is locked for everybody but this person."""
+    if platform.IS_WINDOWS:
+        path.stat()  # A file that is not there is no broken one.
+        return _read_config_dict(path)
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _serialize_config_dict(data: dict[str, Any]) -> str:
+    if _should_use_windows_dpapi_config():
+        try:
+            return platform.wrap_config_dict(data)
+        except platform.SecretProtectionError as exc:
+            raise ConfigError(f"Couldn’t protect settings with Windows DPAPI: {exc}") from exc
+    return json.dumps(data, indent=2) + "\n"
+
+
 def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
     path = config_path or get_config_path()
     _ensure_config_parent_dir(path.parent)
@@ -384,19 +450,7 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
     data: dict[str, object] = {}
     dirty = False
     if path.exists():
-        try:
-            raw_text = path.read_text(encoding="utf-8")
-            parsed = json.loads(raw_text)
-        except (json.JSONDecodeError, OSError) as exc:
-            raise ConfigError(
-                f"Couldn’t read settings at {path}: {exc}. "
-                "Fix or delete the file to start fresh. Existing pairing keys weren’t replaced."
-            ) from exc
-        if not isinstance(parsed, dict):
-            raise ConfigError(
-                f"Invalid settings file at {path}: expected a JSON object."
-            )
-        data = parsed
+        data = _read_config_dict(path)
         if "mac_key" not in data:
             dirty = True
             _from_before_version_3(data)
@@ -557,7 +611,7 @@ def load_or_create_config(config_path: Path | None = None) -> ServerConfig:
 
 def save_config(cfg: ServerConfig, config_path: Path | None = None) -> None:
     path = config_path or get_config_path()
-    _write_private_file(path, json.dumps(asdict(cfg), indent=2) + "\n")
+    _write_private_file(path, _serialize_config_dict(asdict(cfg)))
 
 
 def _write_private_file(path: Path, payload: str) -> None:
@@ -565,6 +619,9 @@ def _write_private_file(path: Path, payload: str) -> None:
     _ensure_config_parent_dir(path.parent)
 
     with _CONFIG_WRITE_LOCK:
+        if platform.IS_WINDOWS:
+            platform.atomic_write_private(path, payload.encode("utf-8"))
+            return
         fd, tmp_name = tempfile.mkstemp(
             prefix=f".{path.name}.",
             suffix=".tmp",
@@ -604,14 +661,9 @@ def update_saved_config(
     """Change single values in the settings file and leave everything else as it is."""
     path = config_path or get_config_path()
     with _CONFIG_WRITE_LOCK:
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            raise ConfigError(f"Couldn’t read the settings file at {path}: {exc}.") from exc
-        if not isinstance(data, dict):
-            raise ConfigError(f"The settings file at {path} isn’t a JSON object.")
+        data = dict(_read_config_dict(path))
         data.update(changes)
-        _write_private_file(path, json.dumps(data, indent=2) + "\n")
+        _write_private_file(path, _serialize_config_dict(data))
 
 
 def rotate_pairing_secrets(cfg: ServerConfig, config_path: Path | None = None) -> None:
@@ -674,7 +726,11 @@ def clear_network_cache() -> None:
 
 
 def _discover_lan_ip() -> str:
-    if sys.platform == "darwin" and shutil.which("ipconfig"):
+    if platform.IS_WINDOWS:
+        win_ip = platform.discover_lan_ip()
+        if win_ip and _is_valid_ipv4(win_ip) and not win_ip.startswith("127."):
+            return win_ip
+    elif sys.platform == "darwin" and shutil.which("ipconfig"):
         for iface in ("en0", "en1"):
             out = _run_short_cmd(["ipconfig", "getifaddr", iface])
             if out and _is_valid_ipv4(out) and not out.startswith("127."):
@@ -710,6 +766,10 @@ def _discover_tailscale_ip() -> str | None:
 
     Tailscale's own program is never started for this. On a Mac it is the app itself, so every question opened the app.
     """
+    if platform.IS_WINDOWS:
+        win_ts = platform.discover_tailscale_ip()
+        if win_ts:
+            return win_ts
     if shutil.which("ifconfig"):
         out = _run_short_cmd(["ifconfig"], timeout=2.0)
         if out:
@@ -884,7 +944,10 @@ _TOTAL_MEMORY_CACHE: int | None = None
 
 
 def get_total_memory_bytes() -> int:
-    """Return total physical memory in bytes across macOS, Linux, and Windows (cached)."""
+    """Return total physical memory in bytes across macOS, Linux, and Windows (cached).
+
+    On Windows this fails closed when `GlobalMemoryStatusEx` fails, rather than assuming a size.
+    """
     global _TOTAL_MEMORY_CACHE
     if _TOTAL_MEMORY_CACHE is not None:
         return _TOTAL_MEMORY_CACHE
@@ -893,9 +956,10 @@ def get_total_memory_bytes() -> int:
         out = _run_short_cmd(["sysctl", "-n", "hw.memsize"])
         if out and out.isdigit():
             total = int(out)
-    if total is None and (win_mem := _windows_memory_status()):
-        if win_mem[0] > 0:
-            total = win_mem[0]
+    if total is None and platform.IS_WINDOWS:
+        total = platform.get_total_memory_bytes()
+        if total is None or total <= 0:
+            raise RuntimeError("Windows memory telemetry unavailable.")
     if total is None and (linux_mem := _linux_meminfo_bytes()):
         if linux_mem[0] > 0:
             total = linux_mem[0]
@@ -919,7 +983,16 @@ def is_memory_short(pressure_level: str | None) -> bool:
 
 
 def get_memory_telemetry() -> dict[str, float]:
-    """Return memory usage telemetry in GiB across macOS, Linux, and Windows."""
+    """Return memory usage telemetry in GiB across macOS, Linux, and Windows.
+
+    On Windows this fails closed on an OS error (it never makes up a size).
+    """
+    if platform.IS_WINDOWS:
+        win_mem = platform.get_memory_telemetry()
+        if win_mem is None:
+            raise RuntimeError("Windows memory telemetry unavailable.")
+        return win_mem
+
     total_bytes = get_total_memory_bytes()
     total_gb = total_bytes / float(GIB)
     used_gb = 0.0
@@ -944,7 +1017,12 @@ def get_memory_telemetry() -> dict[str, float]:
         used_gb = max(0, win_mem[0] - win_mem[1]) / float(GIB)
     elif linux_mem := _linux_meminfo_bytes():
         used_gb = max(0, linux_mem[0] - linux_mem[1]) / float(GIB)
-        swap_used_gb = linux_mem[2] / float(GIB)
+        from .on_linux import is_memory_short as is_short_on_linux
+
+        # As on the Mac, swap only counts while memory is short.
+        short = is_short_on_linux()
+        if short or short is None and linux_mem[1] < linux_mem[0] / 10:
+            swap_used_gb = linux_mem[2] / float(GIB)
 
     used_gb = min(total_gb, max(0.0, used_gb))
     available_gb = max(0.0, total_gb - used_gb)

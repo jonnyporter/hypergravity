@@ -11,6 +11,7 @@ import base64
 import inspect
 import json
 import socket
+import sys
 import time
 from collections import deque
 from collections.abc import Callable
@@ -435,7 +436,7 @@ class MacClient:
     ) -> None:
         self._keys = keys
         self._about = dict(
-            about or {"name": get_hostname(), "model": "Mac", "app": __version__}
+            about or {"name": get_hostname(), "model": "Mac" if sys.platform == "darwin" else "Computer", "app": __version__}
         )
         if endpoints is not None:
             self._endpoints = list(endpoints)

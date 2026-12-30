@@ -1,0 +1,58 @@
+/* The one confirmation of the app, from SureSheet.swift. */
+
+.sure { display: flex; flex-direction: column; gap: 18px; max-height: min(458px, calc(100vh - 86px)); font-size: 14px; line-height: 1.35; }
+.sure p { margin: 0; }
+.sure .is-bad { color: var(--hg-bad); white-space: pre-line; }
+.sure-details { display: flex; flex: 1; flex-direction: column; gap: 14px; min-height: 0; margin: -4px; padding: 4px; overflow-y: auto; }
+.sure-head { display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }
+.sure-more { min-height: 44px; }
+.sure-editor { min-width: 0; margin: 0; padding: 0; border: 0; }
+.sure-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 10px 18px; margin: 0; overflow-wrap: anywhere; }
+.sure-facts dt { color: var(--hg-muted); }
+.sure-facts dd { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin: 0; }
+.sure-name { color: var(--hg-muted); }
+.sure-changes { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; padding: 0; border: 0; background: none; color: inherit; cursor: default; }
+.sure-changes > span:first-child { text-decoration: underline; }
+.sure-check { display: flex; align-items: baseline; gap: 6px; color: var(--hg-muted); }
+.sure-check > i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.sure-check.is-passed { color: var(--hg-added); }
+.sure-check.is-failed { color: var(--hg-bad); }
+.sure-wait { display: flex; align-items: center; gap: 8px; color: var(--hg-muted); }
+.sure-spinner { box-sizing: border-box; display: block; flex: none; width: 14px; height: 14px; border: 1.5px solid var(--hg-dim); border-block-start-color: transparent; border-radius: 50%; }
+@media (prefers-reduced-motion: no-preference) {
+  .sure-spinner { animation: sure-turn 0.9s linear infinite; }
+}
+@keyframes sure-turn { to { rotate: 1turn; } }
+.sure-answers { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+
+.sure-test { margin: 0 0 6px; color: var(--hg-muted); font-family: var(--font-mono); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; white-space: pre-wrap; }
+.sure-line { display: flex; align-items: baseline; gap: 8px; padding: 7px; font-family: var(--font-mono); font-size: 13px; line-height: 1.4; }
+.sure-line code { min-width: 0; font: inherit; overflow-wrap: anywhere; white-space: pre-wrap; }
+.sure-line mark { background: color-mix(in srgb, var(--line-color) 32%, transparent); color: inherit; }
+.sure-line.is-added { --line-color: var(--hg-added); background: var(--hg-added-back); }
+.sure-line.is-removed { --line-color: var(--hg-removed); background: var(--hg-removed-back); }
+.sure-line > span { color: var(--line-color); }
+
+.sure-page { display: flex; flex-direction: column; gap: 16px; height: min(450px, calc(100vh - 74px)); font-size: 14px; line-height: 1.35; }
+.sure-page > button:first-child { align-self: flex-start; flex: none; margin-inline-start: -7px; }
+.sure-page-title { flex: none; margin: 0; font-size: 26px; font-weight: 500; line-height: 1.2; letter-spacing: -0.52px; overflow-wrap: anywhere; }
+.sure-page-list { display: flex; flex: 1; flex-direction: column; gap: 16px; min-height: 0; overflow-y: auto; }
+.sure-page-list h3 { margin: 0 0 8px; font: inherit; }
+.sure-page-list section { display: flex; flex: none; flex-direction: column; gap: 8px; }
+
+.diff-counts { display: inline-flex; flex: none; gap: 0.6em; font-family: var(--font-mono); font-size: 13px; line-height: 1.4; }
+.diff-counts .is-added { color: var(--hg-added); }
+.diff-counts .is-removed { color: var(--hg-removed); }
+.diff-file header { display: flex; align-items: baseline; gap: 12px; }
+.diff-file header > span:first-child { flex: 1; min-width: 0; overflow: hidden; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
+.diff-lines { overflow-x: auto; border-radius: 8px; background: var(--hg-code); font-family: var(--font-mono); font-size: 12px; line-height: 19px; user-select: text; }
+.diff-lines > div { width: max-content; min-width: 100%; padding: 6px 0; }
+.diff-lines > div > div { display: flex; min-height: 19px; white-space: pre; }
+.diff-lines i { flex: none; width: 38px; padding-inline-end: 8px; color: var(--hg-dim); font-style: normal; text-align: end; user-select: none; }
+.diff-lines b { flex: none; width: 14px; font-weight: 400; user-select: none; }
+.diff-lines span { padding-inline-end: 12px; }
+.diff-lines .is-added { background: var(--hg-added-back); }
+.diff-lines .is-added > b { color: var(--hg-added); }
+.diff-lines .is-removed { background: var(--hg-removed-back); }
+.diff-lines .is-removed > b { color: var(--hg-removed); }
+.diff-lines .is-place { margin-block: 4px; color: var(--hg-dim); }

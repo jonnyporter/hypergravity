@@ -14,6 +14,8 @@ def missing_targets(package):
         path = re.search(r'\bpath:\s*"([^"]+)"', options)
         base = "Tests" if kind == "testTarget" else "Sources"
         folder = package / path[1] if path else package / base / name
+        if folder.is_file():  # Git writes a link as a file with the way in it, where links need special rights.
+            folder = folder.parent / folder.read_text().strip()
         if not any(src.is_file() for src in folder.rglob("*.swift")):
             yield name
 

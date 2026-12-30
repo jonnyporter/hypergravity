@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import time
 import uuid
@@ -153,7 +154,7 @@ class ByHand:
 
     def files_in(self, folder: str) -> list[str]:
         """Those in a folder, or the file itself."""
-        return [name for name in self._files if name == folder or name.startswith(folder.rstrip("/") + "/")]
+        return [name for name in self._files if name == folder or name.startswith(folder.rstrip(os.sep) + os.sep)]
 
     def branch_of(self, name: str) -> str | None:
         file = self._files.get(name)

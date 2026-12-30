@@ -13,13 +13,14 @@ from urllib.parse import quote
 
 from .. import words as texts
 from .. import i18n
+from ..platform.names import here
 from . import words as hyg_words
 from .commands import DONE, FAILED, Desk, reviews, agent_choice
 from .mac import HygProblem
 from .screen import Screen
 from .words import MODE_NAMES, ModeChoice, count, moment, one_line, plain, span, uses_24_hour_clock, when
 
-_OLD_HELPER = "Update Hypergravity on your Mac to use this command."
+_OLD_HELPER = here("Update Hypergravity on your Mac to use this command.")
 _MIN_MORNING_HOUR = 0
 _MAX_MORNING_HOUR = 23
 _MIN_DISK_FLOOR_GB = 1.0

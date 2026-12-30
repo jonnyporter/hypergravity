@@ -30,7 +30,7 @@ def places_with(folder: Path, *values: str) -> list[str]:
         except zlib.error:
             pass
         if any(half.encode() in data for value in values for half in (value[: len(value) // 2 + 1], value[-18:])):
-            found.append(str(path.relative_to(folder)))
+            found.append(path.relative_to(folder).as_posix())
     return sorted(found)
 
 

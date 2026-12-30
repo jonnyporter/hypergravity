@@ -222,7 +222,7 @@ def test_statvfs_free_gb_uses_os_statvfs_and_walks_up(
         recorded.append(path)
         return FakeStat()
 
-    monkeypatch.setattr(night_power.os, "statvfs", fake_statvfs)
+    monkeypatch.setattr(night_power.os, "statvfs", fake_statvfs, raising=False)
     missing_child = tmp_path / "does" / "not" / "exist"
     assert statvfs_free_gb(missing_child) == 2.0
     assert recorded == [tmp_path]
@@ -230,7 +230,7 @@ def test_statvfs_free_gb_uses_os_statvfs_and_walks_up(
     def fail_statvfs(_: Path) -> Any:
         raise OSError("unavailable")
 
-    monkeypatch.setattr(night_power.os, "statvfs", fail_statvfs)
+    monkeypatch.setattr(night_power.os, "statvfs", fail_statvfs, raising=False)
     assert statvfs_free_gb(tmp_path) is None
 
 
@@ -244,7 +244,7 @@ def test_statvfs_free_gb_rejects_broken_symlink_and_unmounted_volume(
         called = True
         raise AssertionError("statvfs must not probe parent volume")
 
-    monkeypatch.setattr(night_power.os, "statvfs", spy_statvfs)
+    monkeypatch.setattr(night_power.os, "statvfs", spy_statvfs, raising=False)
 
     broken = tmp_path / "broken-project"
     broken.symlink_to(tmp_path / "missing-target")
@@ -412,6 +412,8 @@ def test_thermal_gating_and_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(night_power, "read_process_info_thermal_state", lambda: None)
     monkeypatch.setattr(night_power, "read_pmset_therm", lambda: "unexpected")
+    monkeypatch.setattr(night_power, "IS_LINUX", False)
+    monkeypatch.setattr(night_power.sys, "platform", "darwin")
     assert read_thermal_state() == "unknown"
 
     monkeypatch.setattr(night_power.sys, "platform", "linux")
@@ -607,7 +609,7 @@ def test_combined_reasons_and_default_wiring(
         checked_disk_paths.append(path)
         return FakeStat()
 
-    monkeypatch.setattr(night_power.os, "statvfs", fake_statvfs)
+    monkeypatch.setattr(night_power.os, "statvfs", fake_statvfs, raising=False)
     status = PowerProbe(now_iso=lambda: STAMP).check()
     assert checked_disk_paths == [tmp_path]
     assert status.can_start is True

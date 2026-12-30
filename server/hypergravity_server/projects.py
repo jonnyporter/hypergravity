@@ -7,6 +7,7 @@ these choices, also the ones that work in a copy of their own.
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 import unicodedata
 from collections.abc import Callable
@@ -24,6 +25,9 @@ def is_git_name(name: str) -> bool:
     plain = "".join(
         ch for ch in unicodedata.normalize("NFKC", name) if unicodedata.category(ch) != "Cf"
     )
+    if os.sep == "\\":
+        # Windows leaves out what ends a name there, and has a short name for each long one.
+        return plain.rstrip(". ").casefold() in (".git", "git~1")
     return plain.casefold() == ".git"
 
 
@@ -31,6 +35,10 @@ def normalize_rel_path(value: str) -> str:
     if "\0" in value or not value:
         raise ValueError("rel_path must not be empty or contain null bytes.")
     raw = unicodedata.normalize("NFC", value)
+    if os.sep == "\\":
+        raw = raw.replace("\\", "/")
+        if ":" in raw:
+            raise ValueError("rel_path must be relative.")
     if raw.startswith("/"):
         raise ValueError("rel_path must be relative.")
     parts = raw.split("/")

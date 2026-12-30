@@ -26,10 +26,13 @@ from .files import disk
 from .files import text as texts
 from .files.hiding import Values, looks_like_env, looks_secret, without_secrets
 from .files.net import get_global_values
-from .files.spots import Refused, _is_git, find, parts_of, plain, true_folder
+from .files.spots import Refused, _is_git, find, parts_of, plain, relative, true_folder
 from .files.where import LARGEST, bring_keys, files_with_keys
 from .git_run import GitProblem
 from .git_work import _BUILT_FROM, TOOL_FOLDERS, copies_folder
+from . import platform
+from .platform import at, is_elsewhere
+from .platform.desktop import shell_for_scripts
 from .project_config import (
     SubmoduleMode,
     action_trust_hash,
@@ -37,6 +40,7 @@ from .project_config import (
     parse_worktreeinclude,
     read_t3_config,
 )
+from .starting import own_group
 from .tools import without_secrets as without_secret_env
 
 logger = logging.getLogger(__name__)
@@ -48,8 +52,6 @@ _MAX_SPARSE_BYTES = 512 * 1024
 _MAX_INCLUDE_FILE_BYTES = 16 * 1024 * 1024
 _MAX_SCRIPT_OUTPUT_BYTES = 64 * 1024
 _SCRIPT_TIMEOUT = 300.0
-# A file that is only in the cloud. Reading it would download it.
-_IS_ELSEWHERE = 0x40000000
 _GIT_VERSION_RE = re.compile(r"\bgit version\s+(\d+)\.(\d+)", re.IGNORECASE)
 _MISSING_CMD_RES = (
     re.compile(r"\bcommand not found:\s*([^\s'\"`]+)", re.IGNORECASE),
@@ -330,7 +332,7 @@ def _copy_include_sync(
     if os.path.islink(copies_folder()) or real_copy == copies_root or not Path(real_copy).is_relative_to(copies_root):
         return [], ["Copy folder isn’t inside the copies folder."]  # words: draft
 
-    prefix = real_project.rstrip("/") + "/"
+    prefix = real_project.rstrip(os.sep) + os.sep
     copied: list[str] = []
     warnings: list[str] = []
     for rel in include_paths:
@@ -355,7 +357,7 @@ def _copy_include_sync(
         target_real = os.path.realpath(joined)
         if not target_real.startswith(prefix):
             continue
-        target_rel = os.path.relpath(target_real, real_project)
+        target_rel = relative(target_real, real_project)
         try:
             target_parts = parts_of(real_project, target_rel)
         except Refused:
@@ -370,7 +372,7 @@ def _copy_include_sync(
             src_st = os.lstat(target_real)
         except OSError:
             continue
-        if not stat.S_ISREG(src_st.st_mode) or (getattr(src_st, "st_flags", 0) & _IS_ELSEWHERE):
+        if not stat.S_ISREG(src_st.st_mode) or is_elsewhere(src_st):
             continue
         try:
             src_spot = find(real_project, "/".join(target_parts), follows=False)
@@ -390,7 +392,7 @@ def _copy_include_sync(
             continue
         try:
             disk.make(dest_spot, found.data, is_private=True)
-            os.chmod(dest_spot.full, stat.S_IMODE(src_st.st_mode) & 0o755, follow_symlinks=False)
+            at.chmod(dest_spot.full, stat.S_IMODE(src_st.st_mode) & 0o755)
             copied.append(rel)
         except (Refused, OSError):
             continue
@@ -939,7 +941,7 @@ def _open_copy_fd(copies_root: str, copy_real: str) -> int:
     rel_parts = Path(copy_real).relative_to(copies_root).parts
     if not rel_parts:
         raise OSError(errno.EINVAL, "copy path equals copies root")
-    root_fd = os.open(copies_root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    root_fd = at.open(copies_root, os.O_RDONLY | at.O_DIRECTORY | at.O_NOFOLLOW)
     try:
         return _open_dir_chain(root_fd, rel_parts)
     finally:
@@ -950,7 +952,7 @@ def _open_dir_chain(base_fd: int, parts: Sequence[str]) -> int:
     cur = os.dup(base_fd)
     try:
         for part in parts:
-            nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=cur)
+            nxt = at.open(part, os.O_RDONLY | at.O_DIRECTORY | at.O_NOFOLLOW, dir_fd=cur)
             os.close(cur)
             cur = nxt
         return cur
@@ -967,14 +969,14 @@ def _scan_dir_fd(
     total = 0
     found: list[tuple[str, int]] = []
     try:
-        names = sorted(os.listdir(dir_fd))
+        names = sorted(at.listdir(dir_fd))
     except OSError:
         return 0, []
     for name in names:
         if _is_git(name):
             continue
         try:
-            st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+            st = at.stat(name, dir_fd=dir_fd, follow_symlinks=False)
         except OSError:
             continue
         if stat.S_ISREG(st.st_mode):
@@ -984,7 +986,7 @@ def _scan_dir_fd(
             continue
         child_parts = (*rel_parts, name)
         try:
-            child_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
+            child_fd = at.open(name, os.O_RDONLY | at.O_DIRECTORY | at.O_NOFOLLOW, dir_fd=dir_fd)
         except OSError:
             continue
         try:
@@ -1006,14 +1008,14 @@ def _is_cache_candidate(parent_fd: int, child_fd: int, name: str) -> bool:
     if name in TOOL_FOLDERS:
         return True
     try:
-        tag_st = os.stat("CACHEDIR.TAG", dir_fd=child_fd, follow_symlinks=False)
+        tag_st = at.stat("CACHEDIR.TAG", dir_fd=child_fd, follow_symlinks=False)
         if stat.S_ISREG(tag_st.st_mode):
             return True
     except OSError:
         pass
     for marker in _BUILT_FROM.get(name, ()):
         try:
-            marker_st = os.stat(marker, dir_fd=parent_fd, follow_symlinks=False)
+            marker_st = at.stat(marker, dir_fd=parent_fd, follow_symlinks=False)
             if stat.S_ISREG(marker_st.st_mode):
                 return True
         except OSError:
@@ -1039,12 +1041,12 @@ def _walk_check_fd(dir_fd: int, copy_prefix: tuple[str, ...], inside_parts: tupl
     size = 0
     safe = True
     try:
-        names = os.listdir(dir_fd)
+        names = at.listdir(dir_fd)
     except OSError:
         return 0, False
     for name in names:
         try:
-            st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+            st = at.stat(name, dir_fd=dir_fd, follow_symlinks=False)
         except OSError:
             safe = False
             continue
@@ -1062,7 +1064,7 @@ def _walk_check_fd(dir_fd: int, copy_prefix: tuple[str, ...], inside_parts: tupl
             if name.lower() in project_text._SECRET_FOLDERS or looks_secret(name):
                 safe = False
             try:
-                child_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
+                child_fd = at.open(name, os.O_RDONLY | at.O_DIRECTORY | at.O_NOFOLLOW, dir_fd=dir_fd)
             except OSError:
                 safe = False
                 continue
@@ -1096,8 +1098,10 @@ def _parse_clear_target(
 ) -> tuple[str, str, list[str]] | str:
     if not raw_item or "\0" in raw_item:
         return "Invalid folder path."  # words: draft
+    if platform.IS_WINDOWS:
+        raw_item, raw_copies_str, copies_root = (one.replace("\\", "/") for one in (raw_item, raw_copies_str, copies_root))
     rel = raw_item
-    if raw_item.startswith("/"):
+    if raw_item.startswith("/") or (platform.IS_WINDOWS and ":" in raw_item):
         bases = [base.rstrip("/") + "/" for base in (copies_root, raw_copies_str)]
         matched = next((base for base in bases if raw_item.startswith(base)), None)
         if matched is None:
@@ -1145,7 +1149,7 @@ def _clear_folder_sync(
         else:
             parent_fd = os.dup(copy_fd)
         name = rel_parts[-1]
-        child_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+        child_fd = at.open(name, os.O_RDONLY | at.O_DIRECTORY | at.O_NOFOLLOW, dir_fd=parent_fd)
         if not _is_cache_candidate(parent_fd, child_fd, name):
             return 0, "Folder isn’t a recognized package or build folder."  # words: draft
         _, is_safe = _measure_candidate_fd(child_fd, tuple(rel_parts), occupied)
@@ -1154,7 +1158,7 @@ def _clear_folder_sync(
         freed, rm_ok = _rmtree_dir_fd(child_fd, tuple(rel_parts), ())
         if not rm_ok:
             return freed, "Folder couldn’t be completely cleared."  # words: draft
-        os.rmdir(name, dir_fd=parent_fd)
+        at.rmdir(name, dir_fd=parent_fd)
         return freed, None
     except OSError:
         return freed, "Folder couldn’t be cleared safely."  # words: draft
@@ -1170,7 +1174,7 @@ def _rmtree_dir_fd(dir_fd: int, copy_prefix: tuple[str, ...], inside_parts: tupl
     freed = 0
     ok = True
     try:
-        names = os.listdir(dir_fd)
+        names = at.listdir(dir_fd)
     except OSError:
         return 0, False
     for name in names:
@@ -1180,13 +1184,13 @@ def _rmtree_dir_fd(dir_fd: int, copy_prefix: tuple[str, ...], inside_parts: tupl
             ok = False
             continue
         try:
-            st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+            st = at.stat(name, dir_fd=dir_fd, follow_symlinks=False)
         except OSError:
             ok = False
             continue
         if stat.S_ISREG(st.st_mode):
             try:
-                os.unlink(name, dir_fd=dir_fd)
+                at.unlink(name, dir_fd=dir_fd)
                 freed += st.st_size
             except OSError:
                 ok = False
@@ -1195,7 +1199,7 @@ def _rmtree_dir_fd(dir_fd: int, copy_prefix: tuple[str, ...], inside_parts: tupl
                 ok = False
                 continue
             try:
-                child_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
+                child_fd = at.open(name, os.O_RDONLY | at.O_DIRECTORY | at.O_NOFOLLOW, dir_fd=dir_fd)
             except OSError:
                 ok = False
                 continue
@@ -1203,7 +1207,7 @@ def _rmtree_dir_fd(dir_fd: int, copy_prefix: tuple[str, ...], inside_parts: tupl
                 child_freed, child_ok = _rmtree_dir_fd(child_fd, copy_prefix, (*inside_parts, name))
                 freed += child_freed
                 if child_ok:
-                    os.rmdir(name, dir_fd=dir_fd)
+                    at.rmdir(name, dir_fd=dir_fd)
                 else:
                     ok = False
             except OSError:
@@ -1269,7 +1273,7 @@ def _learn_key_files(values: Values, project_root: str, paths: Sequence[str]) ->
         full = os.path.join(project_root, rel)
         try:
             real = os.path.realpath(full)
-            fd = os.open(real, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+            fd = at.open(real, os.O_RDONLY | at.O_NONBLOCK | at.O_NOFOLLOW)
         except OSError:
             continue
         try:
@@ -1277,7 +1281,7 @@ def _learn_key_files(values: Values, project_root: str, paths: Sequence[str]) ->
             if (
                 not stat.S_ISREG(st.st_mode)
                 or st.st_size > LARGEST
-                or (getattr(st, "st_flags", 0) & _IS_ELSEWHERE)
+                or is_elsewhere(st)
                 or is_config_file(fd)
             ):
                 continue
@@ -1312,15 +1316,13 @@ async def _run_shell_command(
     env["GIT_TERMINAL_PROMPT"] = "0"
     try:
         proc = await asyncio.create_subprocess_exec(
-            "/bin/sh",
-            "-c",
-            command,
+            *shell_for_scripts(command, environ=env),
             cwd=cwd,
             env=env,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            start_new_session=True,
+            **own_group(),
         )
     except OSError:
         return _CommandOutcome(-1, "", "", f"{label} couldn’t start")  # words: draft

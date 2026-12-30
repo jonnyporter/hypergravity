@@ -28,16 +28,10 @@ import re
 import select
 import signal
 import struct
+import subprocess
+import sys
 import textwrap
-
-try:
-    import fcntl
-    import pty
-    import termios
-except ImportError:  # pragma: no cover - Windows
-    fcntl = None  # type: ignore[assignment]
-    pty = None  # type: ignore[assignment]
-    termios = None  # type: ignore[assignment]
+import time
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -47,13 +41,24 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel
 
-from .. import words
+from .. import platform, words
 from ..lifecycle import CommandRegistry
+from ..platform import desktop
+from ..starting import startable, system_reason
+
+if not platform.IS_WINDOWS:
+    import fcntl
+    import pty
+    import termios
+else:
+    fcntl = None  # type: ignore[assignment]
+    pty = None  # type: ignore[assignment]
+    termios = None  # type: ignore[assignment]
 from .acp import start_acp
 from .adapters import ADAPTERS
 from .codex import start_codex
 from .process import AgentProblem, RpcError, RpcPeer, run
-from .programs import opener
+from .programs import has_agents_override, opener
 
 # Where the person is who signs in.
 Where = Literal["mac", "phone"]
@@ -79,6 +84,7 @@ class Install(BaseModel):
     """The maker's own way to get a program."""
 
     page: str
+    # Empty where there is only the page.
     command: str
 
 
@@ -91,9 +97,9 @@ APP_PAGES = {
     "Gemini": "https://gemini.google/mac/",
 }
 INSTALL = {
-    spec.id: Install(page=spec.install_page, command=spec.install_command)
+    spec.id: Install(page=spec.install_page, command=spec.install_command or "")
     for spec in ADAPTERS.values()
-    if spec.install_page and spec.install_command
+    if spec.install_page
 }
 # What the person types after the name of the program.
 SIGN_IN = {spec.id: spec.sign_in for spec in ADAPTERS.values() if spec.sign_in}
@@ -132,7 +138,9 @@ async def nothing(_: str, __: dict[str, Any]) -> Any:
 async def _open(page: str, env: dict[str, str]) -> bool:
     """Shows a page in the browser of this Mac."""
     if (program := opener()) is None:
-        return False
+        if sys.platform == "darwin" or has_agents_override():
+            return False
+        return await asyncio.to_thread(desktop.open_page, page)
     try:
         return (await run([program, page], env))[0] == 0
     except OSError:  # It took too long, too.
@@ -222,6 +230,9 @@ async def _let_go(peer: RpcPeer, login: str | None = None) -> None:
 
 async def _as_typed(argv: list[str], env: dict[str, str], hears: Callable[[str], None]) -> int:
     """Runs a program in a terminal that nobody sees, tells what it says, and gives the number it ends with."""
+    if platform.IS_WINDOWS:
+        return await _in_a_console(startable(argv, env.get("PATH", "")), env, hears)
+    assert pty is not None and fcntl is not None and termios is not None
     ours, theirs = pty.openpty()
     # So wide that an address stays in one line.
     fcntl.ioctl(theirs, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 4000, 0, 0))
@@ -248,7 +259,7 @@ async def _as_typed(argv: list[str], env: dict[str, str], hears: Callable[[str],
         )  # fmt: skip
     except OSError as exc:
         os.close(ours)
-        raise AgentProblem(f"{argv[0]} couldn’t start: {exc.strerror}.") from exc
+        raise AgentProblem(f"{argv[0]} couldn’t start: {system_reason(exc)}.") from exc
     finally:
         os.close(theirs)
     listening = loop.run_in_executor(None, listen)
@@ -262,6 +273,55 @@ async def _as_typed(argv: list[str], env: dict[str, str], hears: Callable[[str],
         ended = True
         await asyncio.shield(asyncio.gather(process.wait(), listening, return_exceptions=True))
         os.close(ours)
+
+
+# A title for the window, and where the next words go on the screen.
+_TITLE = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+_NEXT_LINE = re.compile(r"\x1b\[\d*(?:;\d*)?H")
+_NOT_WHOLE = re.compile(r"\x1b(?:\[[0-9;?]*|\][^\x07\x1b]*)?$")
+
+
+async def _in_a_console(argv: list[str], env: dict[str, str], hears: Callable[[str], None]) -> int:
+    """The same on Windows, where a terminal is a console that belongs to a program."""
+    import winpty
+    from winpty.enums import Backend
+
+    about = {**env, "TERM": "xterm-256color"}
+    console = winpty.PTY(4000, 50, backend=Backend.ConPTY)
+    try:
+        console.spawn(
+            argv[0], cmdline=subprocess.list2cmdline(argv[1:]), cwd=str(Path.home()),
+            env="\0".join(f"{key}={value}" for key, value in sorted(about.items())) + "\0",
+        )  # fmt: skip
+    except Exception as exc:  # It has an error of its own, which is no OSError.
+        raise AgentProblem(f"{argv[0]} couldn’t start: {str(exc).rstrip('.')}.") from exc
+    pid, loop, ended = int(console.pid or 0), asyncio.get_running_loop(), False
+
+    def listen() -> int:
+        kept = ""
+        while not ended:
+            if piece := console.read(blocking=False):
+                kept = _NEXT_LINE.sub("\n", _TITLE.sub("", kept + piece))
+                rest = _NOT_WHOLE.search(kept)
+                at = rest.start() if rest else len(kept)
+                loop.call_soon_threadsafe(hears, kept[:at])
+                kept = kept[at:]
+            elif not console.isalive():
+                break
+            else:
+                time.sleep(0.03)
+        return console.get_exitstatus() or 0
+
+    listening = asyncio.ensure_future(asyncio.to_thread(listen))
+    try:
+        await asyncio.to_thread(CommandRegistry.shared().started, pid)
+        return await asyncio.shield(listening)
+    finally:
+        if not listening.done():
+            await asyncio.to_thread(platform.kill_process_tree, pid)
+        ended = True
+        await asyncio.shield(asyncio.gather(listening, return_exceptions=True))
+        await asyncio.to_thread(CommandRegistry.shared().finished, pid)
 
 
 async def _with_claude(program: str, env: dict[str, str], on: Where, show: Show) -> None:

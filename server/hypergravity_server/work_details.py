@@ -507,7 +507,7 @@ def stake_of(
 
 def _is_inside(path: str, folder: str) -> bool:
     whole = os.path.realpath(os.path.join(folder, path))
-    return whole.startswith(os.path.realpath(folder) + "/")
+    return whole.startswith(os.path.realpath(folder) + os.sep)
 
 
 def _safe_executable(token: str) -> str | None:
@@ -821,7 +821,7 @@ def command_at_stake(command: str, folder: str) -> bool:
             if len(part) != 2 or not root_real or part[1].startswith("-"):
                 return True
             target = os.path.realpath(os.path.join(cwd, os.path.expanduser(part[1])))
-            if target != root_real and not target.startswith(root_real + "/"):
+            if target != root_real and not target.startswith(root_real + os.sep):
                 return True
             cwd = target
             continue

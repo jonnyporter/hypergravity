@@ -7,7 +7,7 @@ from typing import Literal
 
 from ..lmstudio import is_abliterated
 from ..models import ContextMemory, ModelHelper, ModelInfo, ModelState
-from . import fit, helpers, words
+from . import fit, helpers, perigee_hip, words
 from .find import Found, hub_repo
 from .library import Entry
 from .process import Helper
@@ -27,16 +27,29 @@ def describe(
     """`engine` is what runs it, or nothing where nothing can. `helper` is there for it, and `helps`
     says whether it does, where that is known because the model is loaded."""
     found = entry.found
-    length = fit.longest(found, room) if engine else 0
-    can_help = helper if engine in ("llama", "mlx") else None
+    can_help = helper if engine in ("llama", "mlx", "perigee_hip") else None
     active_helper = can_help if helper_enabled else None
-    longest = fit.length_with_helper(found, active_helper.found, 0, room) if active_helper else 0
+    perigee = engine == "perigee_hip"
+    if perigee:
+        length = perigee_hip.automatic_length(found, None, room)
+        longest = (perigee_hip.automatic_length(found, active_helper.found, room)
+                   if active_helper and active_helper.found else 0)
+    else:
+        length = fit.longest(found, room) if engine else 0
+        longest = fit.length_with_helper(found, active_helper.found, 0, room) if active_helper else 0
     uses_helper = bool(can_help) and (
         helps if helps is not None else (bool(longest) if helper_enabled else False)
     )
-    counted = fit.together(found, can_help.found) if can_help and uses_helper else found
+    draft = can_help.found if can_help and uses_helper else None
     context_auto = longest or length
-    fits = fit.fits(found, context_auto or fit.LEAST, room) if engine else "yes"
+    capacity = context_auto or fit.LEAST
+    host = perigee and perigee_hip.use_host_fallback(found, draft, capacity, room)
+    target = perigee_hip.planning_model(found, capacity, host_embeddings=host) if perigee else found
+    counted = target
+    if uses_helper:
+        planned = perigee_hip.planning_helper(draft, capacity, host_embeddings=host) if perigee else draft
+        counted = fit.together(target, planned)
+    fits = fit.fits(target, capacity, room) if engine else "yes"
     state: ModelState = _STATES.get(entry.why, "unsupported") if not engine else "ready"
     line = entry.line
     if loaded:
@@ -44,6 +57,10 @@ def describe(
     elif state == "ready":
         state = "too_large" if fits == "no" else "ready"
         line = {"no": words.TOO_LARGE, "tight": words.READY_TIGHT, "yes": words.READY}[fits]
+    possible = 0
+    if engine and fits != "no":
+        possible = (perigee_hip.possible_context(found, draft, room, host_embeddings=host) if perigee
+                    else fit.most_possible(counted, room))
     notes = [words.READS_IMAGES] if found.sees_pictures else []
     notes += [] if found.uses_tools or not engine else [words.NO_TOOLS]
     notes += [words.from_app(name) for name in found.owners]
@@ -65,10 +82,13 @@ def describe(
         uses_tools=found.uses_tools,
         thinks=found.thinks,
         efforts=list(found.efforts),
-        context_max=found.context or None,
+        context_max=perigee_hip.context_limit(found) if perigee else found.context or None,
         context_auto=context_auto or None,
-        context_possible=(fit.most_possible(counted, room) or None) if engine and fits != "no" else None,
-        context_memory=_context_memory(counted) if engine else [],
+        context_possible=possible or None,
+        context_memory=(
+            _context_memory(counted, perigee=found if perigee else None, draft=draft, host_embeddings=host)
+            if engine else []
+        ),
         memory_bytes=fit.needed(counted, context_auto or fit.LEAST),
         fit=fits,
         folder=str(Path(found.path).parent),
@@ -76,17 +96,31 @@ def describe(
         publisher=found.publisher or None,
         repo=_repo_of(found) if state == "incomplete" else None,
         helper=_helper(found, can_help, uses_helper, helper_enabled)
-        if engine in ("llama", "mlx") else None,
+        if engine in ("llama", "mlx", "perigee_hip") else None,
     )
 
 
-def _context_memory(found: Found) -> list[ContextMemory]:
-    limit = found.context or fit.MOST
+def _context_memory(
+    found: Found, *, perigee: Found | None = None, draft: Found | None = None, host_embeddings: bool = False,
+) -> list[ContextMemory]:
+    limit = perigee_hip.context_limit(perigee) if perigee else found.context or fit.MOST
     tokens, points = fit.LEAST, []
     while tokens < limit:
         points.append(tokens)
         tokens *= 2
     points.append(limit)
+    if perigee:
+        # A slider interpolates between rows. Bound both sides of a change
+        # in cache precision or embedding placement with adjacent points.
+        points = sorted(set(points) | {t + 1 for t in (perigee_hip.KV_Q8_AFTER, 262144, 524288) if t < limit})
+        if host_embeddings:
+            points = sorted(set(points) | {t for t in (perigee_hip.MAX_CONTEXT, perigee_hip.MAX_CONTEXT+1) if t <= limit})
+        return [
+            ContextMemory(tokens=t, bytes=fit.needed(perigee_hip.with_helper_at(
+                perigee, draft, t, host_embeddings=host_embeddings and t <= perigee_hip.MAX_CONTEXT,
+            ), t))
+            for t in points
+        ]
     return [ContextMemory(tokens=t, bytes=fit.needed(found, t)) for t in points]
 
 

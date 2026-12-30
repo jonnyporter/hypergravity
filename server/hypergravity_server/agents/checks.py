@@ -22,13 +22,14 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, PrivateAttr
 
-from .. import words
+from .. import platform, words
 from ..efforts import is_effort, ordered
 from ..lifecycle import CommandRegistry
 from .acp import NEEDS_SIGN_IN, option_descriptions, option_values, options_map, start_acp
 from .adapters import ADAPTERS
 from .codex import start_codex, usage_of
 from .process import AgentProblem, RpcError, run
+from ..starting import own_group, startable, system_reason
 from .programs import ACCOUNT_ENV_VARS, MAKER_ENV_PREFIXES, Place, env_prefix, typed
 from .setup import (
     APP_PAGES,
@@ -242,25 +243,47 @@ async def _run_in_dir(
 ) -> tuple[int, str, str]:
     """Run a short probe command in `cwd` so unrecognized flags cannot touch the helper folder."""
     process = await asyncio.create_subprocess_exec(
-        *argv,
+        *startable(argv, env.get("PATH", "")),
         cwd=cwd,
         env=env,
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
-        start_new_session=True,
+        **own_group(),
     )
     try:
         out, err = await asyncio.wait_for(process.communicate(), limit)
     except BaseException:
-        _signal_group(process.pid, signal.SIGKILL)
+        _signal_group(process.pid, platform.SIGKILL)
         await process.wait()
         raise
     return process.returncode or 0, *(text.decode("utf-8", "replace").strip() for text in (out, err))
 
 
+# Windows shows the maker of a file as the owner of the certificate, with quotes around a name that has a comma.
+_IS_ANTHROPIC = re.compile(r'(?:^|, )O="Anthropic, PBC"(?:,|$)')
+_ASKS_WINDOWS = (
+    "$found = Get-AuthenticodeSignature -LiteralPath $env:HYPERGRAVITY_LOOKS_AT; "
+    "[string]$found.Status; $found.SignerCertificate.Subject"
+)
+
+
+async def _signed_for_windows(program: str, env: dict[str, str]) -> bool:
+    root = os.environ.get("SystemRoot", r"C:\Windows")
+    # The folders of a newer PowerShell would keep this one from finding its own parts.
+    asked = {key: value for key, value in env.items() if key.upper() != "PSMODULEPATH"}
+    code, said, _ = await run(
+        [rf"{root}\System32\WindowsPowerShell\v1.0\powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", _ASKS_WINDOWS],
+        {**asked, "HYPERGRAVITY_LOOKS_AT": program}, limit=20,
+    )  # fmt: skip
+    status, _, subject = said.partition("\n")
+    return code == 0 and status.strip() == "Valid" and _IS_ANTHROPIC.search(subject.strip()) is not None
+
+
 async def _signed_by_anthropic(program: str, env: dict[str, str]) -> bool:
     """Check the downloaded Mac executable before asking it anything, even its version."""
+    if platform.IS_WINDOWS:
+        return await _signed_for_windows(program, env)
     requirement = (
         'anchor apple generic and identifier "com.anthropic.claude-code" '
         'and certificate leaf[subject.OU] = "Q6L2SF6YDW"'
@@ -393,7 +416,7 @@ async def check(
     except TimeoutError:
         info.state, info.detail = "problem", words.does_not_answer(info.name)
     except OSError as exc:
-        info.state, info.detail = "problem", words.does_not_start(info.name, exc.strerror)
+        info.state, info.detail = "problem", words.does_not_start(info.name, system_reason(exc))
     except (AgentProblem, RpcError) as exc:
         info.state, info.detail = "problem", words.does_not_answer(info.name)
         if isinstance(exc, AgentProblem):
@@ -457,7 +480,7 @@ def _too_old(info: AgentInfo, place: Place) -> None:
             install = INSTALL.get(spec_id)
             info.command = (
                 typed(place, "update")
-                if updates_itself or install is None
+                if updates_itself or install is None or not install.command
                 else install.command
             )
         info.detail = words.too_old(info.name, info.version or "", info.command)
@@ -503,11 +526,8 @@ def _always_a_model(info: AgentInfo) -> None:
         info.notes.append(words.TELLS_NO_MODELS)
 
 
-def _signal_group(pid: int, sig: signal.Signals) -> None:
-    try:
-        os.killpg(pid, sig)
-    except (ProcessLookupError, PermissionError, OSError):
-        pass
+def _signal_group(pid: int, sig: int) -> None:
+    platform.signal_process_group(pid, sig, force=(sig == platform.SIGKILL))
 
 
 async def _end_claude_probe(process: asyncio.subprocess.Process, *, gently: bool) -> None:
@@ -524,13 +544,13 @@ async def _end_claude_probe(process: asyncio.subprocess.Process, *, gently: bool
                 with suppress(TimeoutError):
                     await asyncio.wait_for(process.wait(), 0.3)
         if process.returncode is None:
-            _signal_group(process.pid, signal.SIGKILL)
+            _signal_group(process.pid, platform.SIGKILL)
             await process.wait()
         else:
             # Anything it started may still run.
             _signal_group(process.pid, signal.SIGTERM)
     except BaseException:
-        _signal_group(process.pid, signal.SIGKILL)
+        _signal_group(process.pid, platform.SIGKILL)
         if process.returncode is None:
             wait = asyncio.ensure_future(process.wait())
             with suppress(BaseException):
@@ -648,14 +668,14 @@ async def _ask_claude(program: str, env: dict[str, str], question: bytes) -> dic
         try:
             async with asyncio.timeout(_CLAUDE_MODELS_TIMEOUT):
                 process = await asyncio.create_subprocess_exec(
-                    *argv,
+                    *startable(argv, env.get("PATH", "")),
                     cwd=folder,
                     env=env,
                     stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.DEVNULL,
                     limit=64 * 1024 * 1024,
-                    start_new_session=True,
+                    **own_group(),
                 )
                 # So that the next helper can end it if this one crashes.
                 register = asyncio.create_task(

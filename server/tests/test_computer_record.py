@@ -6,12 +6,13 @@ import asyncio
 import json
 import os
 import shutil
-import stat
 import time
 from pathlib import Path
 from typing import Any
 
 import pytest
+
+from support.rights import is_private, open_to_others
 
 from hypergravity_server import tools
 from hypergravity_server.computer import scripts, words
@@ -23,14 +24,11 @@ from hypergravity_server.computer.work_list import WorkList
 MAIL, NUMBERS = "com.apple.mail", "com.apple.Numbers"
 
 
-def only_for_the_person(path: Path) -> bool:
-    return stat.S_IMODE(path.stat().st_mode) & 0o077 == 0
-
-
 # ---------------------------------------------------------------- what is allowed
 
 
 def test_a_yes_holds_as_long_as_the_person_said(tmp_path: Path) -> None:
+    open_to_others(tmp_path)
     file = tmp_path / "computer" / "allowed.json"
     allowed = Allowed(file)
     allowed.allow("a", "/work", MAIL, "Mail", "run")
@@ -45,7 +43,7 @@ def test_a_yes_holds_as_long_as_the_person_said(tmp_path: Path) -> None:
     assert allowed.until("a", "/work", MAIL) is None and allowed.until("a", "/work", NUMBERS) == "session"
     # The helper starts again. What was only for one message is not even in the file.
     allowed.allow("a", "/work", MAIL, "Mail", "run")
-    assert "mail" not in file.read_text() and only_for_the_person(file) and only_for_the_person(file.parent)
+    assert "mail" not in file.read_text() and is_private(file) and is_private(file.parent)
     again = Allowed(file)
     assert [again.until("a", "/work", app) for app in (MAIL, NUMBERS.upper(), "com.apple.Notes")] == [None, "session", "project"]
     assert not list(file.parent.glob(".allowed-*"))
@@ -162,13 +160,14 @@ def step(**more: Any) -> dict[str, Any]:
 
 
 def test_steps_are_counted_and_kept(tmp_path: Path) -> None:
+    open_to_others(tmp_path)
     record = Record(tmp_path / "a")
     assert record.count == 0 and record.steps() == []
     assert [record.add(step())["n"] for _ in range(3)] == [1, 2, 3]
     again = Record(tmp_path / "a")
     assert again.count == 3 and again.add(step(do="write"))["n"] == 4
     assert [one["n"] for one in again.steps()] == [1, 2, 3, 4] and [one["n"] for one in again.steps(2)] == [3, 4]
-    assert only_for_the_person(tmp_path / "a" / "steps.jsonl") and only_for_the_person(tmp_path / "a")
+    assert is_private(tmp_path / "a" / "steps.jsonl") and is_private(tmp_path / "a")
 
 
 def test_a_line_that_was_cut_off_does_no_harm(tmp_path: Path) -> None:
@@ -182,12 +181,16 @@ def test_a_line_that_was_cut_off_does_no_harm(tmp_path: Path) -> None:
 
 
 def test_the_same_look_is_one_file(tmp_path: Path) -> None:
+    open_to_others(tmp_path)
     record = Record(tmp_path / "a")
     assert record.keep_look({"title": "One"}) == record.keep_look({"title": "One"}) == "looks/1.json"
     assert record.keep_look({"title": "Two"}) == "looks/2.json"
     assert Record(tmp_path / "a").keep_look({"title": "Two"}) == "looks/3.json"
     kept = record.file("looks/2.json")
-    assert kept is not None and json.loads(kept.read_text()) == {"title": "Two"} and only_for_the_person(kept)
+    assert kept is not None and json.loads(kept.read_text()) == {"title": "Two"} and is_private(kept)
+    # The look came first here, so it made the folder of the steps as well.
+    record.add(step())
+    assert is_private(tmp_path / "a" / "steps.jsonl")
 
 
 def test_only_names_of_the_record_lead_to_a_file(tmp_path: Path) -> None:
@@ -230,6 +233,7 @@ def test_pictures_and_looks_go_after_a_week(tmp_path: Path) -> None:
 
 
 def test_the_helper_counts(tmp_path: Path) -> None:
+    open_to_others(tmp_path)
     file = tmp_path / "a" / "work_list.json"
     work = WorkList(file)
     assert work.in_words() == "" and "Give all items first" in work.told()
@@ -251,7 +255,7 @@ def test_the_helper_counts(tmp_path: Path) -> None:
     }
     again.set(4, "done")
     assert again.set(5, "done") == "3 of 5 done, 1 skipped, 1 did not work. Nothing is left."
-    assert only_for_the_person(file)
+    assert is_private(file)
 
 
 def test_a_new_list_keeps_what_was_done(tmp_path: Path) -> None:
@@ -399,6 +403,7 @@ async def test_a_script_cannot_leave_its_box(tmp_path: Path, monkeypatch: pytest
     assert not is_done and not made.exists()
 
 
+@needs_mac
 async def test_script_subprocess_limits(monkeypatch: pytest.MonkeyPatch) -> None:
     start = asyncio.create_subprocess_exec
     programs = iter([("/bin/cat",), ("/bin/sh", "-c", "echo '1:2: execution error: Bad row' >&2; exit 1"), ("/bin/sleep", "30")])

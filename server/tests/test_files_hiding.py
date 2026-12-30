@@ -6,9 +6,11 @@ import json
 import os
 import random
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+from support.rights import has_rights
 from office import git, make_repo
 
 from hypergravity_server import git_work, tools
@@ -288,12 +290,13 @@ def test_a_change_never_goes_over_somebody_else(repo: Path) -> None:
     assert (repo / "a.txt").read_text() == "line 1\nand a line by hand\n"
     os.chmod(repo / "a.txt", 0o640)
     tools.edit_file(repo, "a.txt", "line 1\n", "one\n")
-    assert (repo / "a.txt").stat().st_mode & 0o777 == 0o640
+    assert has_rights(repo / "a.txt", 0o640)
     tools.write_file(repo, "new/deep.txt", "x")
-    assert (repo / "new/deep.txt").stat().st_mode & 0o777 == 0o644
-    os.mkfifo(repo / "pipe")
-    with pytest.raises(tools.WorkspaceSecurityError):
-        tools.read_file(repo, "pipe")
+    assert has_rights(repo / "new/deep.txt", 0o644)
+    if sys.platform != "win32":  # There pipes have no place among files.
+        os.mkfifo(repo / "pipe")
+        with pytest.raises(tools.WorkspaceSecurityError):
+            tools.read_file(repo, "pipe")
 
 
 # Git

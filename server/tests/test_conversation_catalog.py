@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -105,7 +106,8 @@ def render(history: list[ChatMessage], mode: str = "agent", room: int = 32768) -
 
 
 def test_beginning_and_catalog_tags_match_contract() -> None:
-    assert BEGINNING == EXPECTED_BEGINNING
+    system = {"darwin": "macOS", "win32": "Windows"}.get(sys.platform, "Linux")
+    assert BEGINNING == EXPECTED_BEGINNING.replace("macOS", system)
     assert CATALOG_BEGIN == "<catalog>"
     assert CATALOG_END == "</catalog>"
 

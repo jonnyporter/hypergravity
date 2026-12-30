@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import hashlib
 import os
-import stat
 import subprocess
+import sys
 import time
 from pathlib import Path
 
 import pytest
 
+from support.rights import has_rights
+from hypergravity_server.agents import keychain
 from hypergravity_server.files import keeping
 from hypergravity_server.files.keeping import Keeping
 
@@ -30,8 +32,8 @@ def test_it_comes_back_and_nobody_else_can_read_it(tmp_path: Path) -> None:
     hashes = [make(data).hexdigest().encode() for data in FILES.values() for make in (hashlib.sha256, hashlib.sha1)]
     for secret in (b"MARKED", b"STRIPE_KEY", b".env", b"/p/", KEY, KEY.hex().encode(), *hashes):
         assert secret not in everything
-    assert {stat.S_IMODE(file.stat().st_mode) for file in files} == {0o600}
-    assert stat.S_IMODE((tmp_path / "kept").stat().st_mode) == 0o700
+    assert all(has_rights(file, 0o600) for file in files)
+    assert has_rights(tmp_path / "kept", 0o700)
 
 
 def test_the_same_twice_looks_different(tmp_path: Path) -> None:
@@ -79,9 +81,36 @@ def test_a_test_never_comes_near_the_keychain(monkeypatch: pytest.MonkeyPatch) -
         raise AssertionError("No program may be started")
 
     monkeypatch.setattr(subprocess, "Popen", never)
-    monkeypatch.setattr(os, "posix_spawn", never)
+    monkeypatch.setattr(os, "posix_spawn", never, raising=False)
     monkeypatch.setenv("HYPERGRAVITY_DB", "/nowhere/test.db")
     monkeypatch.setenv("HYPERGRAVITY_KEEP_KEY", KEY.hex())
     assert keeping.key_of_this_mac() == KEY
     monkeypatch.delenv("HYPERGRAVITY_KEEP_KEY")
     assert keeping.key_of_this_mac() is None  # A helper with a folder of its own and no key keeps nothing.
+
+
+def test_a_linux_computer_keeps_the_key_in_its_keyring(monkeypatch: pytest.MonkeyPatch) -> None:
+    kept: dict[tuple[str, str], str] = {}
+
+    class Keyring:
+        def get(self, service: str, account: str) -> str | None:
+            return kept.get((service, account))
+
+        def set(self, service: str, account: str, secret: str) -> None:
+            kept[service, account] = secret
+
+    class Locked(Keyring):
+        def get(self, service: str, account: str) -> str | None:
+            raise keychain.KeychainError("locked")
+
+    for name in ("HYPERGRAVITY_DB", "HYPERGRAVITY_CONFIG", "HYPERGRAVITY_KEEP_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(keeping.platform, "IS_WINDOWS", False)
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(keychain, "_keyring", Keyring())
+    assert keeping.key_of_this_mac(create=False) is None and not kept
+    key = keeping.key_of_this_mac()
+    assert key and len(key) == 32
+    assert keeping.key_of_this_mac(create=False) == key
+    monkeypatch.setattr(keychain, "_keyring", Locked())
+    assert keeping.key_of_this_mac() is None

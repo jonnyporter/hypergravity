@@ -15,11 +15,13 @@ import logging
 import os
 import re
 import select
+import shutil
 import signal
 import stat
 import struct
 import sys
 import threading
+import time
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,13 +30,30 @@ from urllib.parse import unquote
 
 from starlette.types import ASGIApp, Message, Scope
 
-from .. import __version__, words
+from .. import __version__, platform, words
 from ..files.hiding import looks_secret
 from ..lifecycle import CommandRegistry
+from ..starting import find_program, newest_path, own_group, startable, system_reason
 
 logger = logging.getLogger(__name__)
 
-SSH_BINARY = "/usr/bin/ssh"
+
+
+def _ssh_program() -> str:
+    """The one of the system, which knows the keys that the person has unlocked. Windows can be without it, and Git brings one."""
+    if platform.IS_WINDOWS:
+        own = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "OpenSSH", "ssh.exe")
+        if os.path.isfile(own):
+            return own
+        git = find_program("git", newest_path())
+        beside = [os.path.join(folder, "usr", "bin", "ssh.exe") for folder in Path(git).parents[1:3]] if git else []
+        return next((one for one in beside if os.path.isfile(one)), own)
+    if sys.platform == "linux" and not os.path.exists("/usr/bin/ssh"):
+        return shutil.which("ssh") or "/usr/bin/ssh"
+    return "/usr/bin/ssh"
+
+
+SSH_BINARY = _ssh_program()
 STRICT_SSH_OPTIONS: tuple[str, ...] = (
     "-o", "BatchMode=yes",
     "-o", "StrictHostKeyChecking=yes",
@@ -62,6 +81,17 @@ _ALLOWED_SSH_ENV = (
     "LC_ALL",
     "LC_CTYPE",
     "TMPDIR",
+    # Windows. Without the first, ssh cannot open a connection there.
+    "SystemRoot",
+    "SystemDrive",
+    "ProgramData",
+    "USERPROFILE",
+    "USERNAME",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "LOCALAPPDATA",
+    "TEMP",
+    "TMP",
 )
 
 _SAFE_HOST_RE = re.compile(
@@ -128,7 +158,7 @@ def ssh_env(base: dict[str, str] | None = None) -> dict[str, str]:
     """Keep SSH essentials such as `SSH_AUTH_SOCK` while dropping app and `.env` secrets."""
     source = os.environ if base is None else base
     env = {key: source[key] for key in _ALLOWED_SSH_ENV if key in source}
-    env.setdefault("PATH", "/usr/bin:/bin")
+    env.setdefault("PATH", "/usr/bin:/bin" if not platform.IS_WINDOWS else os.path.dirname(SSH_BINARY))
     return env
 
 
@@ -289,11 +319,8 @@ def _finish_registered(task: asyncio.Task[None], pid: int) -> None:
     CommandRegistry.shared().finished(pid)
 
 
-def _kill_group(pid: int, sig: signal.Signals) -> None:
-    try:
-        os.killpg(pid, sig)
-    except (ProcessLookupError, PermissionError, OSError):
-        pass
+def _kill_group(pid: int, sig: int) -> None:
+    platform.signal_process_group(pid, sig, force=(sig == platform.SIGKILL))
 
 
 async def run_ssh(
@@ -308,16 +335,16 @@ async def run_ssh(
     argv = build_ssh_argv(host, remote_command, ssh_binary=ssh_binary)
     try:
         process = await asyncio.create_subprocess_exec(
-            *argv,
+            *startable(argv, ssh_env()["PATH"]),
             env=ssh_env(),
             stdin=asyncio.subprocess.PIPE if stdin_data is not None else asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            start_new_session=True,
+            **own_group(),
         )
     except OSError as exc:
         raise SshError(
-            f"Couldn’t start SSH: {exc.strerror}.",  # words: draft
+            f"Couldn’t start SSH: {system_reason(exc)}.",  # words: draft
             kind="command_failed",
         ) from exc
     register: asyncio.Task[None] | None = None
@@ -329,14 +356,14 @@ async def run_ssh(
         await asyncio.shield(register)
         stdout, stderr = await asyncio.wait_for(process.communicate(stdin_data), timeout=timeout)
     except TimeoutError as exc:
-        _kill_group(process.pid, signal.SIGKILL)
+        _kill_group(process.pid, platform.SIGKILL)
         await process.wait()
         raise SshError(
             f"SSH to {host} timed out.",  # words: draft
             kind="timeout",
         ) from exc
     except BaseException:
-        _kill_group(process.pid, signal.SIGKILL)
+        _kill_group(process.pid, platform.SIGKILL)
         if process.returncode is None:
             with suppress(BaseException):
                 await asyncio.shield(process.wait())
@@ -407,6 +434,22 @@ def _selectable_fd(stream: BinaryIO) -> int | None:
         return None
 
 
+def _has_words(fd: int) -> bool:
+    """Whether a read would answer at once, the end included. Windows waits only for sockets, so there it looks into the pipe."""
+    if not platform.IS_WINDOWS:
+        return bool(select.select([fd], [], [], 0.1)[0])
+    import _winapi
+    import msvcrt
+
+    try:
+        if _winapi.PeekNamedPipe(msvcrt.get_osfhandle(fd), 0)[0]:
+            return True
+    except OSError:
+        return True
+    time.sleep(0.01)
+    return False
+
+
 def _read_exact_stop(
     stream: BinaryIO,
     count: int,
@@ -421,7 +464,7 @@ def _read_exact_stop(
         if stop_event.is_set():
             return None
         try:
-            readable, _, _ = select.select([fd], [], [], 0.1)
+            readable = _has_words(fd)
         except InterruptedError:
             continue
         except (OSError, ValueError):
@@ -738,16 +781,16 @@ class SshStdioClient:
         )
         try:
             process = await asyncio.create_subprocess_exec(
-                *argv,
+                *startable(argv, ssh_env()["PATH"]),
                 env=ssh_env(),
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
-                start_new_session=True,
+                **own_group(),
             )
         except OSError as exc:
             raise SshError(
-                f"Couldn’t start SSH: {exc.strerror}.",  # words: draft
+                f"Couldn’t start SSH: {system_reason(exc)}.",  # words: draft
                 kind="command_failed",
             ) from exc
         self._process = process
@@ -831,7 +874,7 @@ class SshStdioClient:
                 if not process.stdin.is_closing():
                     with suppress(OSError):
                         process.stdin.close()
-                _kill_group(process.pid, signal.SIGKILL)
+                _kill_group(process.pid, platform.SIGKILL)
                 raise
 
     async def call(self, message: dict[str, Any], *, timeout: float = 30.0) -> dict[str, Any]:
@@ -904,7 +947,7 @@ class SshStdioClient:
             with suppress(OSError):
                 process.stdin.close()
         try:
-            for sig in (None, signal.SIGTERM, signal.SIGKILL):
+            for sig in (None, signal.SIGTERM, platform.SIGKILL):
                 if sig is not None:
                     _kill_group(process.pid, sig)
                 try:
@@ -914,7 +957,7 @@ class SshStdioClient:
                     continue
         finally:
             if process.returncode is None:
-                _kill_group(process.pid, signal.SIGKILL)
+                _kill_group(process.pid, platform.SIGKILL)
             register, self._register_task = self._register_task, None
             if register is not None:
                 if register.done():

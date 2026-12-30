@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import base64
-import errno
 import json
 import os
 import re
@@ -16,13 +15,10 @@ import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-try:
-    import fcntl
-except ImportError:  # pragma: no cover - Windows
-    fcntl = None  # type: ignore[assignment]
-
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+from .. import platform
 
 _VERSION = b"\x01"
 _KEY_BYTES = 32
@@ -39,8 +35,6 @@ _ACCOUNT = "kept-files"
 _NOT_FOUND = 44
 _SECURITY_TIMEOUT = 10.0
 _KEYCHAIN_LOCK = threading.Lock()
-_USE_DIR_FD = os.name != "nt" and hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW")
-_O_BINARY = getattr(os, "O_BINARY", 0)
 
 
 def key_of_this_mac(*, create: bool = True) -> bytes | None:
@@ -50,6 +44,27 @@ def key_of_this_mac(*, create: bool = True) -> bytes | None:
         return _parse_key(given)
     if os.environ.get("HYPERGRAVITY_DB") or os.environ.get("HYPERGRAVITY_CONFIG"):
         return None
+    if platform.IS_WINDOWS or sys.platform != "darwin":
+        from ..agents.keychain import KeychainError, _keyring
+
+        problems = (platform.DpapiError, KeychainError, OSError)
+        with _KEYCHAIN_LOCK:
+            store = platform.DpapiSecretStore() if platform.IS_WINDOWS else _keyring
+            try:
+                existing = store.get(_SERVICE, _ACCOUNT)
+            except problems:
+                return None
+            if existing is not None:
+                return _parse_key(existing)
+            if not create:
+                return None
+            fresh = secrets.token_bytes(_KEY_BYTES)
+            try:
+                store.set(_SERVICE, _ACCOUNT, fresh.hex())
+                stored = store.get(_SERVICE, _ACCOUNT)
+            except problems:
+                return None
+            return _parse_key(stored) if stored is not None else None
     with _KEYCHAIN_LOCK:
         code, found = _find_in_keychain()
         if found is not None or code != _NOT_FOUND or not create:
@@ -118,114 +133,58 @@ class Keeping:
     def prune(self, now: float | None = None) -> None:
         """Deletes kept files older than thirty days."""
         at = time.time() if now is None else now
-        if not _USE_DIR_FD:
-            if not self._folder.is_dir() or self._folder.is_symlink():
-                return
-            try:
-                with os.scandir(self._folder) as entries:
-                    for entry in entries:
-                        try:
-                            info = entry.stat(follow_symlinks=False)
-                        except OSError:
-                            continue
-                        if stat.S_ISREG(info.st_mode) and at - info.st_mtime > _KEPT_FOR:
-                            try:
-                                os.unlink(entry.path)
-                            except OSError:
-                                pass
-            except OSError:
-                return
-            return
         try:
-            place = os.open(self._folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            with platform.open_dir(self._folder) as place:
+                for name in place.listdir():
+                    try:
+                        info = place.stat(name, follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if stat.S_ISREG(info.st_mode) and at - info.st_mtime > _KEPT_FOR:
+                        try:
+                            place.unlink(name)
+                        except OSError:
+                            pass
         except OSError:
             return
-        try:
-            for name in os.listdir(place):
-                try:
-                    info = os.stat(name, dir_fd=place, follow_symlinks=False)
-                except OSError:
-                    continue
-                if stat.S_ISREG(info.st_mode) and at - info.st_mtime > _KEPT_FOR:
-                    try:
-                        os.unlink(name, dir_fd=place)
-                    except OSError:
-                        pass
-        finally:
-            os.close(place)
 
     def _write(self, id: str, data: bytes) -> None:
         self._folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if not _USE_DIR_FD:
-            if self._folder.is_symlink() or not self._folder.is_dir():
-                raise OSError(errno.ENOTDIR, "Not a directory")
-            aside = self._folder / f".tmp-{secrets.token_hex(8)}"
-            file = os.open(aside, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_BINARY, 0o600)
-            try:
-                try:
-                    _fill(file, data)
-                finally:
-                    os.close(file)
-                os.replace(aside, self._folder / id)
-            except BaseException:
-                try:
-                    os.unlink(aside)
-                except OSError:
-                    pass
-                raise
-            return
-        place = os.open(self._folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            os.fchmod(place, 0o700)
+        with platform.open_dir(self._folder) as place:
+            place.fchmod(0o700)
             aside = f".tmp-{secrets.token_hex(8)}"
-            file = os.open(aside, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=place)
+            file = place.open(aside, os.O_WRONLY | os.O_CREAT | os.O_EXCL | platform.O_NOFOLLOW | platform.O_BINARY, 0o600)
             try:
                 try:
-                    os.fchmod(file, 0o600)
+                    platform.fchmod(file, 0o600)
                     _fill(file, data)
                 finally:
                     os.close(file)
-                os.replace(aside, id, src_dir_fd=place, dst_dir_fd=place)
+                place.replace(aside, id)
             except BaseException:
                 try:
-                    os.unlink(aside, dir_fd=place)
+                    place.unlink(aside)
                 except OSError:
                     pass
                 raise
-        finally:
-            os.close(place)
 
     def _read(self, id: str) -> bytes:
-        if not _USE_DIR_FD:
-            target = self._folder / id
-            try:
-                if self._folder.is_symlink() or not self._folder.is_dir():
-                    raise KeyError
-                info = os.stat(target, follow_symlinks=False)
-                if not stat.S_ISREG(info.st_mode):
-                    raise KeyError
-                return target.read_bytes()
-            except OSError:
-                raise KeyError from None
         try:
-            place = os.open(self._folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            with platform.open_dir(self._folder) as place:
+                try:
+                    file = place.open(id, os.O_RDONLY | platform.O_NONBLOCK | platform.O_NOFOLLOW | platform.O_BINARY)
+                except OSError:
+                    raise KeyError from None
+                try:
+                    if not stat.S_ISREG(os.fstat(file).st_mode):
+                        raise KeyError
+                    return _read_all(file)
+                except OSError:
+                    raise KeyError from None
+                finally:
+                    os.close(file)
         except OSError:
             raise KeyError from None
-        try:
-            try:
-                file = os.open(id, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=place)
-            except OSError:
-                raise KeyError from None
-            try:
-                if not stat.S_ISREG(os.fstat(file).st_mode):
-                    raise KeyError
-                return _read_all(file)
-            except OSError:
-                raise KeyError from None
-            finally:
-                os.close(file)
-        finally:
-            os.close(place)
 
 
 def _aad(id: str) -> bytes:
@@ -252,15 +211,7 @@ def _fill(file: int, data: bytes) -> None:
     left = memoryview(data)
     while left:
         left = left[os.write(file, left) :]
-    if fcntl is not None and sys.platform == "darwin":
-        try:
-            fcntl.fcntl(file, _BARRIER)
-        except OSError as exc:
-            if exc.errno in (errno.ENOSPC, errno.EDQUOT, errno.EIO):
-                raise
-            os.fsync(file)
-    else:
-        os.fsync(file)
+    platform.fsync_barrier(file)
 
 
 def _read_all(file: int) -> bytes:

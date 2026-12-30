@@ -7,6 +7,7 @@ import base64
 import io
 import json
 import sqlite3
+import sys
 import subprocess
 import tarfile
 import threading
@@ -60,6 +61,9 @@ def _isolated_git_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     cfg.write_text("[user]\nname = Test\nemail = test@localhost\n[init]\ndefaultBranch = main\n")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    if sys.platform == "win32":
+        # Nothing moves to a Windows computer yet, see WINDOWS_MOVE. This looks at what it would do there.
+        monkeypatch.setattr("hypergravity_server.pairing.normalize_os", lambda: "darwin")
 
 
 def _git(repo: Path, *args: str) -> str:

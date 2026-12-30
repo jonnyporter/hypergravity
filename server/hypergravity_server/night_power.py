@@ -16,8 +16,18 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from . import words
+from . import platform, words
 from .config import GIB, _run_short_cmd, get_db_path, get_memory_telemetry, is_memory_short
+from .platform import KeepAwakeGuard as _KeepAwakeGuard
+from .platform import prevent_sleep
+
+IS_LINUX = sys.platform.startswith("linux")
+if IS_LINUX:
+    from . import on_linux
+
+    KeepAwakeGuard = on_linux.KeepAwakeGuard
+else:
+    KeepAwakeGuard = _KeepAwakeGuard  # type: ignore[misc,assignment]
 
 NIGHT_DISK_FLOOR_GB = 5.0
 RULES_DISK_FLOOR_GB = 2.0
@@ -29,6 +39,7 @@ MAX_PARALLEL_ACTIVE = 1
 
 _EPS = 1e-12
 _VOLUMES_ROOT = Path("/Volumes")
+_LINUX_VOLUMES = (Path("/media"), Path("/run/media"))  # and there one folder for each person
 _NS_PER_SECOND = 1_000_000_000.0
 _POWER_SOURCE_RE = re.compile(r"now drawing from\s+['’]([^'’]+)['’]", re.IGNORECASE)
 _PERCENT_RE = re.compile(r"\b(\d{1,3})%")
@@ -130,7 +141,7 @@ def _safe_call(reader: Callable[[], Any]) -> Any:
 
 
 def statvfs_free_gb(path: str | Path) -> float | None:
-    """Free space in GiB for the volume holding `path` via `os.statvfs`, or None if unreadable."""
+    """Free space in GiB for the volume holding `path`, or None if unreadable."""
     try:
         current = Path(path).expanduser()
         while True:
@@ -140,18 +151,16 @@ def statvfs_free_gb(path: str | Path) -> float | None:
             if current.exists():
                 break
             parent = current.parent
-            if parent == current or parent == _VOLUMES_ROOT:
+            if parent in (current, _VOLUMES_ROOT) or IS_LINUX and (parent.parent in _LINUX_VOLUMES or parent == Path("/mnt")):
                 return None
             current = parent
-        if hasattr(os, "statvfs"):
-            stat = os.statvfs(current)
+        statvfs_fn = getattr(os, "statvfs", None)
+        if statvfs_fn is not None:
+            stat = statvfs_fn(current)
             if stat.f_frsize <= 0 or stat.f_bavail < 0:
                 return None
             return (stat.f_bavail * stat.f_frsize) / float(GIB)
-        usage = shutil.disk_usage(current)
-        if usage.total <= 0 or usage.free < 0:
-            return None
-        return usage.free / float(GIB)
+        return platform.disk_free_gb(current)
     except OSError:
         return None
 
@@ -315,9 +324,21 @@ def read_process_info_thermal_state() -> ThermalState | None:
 
 
 def read_pmset_batt() -> str | None:
-    if not shutil.which("pmset"):
+    if shutil.which("pmset"):
+        return _run_short_cmd(["pmset", "-g", "batt"])
+    win_power = on_linux.power() if IS_LINUX else platform.get_power_status()
+    if win_power is None:
         return None
-    return _run_short_cmd(["pmset", "-g", "batt"])
+    source, percent = win_power
+    if source == "ac":
+        header = "Now drawing from 'AC Power'"
+    elif source == "battery":
+        header = "Now drawing from 'Battery Power'"
+    else:
+        return None
+    if percent is not None:
+        return f"{header}\n -InternalBattery-0\t{percent}%;"
+    return header
 
 
 def read_pmset_therm() -> str | None:
@@ -326,23 +347,59 @@ def read_pmset_therm() -> str | None:
     return _run_short_cmd(["pmset", "-g", "therm"])
 
 
+def _windows_thermal_state() -> ThermalState:
+    """Windows shows no temperatures. It shows how far it slows the processor down because of heat, like `CPU_Speed_Limit`
+    of the Mac, and the same limits apply."""
+
+    class About(ctypes.Structure):
+        _fields_ = [
+            (name, ctypes.c_ulong)
+            for name in ("number", "most_mhz", "current_mhz", "limit_mhz", "deepest_idle", "current_idle")
+        ]
+
+    cores = (About * max(1, os.cpu_count() or 1))()
+    processor_information = 11
+    try:
+        failed = ctypes.WinDLL("powrprof").CallNtPowerInformation(  # type: ignore[attr-defined]
+            processor_information, None, 0, ctypes.byref(cores), ctypes.sizeof(cores)
+        )
+    except (OSError, AttributeError):
+        return "unknown"
+    limits = [core.limit_mhz * 100 // core.most_mhz for core in cores if core.most_mhz and core.limit_mhz]
+    if failed or not limits:
+        return "unknown"
+    return parse_pmset_therm(f"CPU_Speed_Limit = {min(100, *limits)}")
+
+
 def read_thermal_state() -> ThermalState:
     state = read_process_info_thermal_state()
     if state is not None:
         return state
+    if IS_LINUX:
+        return _normalize_thermal(on_linux.thermal_state())
+    if sys.platform == "win32":
+        return _windows_thermal_state()
     return parse_pmset_therm(read_pmset_therm())
 
 
 def read_hid_idle_seconds() -> float | None:
-    if not shutil.which("ioreg"):
-        return None
-    return parse_hid_idle(_run_short_cmd(["ioreg", "-c", "IOHIDSystem", "-r", "-d", "1"]))
+    if shutil.which("ioreg"):
+        return parse_hid_idle(_run_short_cmd(["ioreg", "-c", "IOHIDSystem", "-r", "-d", "1"]))
+    if IS_LINUX:
+        return on_linux.idle_seconds()
+    return platform.get_idle_seconds()
 
 
 def read_memory_pressure_level() -> str | None:
-    if not shutil.which("sysctl"):
+    if IS_LINUX:
+        short = on_linux.is_memory_short()
+        return None if short is None else "2" if short else "1"
+    if shutil.which("sysctl"):
+        return _run_short_cmd(["sysctl", "-n", "kern.memorystatus_vm_pressure_level"])
+    high = platform.is_memory_pressure_high()
+    if high is None:
         return None
-    return _run_short_cmd(["sysctl", "-n", "kern.memorystatus_vm_pressure_level"])
+    return "2" if high else "1"
 
 
 def _interpret_memory_short(raw: object) -> bool:

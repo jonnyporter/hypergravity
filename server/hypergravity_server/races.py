@@ -36,6 +36,7 @@ from .models import (
     WorkRace,
     title_for,
 )
+from .platform import is_elsewhere
 
 from .work import active_guard_findings
 
@@ -45,8 +46,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# A file that is only in the cloud. Reading it would load it.
-_IS_ELSEWHERE = 0x40000000
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS races (
@@ -241,13 +240,13 @@ async def _project_values(project: str) -> Values:
             st = os.stat(path)
             if not stat.S_ISREG(st.st_mode) or st.st_size > LARGEST:
                 return None
-            if getattr(st, "st_flags", 0) & _IS_ELSEWHERE:
+            if is_elsewhere(st):
                 return None
             with open(path, "rb") as file:
                 opened = os.fstat(file.fileno())
                 if not stat.S_ISREG(opened.st_mode) or opened.st_size > LARGEST:
                     return None
-                if getattr(opened, "st_flags", 0) & _IS_ELSEWHERE:
+                if is_elsewhere(opened):
                     return None
                 return file.read(LARGEST)
 
@@ -308,7 +307,7 @@ def _count_untracked_lines(path: Path) -> int:
     st = path.lstat()
     if not stat.S_ISREG(st.st_mode) or st.st_size > _MAX_UNTRACKED_BYTES:
         return 0
-    if getattr(st, "st_flags", 0) & _IS_ELSEWHERE:
+    if is_elsewhere(st):
         return 0
     data = path.read_bytes()
     if not data or b"\0" in data:

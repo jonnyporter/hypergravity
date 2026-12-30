@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import os
 import subprocess
+import sys
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -13,7 +14,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from office import needs_engine, own_surroundings  # noqa: F401
+from office import git, needs_engine, own_surroundings  # noqa: F401
+from test_proof_cases import make_history
 
 from hypergravity_server.engine import Engine, EngineProblem
 from hypergravity_server.git_run import GitProblem, do, run
@@ -29,6 +31,12 @@ def _write(path: Path, lines: list[str]) -> None:
     path.write_text("\n".join(lines) + "\n")
 
 
+def _mode(path: Path, mode: int) -> None:
+    path.chmod(mode)
+    if sys.platform == "win32":  # Files have no such right there, and Git only keeps it in its index.
+        git(path.parent, "update-index", "--add", f"--chmod={'+x' if mode & 0o100 else '-x'}", path.name)
+
+
 def _start(root: Path) -> None:
     for name in ("text", "gone", "old-name", "readme", "thing", "becomes-link", "folder/inner", "folder/other"):
         _write(root / f"{name}.txt", [f"{name}: {line}" for line in _TEXT])
@@ -37,7 +45,7 @@ def _start(root: Path) -> None:
     _write(root / "blank.txt", ["one", "two", "three", "", "four", "five", "}", "six"])
     for name, mode in (("run.sh", 0o644), ("tool.sh", 0o755)):
         _write(root / name, ["echo hello"])
-        (root / name).chmod(mode)
+        _mode(root / name, mode)
     (root / "there").symlink_to("text.txt")
     (root / "becomes-file").symlink_to("text.txt")
     (root / "data.bin").write_bytes(bytes(range(256)))
@@ -66,7 +74,7 @@ def _put(name: str, data: bytes | str | None, mode: int | None = None) -> Callab
             path.symlink_to(data)
         elif data is not None:
             path.write_bytes(data)
-            path.chmod(mode or 0o644)
+            _mode(path, mode or 0o644)
 
     return work
 
@@ -139,8 +147,8 @@ KINDS = {
         _lines("new-name.txt", _instead("a new line", "a newer line")),
     ),
     "a name in capitals": Kind("README.txt", _renames_only_the_letters("readme.txt", "README.txt"), _lines("README.txt", lambda a: [*a, "more"])),
-    "permission to run": Kind("run.sh", lambda root: (root / "run.sh").chmod(0o755), lambda root: (root / "run.sh").chmod(0o644)),
-    "no permission to run": Kind("tool.sh", lambda root: (root / "tool.sh").chmod(0o644), lambda root: (root / "tool.sh").chmod(0o755)),
+    "permission to run": Kind("run.sh", lambda root: _mode(root / "run.sh", 0o755), lambda root: _mode(root / "run.sh", 0o644)),
+    "no permission to run": Kind("tool.sh", lambda root: _mode(root / "tool.sh", 0o644), lambda root: _mode(root / "tool.sh", 0o755)),
     "a new link": Kind("sub/link", _put("sub/link", "../text.txt"), _put("sub/link", "../code.py")),
     "a link that leads elsewhere": Kind("there", _put("there", "code.py"), _put("there", "blank.txt")),
     "a deleted link": Kind("there", _put("there", None), _put("there", "blank.txt")),
@@ -386,6 +394,8 @@ async def _tell(folder: Path, kind: Kind, way: Way, engine: Engine) -> tuple[str
 
 @pytest.mark.parametrize("way", WAYS)
 async def test_every_kind_of_change(way: str, tmp_path: Path) -> None:
+    # Skips here where links need rights, and not in the middle of what runs side by side.
+    (tmp_path / "may link").symlink_to("text.txt")
     expected, how = WAYS[way]
     engine, turns, wrong = Engine(), asyncio.Semaphore(6), []
     chosen = os.environ.get("HYPERGRAVITY_KIND")
@@ -742,7 +752,7 @@ async def test_merge_by_hand_left_out_changes_are_named(tmp_path: Path) -> None:
         await do(repo, "init", "-q")
         _write(repo / "src/auth.py", ["start", "import os", "end"])
         _write(repo / "run.sh", ["echo hi"])
-        (repo / "run.sh").chmod(0o644)
+        _mode(repo / "run.sh", 0o644)
         _write(repo / "other.txt", ["other"])
         await do(repo, "add", "-A")
         await do(repo, "commit", "-qm", "Start")
@@ -750,7 +760,7 @@ async def test_merge_by_hand_left_out_changes_are_named(tmp_path: Path) -> None:
         await do(repo, "worktree", "add", "-q", "-b", "side", "../side")
         await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
         _write(copy / "src/auth.py", ["start", "end"])
-        (copy / "run.sh").chmod(0o755)
+        _mode(copy / "run.sh", 0o755)
         _write(copy / "other.txt", ["other", "work arrived"])
         await do(copy, "commit", "-qam", "Work")
         _write(overrun / "side/side.txt", ["side"])
@@ -761,7 +771,7 @@ async def test_merge_by_hand_left_out_changes_are_named(tmp_path: Path) -> None:
         await do(copy, "merge", "-q", "--no-edit", "main")
         await run(["git", "merge", "-q", "--no-ff", "--no-commit", "side"], repo)
         _write(repo / "src/auth.py", ["start", "import os", "end"])
-        (repo / "run.sh").chmod(0o644)
+        _mode(repo / "run.sh", 0o644)
         await do(repo, "add", "-A")
         await do(repo, "commit", "-qm", "Merge side")
         facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
@@ -782,13 +792,13 @@ async def test_merge_by_hand_left_out_mode_after_main_rename_is_named(tmp_path: 
         repo.mkdir(parents=True)
         await do(repo, "init", "-q")
         _write(repo / "src/auth.py", [f"auth line {n}" for n in range(1, 15)])
-        (repo / "src/auth.py").chmod(0o644)
+        _mode(repo / "src/auth.py", 0o644)
         await do(repo, "add", "-A")
         await do(repo, "commit", "-qm", "Start")
         start = await do(repo, "rev-parse", "HEAD")
         await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
         _write(copy / "src/auth.py", [f"auth line {n}" for n in range(1, 15)] + ["branch_auth_line()"])
-        (copy / "src/auth.py").chmod(0o755)
+        _mode(copy / "src/auth.py", 0o755)
         await do(copy, "commit", "-qam", "Auth text and mode")
         (repo / "lib").mkdir()
         (repo / "src/auth.py").rename(repo / "lib/auth-moved.py")
@@ -796,7 +806,7 @@ async def test_merge_by_hand_left_out_mode_after_main_rename_is_named(tmp_path: 
         await do(repo, "commit", "-qm", "Rename auth on main")
         await run(["git", "merge", "-q", "--no-ff", "--no-commit", "work"], repo)
         _write(repo / "lib/auth-moved.py", [f"auth line {n}" for n in range(1, 15)] + ["branch_auth_line()"])
-        (repo / "lib/auth-moved.py").chmod(0o644)
+        _mode(repo / "lib/auth-moved.py", 0o644)
         await do(repo, "add", "-A")
         await do(repo, "commit", "-qm", "Merge work")
         facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
@@ -822,27 +832,27 @@ async def test_left_out_losses_respect_repairs_own_undos_reordered_short_lines_a
         await do(repo, "init", "-q")
         _write(repo / "src/a.py", ["top", "x = 1", "bottom"])
         _write(repo / "run.sh", ["echo hi"])
-        (repo / "run.sh").chmod(0o644)
+        _mode(repo / "run.sh", 0o644)
         await do(repo, "add", "-A")
         await do(repo, "commit", "-qm", "Start")
         start = await do(repo, "rev-parse", "HEAD")
         await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
         _write(copy / "src/a.py", ["top", "x = 2", "bottom"])
-        (copy / "run.sh").chmod(0o755)
+        _mode(copy / "run.sh", 0o755)
         await do(copy, "commit", "-qam", "Work")
         _write(repo / "m.txt", ["main"])
         await do(repo, "add", "-A")
         await do(repo, "commit", "-qm", "Main")
         await run(["git", "merge", "-q", "--no-ff", "--no-commit", "work"], repo)
         _write(repo / "src/a.py", ["top", "x = 1", "bottom"])
-        (repo / "run.sh").chmod(0o644)
+        _mode(repo / "run.sh", 0o644)
         await do(repo, "add", "-A")
         await do(repo, "commit", "-qm", "Merge work")
         _write(repo / "src/a.py", ["top", "x = 2", "bottom"])
-        (repo / "run.sh").chmod(0o755)
+        _mode(repo / "run.sh", 0o755)
         await do(repo, "commit", "-qam", "Restore work")
         _write(repo / "src/a.py", ["top", "x = 1", "bottom"])
-        (repo / "run.sh").chmod(0o644)
+        _mode(repo / "run.sh", 0o644)
         await do(repo, "commit", "-qam", "Remove x = 2 and execute bit")
         facts = await engine.ask("facts", limit=300, path=str(copy), target="main", **{"from": start})
         assert facts["landed"]["state"] == "arrived"
@@ -1134,13 +1144,13 @@ async def test_dropped_work_stays_lost_after_branch_takes_main_in(tmp_path: Path
         repo.mkdir(parents=True)
         await do(repo, "init", "-q")
         _write(repo / "src/auth.py", [f"auth line {n}" for n in range(1, 15)])
-        (repo / "src/auth.py").chmod(0o644)
+        _mode(repo / "src/auth.py", 0o644)
         await do(repo, "add", "-A")
         await do(repo, "commit", "-qm", "Start")
         start = await do(repo, "rev-parse", "HEAD")
         await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
         _write(copy / "src/auth.py", [f"auth line {n}" for n in range(1, 15)] + ["branch_auth_line()"])
-        (copy / "src/auth.py").chmod(0o755)
+        _mode(copy / "src/auth.py", 0o755)
         await do(copy, "commit", "-qam", "Auth text and mode")
         (repo / "lib").mkdir()
         (repo / "src/auth.py").rename(repo / "lib/auth-moved.py")
@@ -1148,7 +1158,7 @@ async def test_dropped_work_stays_lost_after_branch_takes_main_in(tmp_path: Path
         await do(repo, "commit", "-qm", "Rename auth on main")
         await run(["git", "merge", "-q", "--no-ff", "--no-commit", "work"], repo)
         _write(repo / "lib/auth-moved.py", [f"auth line {n}" for n in range(1, 15)] + ["branch_auth_line()"])
-        (repo / "lib/auth-moved.py").chmod(0o644)
+        _mode(repo / "lib/auth-moved.py", 0o644)
         await do(repo, "add", "-A")
         await do(repo, "commit", "-qm", "Merge work dropping mode")
         m1 = await do(repo, "rev-parse", "HEAD")
@@ -1192,6 +1202,7 @@ async def test_chained_renames_within_a_stretch_keep_all_files(tmp_path: Path) -
             await do(repo, "merge", "-q", "--no-ff", "-m", "Merge edits", "work")
             (copy / "src/b.py").rename(copy / "src/c.py")
             (copy / "src/a.py").rename(copy / "src/b.py")
+            (copy / "src/b.py").touch()  # Git for Windows could take it for the old one: as long, and written at the same moment.
             await do(copy, "add", "-A")
             await do(copy, "commit", "-qm", "Shift b to c and a to b")
             await do(repo, "merge", "-q", "--no-ff", "-m", "Merge shift", "work")
@@ -1351,11 +1362,7 @@ async def test_every_history_script_lost_count_invariant(tmp_path: Path) -> None
     async def one(script: Path) -> str | None:
         async with turns:
             place = tmp_path.resolve() / script.stem
-            place.mkdir()
-            made = await asyncio.to_thread(
-                subprocess.run, ["/bin/bash", str(script), str(place)], cwd=place, capture_output=True, text=True, timeout=120
-            )
-            assert made.returncode == 0, f"{script.name}: {made.stderr}"
+            await make_history(script, place)
             start = (await do(place / "copy", "log", "-g", "--format=%H")).splitlines()[-1]
             facts = await engine.ask("facts", limit=300, path=str(place / "copy"), target="main", **{"from": start})
             detail = await engine.ask(
@@ -1509,13 +1516,13 @@ async def test_lost_count_problem_accepts_valid_multi_edit_rename_mode_and_vacat
         repo.mkdir(parents=True)
         await do(repo, "init", "-q")
         _write(repo / "old.sh", [f"echo {n}" for n in range(1, 20)])
-        (repo / "old.sh").chmod(0o644)
+        _mode(repo / "old.sh", 0o644)
         await do(repo, "add", "-A")
         await do(repo, "commit", "-qm", "Start")
         start = await do(repo, "rev-parse", "HEAD")
         await do(repo, "worktree", "add", "-q", "-b", "work", "../copy")
         (copy / "old.sh").rename(copy / "new.sh")
-        (copy / "new.sh").chmod(0o755)
+        _mode(copy / "new.sh", 0o755)
         await do(copy, "add", "-A")
         await do(copy, "commit", "-qm", "Rename and chmod")
         _write(repo / "main.txt", ["main"])

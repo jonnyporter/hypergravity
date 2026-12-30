@@ -6,9 +6,9 @@ import asyncio
 import dataclasses
 import json
 import os
+import re
 import shlex
 import sqlite3
-import stat
 import sys
 import threading
 import time
@@ -18,6 +18,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from support.programs import private, script_program
 from test_agents import put_stand_in
 
 from hypergravity_server import words
@@ -239,15 +240,15 @@ def test_account_dir_is_colon_free_mode_0700(
 
     for folder in (claude_dir, codex_dir, codex_dir_2, opencode_dir):
         assert folder.parent == cfg_dir / "accounts"
-        assert ":" not in str(folder)
-        assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+        assert ":" not in folder.relative_to(folder.anchor).as_posix()
+        assert private(folder)
     assert codex_dir != codex_dir_2
-    assert stat.S_IMODE((cfg_dir / "accounts").stat().st_mode) == 0o700
+    assert private(cfg_dir / "accounts")
 
     for sub in ("config", "data", "state"):
         sub_dir = opencode_dir / sub
         assert sub_dir.is_dir()
-        assert stat.S_IMODE(sub_dir.stat().st_mode) == 0o700
+        assert private(sub_dir)
 
     assert account_env_for("claude", claude_dir) == {"CLAUDE_CONFIG_DIR": str(claude_dir)}
     assert account_env_for("codex", codex_dir) == {"CODEX_HOME": str(codex_dir)}
@@ -272,13 +273,13 @@ def test_account_dir_is_colon_free_mode_0700(
     rel_dir = create_account_dir("claude", "Rel")
     assert rel_dir.is_absolute()
     assert rel_dir.parent == tmp_path / "relcfg" / "accounts"
-    assert stat.S_IMODE(rel_dir.stat().st_mode) == 0o700
+    assert private(rel_dir)
 
     # Pre-existing default accounts folder is tightened to 0700.
     default_accounts = tmp_path / "relcfg" / "accounts"
     os.chmod(default_accounts, 0o755)
     create_account_dir("claude", "Rel2")
-    assert stat.S_IMODE(default_accounts.stat().st_mode) == 0o700
+    assert private(default_accounts)
 
     shared = tmp_path / "shared"
     shared.mkdir(mode=0o755)
@@ -286,15 +287,15 @@ def test_account_dir_is_colon_free_mode_0700(
     shared_acct = create_account_dir("opencode", "Shared", base_dir=Path("shared"))
     assert shared_acct.is_absolute()
     assert shared_acct.parent == shared
-    assert stat.S_IMODE(shared.stat().st_mode) == 0o755
-    assert stat.S_IMODE(shared_acct.stat().st_mode) == 0o700
+    assert private(shared, 0o755)
+    assert private(shared_acct)
     for sub in ("config", "data", "state"):
-        assert stat.S_IMODE((shared_acct / sub).stat().st_mode) == 0o700
+        assert private(shared_acct / sub)
 
     fresh_base = tmp_path / "fresh_base"
     fresh_acct = create_account_dir("claude", "Fresh", base_dir=fresh_base)
-    assert stat.S_IMODE(fresh_base.stat().st_mode) == 0o700
-    assert stat.S_IMODE(fresh_acct.stat().st_mode) == 0o700
+    assert private(fresh_base)
+    assert private(fresh_acct)
 
 
 def test_surroundings_strips_account_and_maker_vars_when_isolated(
@@ -335,6 +336,14 @@ def test_surroundings_strips_account_and_maker_vars_when_isolated(
         assert key not in inside_agent_env
 
 
+def in_front(command: str) -> list[str]:
+    """What a line for Terminal sets for the program that it starts."""
+    if sys.platform != "win32":
+        return [word for word in shlex.split(command) if re.match(r"[A-Z_]+=", word)]
+    said = re.findall(r"\$env:([A-Z_]+)='((?:[^']|'')*)';", command)
+    return [f"{key}={value.replace(chr(39) * 2, chr(39))}" for key, value in said]
+
+
 async def test_account_signed_out_missing_and_too_old_resolve_parent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -366,7 +375,7 @@ async def test_account_signed_out_missing_and_too_old_resolve_parent(
     assert claude_info.sign_in_on == ["mac"]
     assert claude_info.command is not None
     assert claude_info.command.startswith(env_prefix(claude_env) + " ")
-    assert shlex.split(claude_info.command)[0] == f"CLAUDE_CONFIG_DIR={quoted_dir}"
+    assert in_front(claude_info.command) == [f"CLAUDE_CONFIG_DIR={quoted_dir}"]
     assert claude_info.detail == words.not_signed_in_mac_only("Claude Code", claude_info.command)
 
     codex_env = account_env_for("codex", quoted_dir)
@@ -382,7 +391,7 @@ async def test_account_signed_out_missing_and_too_old_resolve_parent(
     assert codex_info.state == "signed_out"
     assert codex_info.sign_in_on == ["mac", "phone"]
     assert codex_info.command is not None
-    assert shlex.split(codex_info.command)[0] == f"CODEX_HOME={quoted_dir}"
+    assert in_front(codex_info.command) == [f"CODEX_HOME={quoted_dir}"]
     # Must show the isolated command instead of pointing at the default ChatGPT app login.
     assert codex_info.detail == words.not_signed_in("Codex", codex_info.command)
 
@@ -398,8 +407,7 @@ async def test_account_signed_out_missing_and_too_old_resolve_parent(
     )
     assert opencode_info.state == "signed_out"
     assert opencode_info.command is not None
-    parts = shlex.split(opencode_info.command)
-    assert parts[:3] == [
+    assert in_front(opencode_info.command) == [
         f"XDG_CONFIG_HOME={quoted_dir / 'config'}",
         f"XDG_DATA_HOME={quoted_dir / 'data'}",
         f"XDG_STATE_HOME={quoted_dir / 'state'}",
@@ -540,14 +548,14 @@ async def test_custom_acp_probe_version_optional_and_args(
     programs.forget_search_path()
 
     no_ver_log = tmp_path / "my-acp.jsonl"
-    script_no_ver = tmp_path / "my-acp"
-    script_no_ver.write_text(_fake_custom_acp_script(reject_version=True, log_path=no_ver_log))
-    script_no_ver.chmod(0o755)
+    script_no_ver = script_program(
+        tmp_path / "my-acp", _fake_custom_acp_script(reject_version=True, log_path=no_ver_log)
+    )
 
     no_args_log = tmp_path / "plain-acp.jsonl"
-    script_no_args = tmp_path / "plain-acp"
-    script_no_args.write_text(_fake_custom_acp_script(reject_version=False, log_path=no_args_log))
-    script_no_args.chmod(0o755)
+    script_no_args = script_program(
+        tmp_path / "plain-acp", _fake_custom_acp_script(reject_version=False, log_path=no_args_log)
+    )
 
     db = Database(tmp_path / "test.db")
     await db.init()
@@ -603,9 +611,9 @@ async def test_custom_acp_probe_version_optional_and_args(
     # Hanging --version skips version parsing when optional, and still fails when required.
     monkeypatch.setattr(checks_mod, "_VERSION_OPTIONAL_TIMEOUT", 1.0)
     hang_log = tmp_path / "hang-acp.jsonl"
-    hang_script = tmp_path / "hang-acp"
-    hang_script.write_text(_fake_custom_acp_script(log_path=hang_log, hang_version=True))
-    hang_script.chmod(0o755)
+    hang_script = script_program(
+        tmp_path / "hang-acp", _fake_custom_acp_script(log_path=hang_log, hang_version=True)
+    )
     hang_ok = await check(
         "acp:hang",
         Place(str(hang_script)),
@@ -1466,8 +1474,8 @@ async def test_check_ignores_version_when_optional_version_exits_nonzero(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("SHELL", "/bin/false")
-    script = tmp_path / "bogus-ver-acp"
-    script.write_text(
+    script = script_program(
+        tmp_path / "bogus-ver-acp",
         f"""#!{sys.executable}
 import json, sys
 if sys.argv[1:] == ["--version"]:
@@ -1485,9 +1493,8 @@ for raw in sys.stdin:
     if "id" in msg:
         sys.stdout.write(json.dumps({{"jsonrpc": "2.0", "id": msg["id"], "result": out}}) + "\\n")
         sys.stdout.flush()
-"""
+""",
     )
-    script.chmod(0o755)
     info = await check(
         "acp:bogus-ver",
         Place(str(script)),

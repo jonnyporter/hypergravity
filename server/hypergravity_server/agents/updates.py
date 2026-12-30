@@ -5,13 +5,16 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from .. import platform
 from . import process
-from .programs import find_program, marks_of
+from ..starting import find_program, real_program
+from .programs import marks_of
 
 PACKAGES = {
     "codex": "@openai/codex",
@@ -25,6 +28,9 @@ BREW = {
     "copilot": ("copilot-cli", "github-copilot-cli"), "kiro": ("kiro-cli",),
     "pi": ("pi-coding-agent",), "antigravity": ("antigravity-cli",),
 }
+WINGET = {
+    "claude": "Anthropic.ClaudeCode", "codex": "OpenAI.Codex", "opencode": "SST.opencode", "copilot": "GitHub.Copilot",
+}
 NATIVE = {
     "claude": "claude update", "codex": "codex update", "kiro": "kiro-cli update",
     "opencode": "opencode upgrade", "copilot": "copilot update", "fx": "fx upgrade",
@@ -32,6 +38,11 @@ NATIVE = {
 }
 SUPPORTED = PACKAGES.keys() | BREW.keys() | NATIVE.keys()
 REGISTRY = "https://registry.npmjs.org/"
+# Without these npm and node do not even start on Windows.
+_WINDOWS_NEEDS = (
+    "SYSTEMROOT", "SYSTEMDRIVE", "COMSPEC", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA",
+    "PROGRAMFILES", "PROGRAMFILES(X86)", "TEMP", "TMP", "PNPM_HOME", "VOLTA_HOME", "BUN_INSTALL",
+)  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -58,24 +69,32 @@ def version(text: str) -> tuple[int, ...]:
 
 def writable(folder: Path) -> bool:
     try:
-        return os.access(folder, os.W_OK) and folder.stat().st_uid == os.getuid()
+        return os.access(folder, os.W_OK) and platform.is_owned_by_current_user(folder.stat())
     except OSError:
         return False
+
+
+def _plain(program: Path) -> Path:
+    """Without the end that only Windows has."""
+    return program.with_suffix("") if os.name == "nt" and program.suffix.lower() == ".exe" else program
 
 
 class _Check:
     def __init__(self, name: str, program: str, current: str, path: str, folder: str) -> None:
         self.name, self.path, self.current, self.folder = name, path, current, folder
         self.link = Path(program)
-        self.real = self.link.resolve()
+        self.real = real_program(program, path)
         self.marks = marks_of(name, path)
-        self.tools = {tool: marks_of(tool, path) for tool in ("brew", "npm", "pnpm", "bun", "volta")}
+        own = "winget" if os.name == "nt" else "brew"
+        self.tools = {tool: marks_of(tool, path) for tool in (own, "npm", "pnpm", "bun", "volta")}
         self.env = {"PATH": path, "HOME": str(Path.home()), "npm_config_registry": REGISTRY,
                     "npm_config_update_notifier": "false", "npm_config_logs_max": "0",
                     "HOMEBREW_NO_AUTO_UPDATE": "1", "CI": "1", "GIT_TERMINAL_PROMPT": "0"}
+        if os.name == "nt":
+            self.env |= {key: value for key in _WINDOWS_NEEDS if (value := os.environ.get(key))}
 
     async def read(self, tool: str, *args: str) -> str:
-        program = tool if tool.startswith("/") else find_program(tool, self.path)
+        program = tool if os.path.isabs(tool) else find_program(tool, self.path)
         if not program:
             return ""
         code, text, _ = await process.run([program, *args], self.env, 8, cwd=self.folder)
@@ -114,18 +133,37 @@ class _Check:
                 return self.offer("brew", latest, f"brew upgrade {flag} {token}", manual=manual, root=root)
         return None
 
+    async def winget(self, id: str) -> Offer | None:
+        package = WINGET.get(id)
+        root = next((folder for folder in self.real.parents if package and folder.name.startswith(package + "_")), None)
+        if package is None or root is None or root.parent.name.lower() != "packages":
+            return None
+        listed = await self.read("winget", "show", "--id", package, "--exact", "--source", "winget", "--versions", "--disable-interactivity")
+        # The words above the list are in the language of the person. The newest release comes first.
+        latest = next((line.strip() for line in listed.splitlines() if version(line.strip())), "")
+        return self.offer("winget", latest, f"winget upgrade --id {package} --exact --source winget", root=root)
+
+    def _is_of_bun(self, package: str) -> bool:
+        """On Windows bun puts a small program there, and beside it a file that says where to go."""
+        try:
+            said = self.link.with_suffix(".bunx").read_bytes()[:4096]
+        except OSError:
+            return False
+        return f"{package}/" in said.decode("utf-16-le", "replace").replace("\\", "/")
+
     async def package(self, package: str) -> Offer | None:
         for manager, args in (
             ("volta", ("which", self.name)), ("pnpm", ("bin", "-g")),
             ("bun", ("pm", "bin", "-g")), ("npm", ("root", "-g")),
         ):
             root = await self.read(manager, *args)
-            if not root.startswith("/") or "\n" in root:
+            if not os.path.isabs(root) or "\n" in root:
                 continue
             place = Path(root)
             if manager == "volta":
-                if (self.link.parent != Path.home() / ".volta/bin"
-                        or f"/node_modules/{package}/" not in str(place.resolve())):
+                own = Path.home() / ".volta" if os.name != "nt" else Path(os.environ.get("LOCALAPPDATA", ""), "Volta")
+                if (self.link.parent != own / "bin"
+                        or f"/node_modules/{package}/" not in real_program(root, self.path).as_posix()):
                     continue
             elif manager == "npm":
                 if not self.real.is_relative_to(place.resolve() / package):
@@ -136,7 +174,7 @@ class _Check:
                 data = json.loads(await self.read(manager, "list", "-g", "--json"))
                 if not any(package in row.get("dependencies", {}) for row in data):
                     continue
-            elif f"/node_modules/{package}/" not in str(self.real):
+            elif f"/node_modules/{package}/" not in self.real.as_posix() and not (os.name == "nt" and self._is_of_bun(package)):
                 continue
             if manager == "npm":
                 latest = await self.read(manager, "view", package, "version")
@@ -151,7 +189,8 @@ class _Check:
         return None
 
     async def fetch(self, url: str) -> str:
-        return await self.read("/usr/bin/curl", "-qfsS", "--max-filesize", "1048576", url)
+        curl = "/usr/bin/curl" if os.name != "nt" else os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "curl.exe")
+        return await self.read(curl, "-qfsS", "--max-filesize", "1048576", url)
 
     async def latest(self, package: str) -> str:
         data = json.loads(await self.fetch(REGISTRY + package.replace("/", "%2f") + "/latest"))
@@ -162,33 +201,39 @@ class _Check:
     async def native(self, id: str) -> Offer | None:
         home = Path.home()
         local = home / ".local/bin" / self.name
-        if id == "claude" and self.link == local and self.real == home / ".local/share/claude/versions" / self.current:
+        is_windows = os.name == "nt"
+        link, real = _plain(self.link), _plain(self.real)
+        # Where an installer makes a link on the Mac, that of Claude Code puts a copy on Windows.
+        if (id == "claude" and link == local
+                and (is_windows or real == home / ".local/share/claude/versions" / self.current)):
             latest = await self.latest(PACKAGES[id])
-        elif (id == "codex" and self.link == local
-              and self.real.is_relative_to(home / ".codex/packages/standalone/releases")):
+        elif (id == "codex" and (link == local or is_windows)
+              and real.is_relative_to(home / ".codex/packages/standalone/releases")):
             latest = await self.latest(PACKAGES[id])
-        elif id == "opencode" and self.real == home / ".opencode/bin/opencode":
+        elif id == "opencode" and real == home / ".opencode/bin/opencode":
             latest = await self.latest("@opencode/cli" if version(self.current)[0] >= 2 else PACKAGES[id])
-        elif id == "kiro" and self.real == local:
+        elif id == "kiro" and real == local:
             info = await self.read(str(self.link), "update", "--check")
             found = re.search(r"(?:available|latest|update to)[: ]+v?(\d+\.\d+\.\d+)\b", info, re.I)
             if not found:
                 return None
             latest = found[1]
-        elif id == "antigravity" and self.real == local:
-            arch = "arm64" if os.uname().machine == "arm64" else "amd64"
+        elif id == "antigravity" and (
+                real == local or is_windows and real == Path(os.environ.get("LOCALAPPDATA", ""), "agy", "bin", "agy")):
+            arch = "arm64" if platform.machine_arch() == "arm64" else "amd64"
             base = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/"
-            data = json.loads(await self.fetch(f"{base}darwin_{arch}.json"))
+            system = {"darwin": "darwin", "win32": "windows"}.get(sys.platform, "linux")
+            data = json.loads(await self.fetch(f"{base}{system}_{arch}.json"))
             match = re.search(r"/antigravity-cli/(\d+\.\d+\.\d+)-", data["url"])
             if not match:
                 raise ValueError
             latest = match[1]
-        elif (id == "grok" and self.link == home / ".grok/bin/grok"
-              and self.real.parent == home / ".grok/downloads" and self.real.name.startswith("grok-")):
+        elif (id == "grok" and link == home / ".grok/bin/grok"
+              and (is_windows or real.parent == home / ".grok/downloads" and real.name.startswith("grok-"))):
             latest = await self.fetch("https://x.ai/cli/stable")
-        elif id == "fx" and self.real == local:
+        elif id == "fx" and real == local:
             latest = (await self.fetch("https://releases.fx.sh/latest.txt")).removeprefix("v")
-        elif id == "copilot" and self.real == local:
+        elif id == "copilot" and real == local:
             latest = await self.latest(PACKAGES[id])
         else:
             return None
@@ -205,10 +250,10 @@ async def check(id: str, name: str, program: str, current: str, path: str) -> Of
         return None
     with tempfile.TemporaryDirectory() as folder:
         probe = _Check(name, program, current, path, folder)
-        if (selected := find_program(name, path)) and Path(selected).resolve() != probe.real:
+        if (selected := find_program(name, path)) and real_program(selected, path) != probe.real:
             return None
         try:
-            if found := await probe.brew(id):
+            if found := await (probe.winget(id) if os.name == "nt" else probe.brew(id)):
                 return found
             if id == "opencode" and version(current)[0] >= 2:
                 if found := await probe.package("@opencode/cli"):

@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from hypergravity_server.lmstudio import LMStudioClient
 from hypergravity_server.main import create_app
 from hypergravity_server.project_config import layout_trust_hash
 from hypergravity_server.search import SearchIndex
+from support.programs import script_program
 
 KEY = "test-key-of-some-length"
 
@@ -60,7 +62,11 @@ def repo(tmp_path: Path) -> Path:
     return folder.resolve()
 
 
-@pytest.mark.parametrize("path", ["build/private/.env", "build/notes", "build/a\nb", "build/link"])
+# No name can have a line in it on Windows.
+LINE_IN_NAME = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such names")
+
+
+@pytest.mark.parametrize("path", ["build/private/.env", "build/notes", pytest.param("build/a\nb", marks=LINE_IN_NAME), "build/link"])
 async def test_ignored_work_survives_removal(repo: Path, path: str) -> None:
     copy = Path(await git_work.make_copy(str(repo), "abc123"))
     here, there = copy / path, repo / path
@@ -72,7 +78,7 @@ async def test_ignored_work_survives_removal(repo: Path, path: str) -> None:
     else:
         there.write_text("different\n")
     assert await git_work.remove_copy(str(copy), has_landed=True) == git_work.Removed(only_there=path, in_trash=True)
-    assert (in_trash(copy) / path).read_text() == "only here\n" and str(copy) not in git(repo, "worktree", "list")
+    assert (in_trash(copy) / path).read_text() == "only here\n" and copy.as_posix() not in git(repo, "worktree", "list")
 
     async def again(mode: int) -> git_work.Removed | None:
         shutil.rmtree(in_trash(copy), ignore_errors=True)
@@ -85,7 +91,8 @@ async def test_ignored_work_survives_removal(repo: Path, path: str) -> None:
     there.unlink()
     there.write_text("in both\n")
     there.chmod(0o644)
-    assert await again(0o755) == git_work.Removed(only_there=path, in_trash=True) and in_trash(copy).exists()
+    if sys.platform != "win32":  # Windows does not know which files may be started.
+        assert await again(0o755) == git_work.Removed(only_there=path, in_trash=True) and in_trash(copy).exists()
     assert await again(0o644) == git_work.Removed() and not copy.exists() and not in_trash(copy).exists()
 
 
@@ -100,7 +107,7 @@ async def test_removal_keeps_ignored_edits_made_during_layout_cleanup(repo: Path
     copy = Path(await git_work.make_copy(str(repo), "layout"))
     assert await git_work.remove_copy(str(copy), approved_layout=approved) is None
     assert (copy / "build/notes").read_text() == "late\n"
-    assert str(copy) in git(repo, "worktree", "list")
+    assert copy.as_posix() in git(repo, "worktree", "list")
 
 
 @pytest.mark.parametrize("flag", ["--skip-worktree", "--assume-unchanged"])
@@ -121,6 +128,31 @@ async def test_removal_keeps_a_paused_rebase(repo: Path) -> None:
     assert (Path(git(copy, "rev-parse", "--absolute-git-dir")) / "rebase-merge").is_dir()
     assert await git_work.remove_copy(str(copy), has_landed=True) is None
     git(copy, "rebase", "--abort")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Only Windows has junctions")
+async def test_what_a_junction_leads_to_stays(repo: Path, tmp_path: Path) -> None:
+    """Git for Windows takes a junction for a folder, and would empty the one that it leads to."""
+    import _winapi
+
+    (repo / ".gitignore").write_text("node_modules\n")
+    git(repo, "commit", "-qam", "Tools")
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (shared / "precious.txt").write_text("precious")
+    copy = Path(await git_work.make_copy(str(repo), "tied"))
+    (copy / "node_modules").mkdir()
+    _winapi.CreateJunction(str(shared), str(copy / "node_modules" / "own"))
+    assert await git_work.remove_copy(str(copy)) == git_work.Removed()
+    assert not copy.exists() and (shared / "precious.txt").read_text() == "precious"
+
+    # When Git keeps the folder, the way to the other one stays as well.
+    copy = Path(await git_work.make_copy(str(repo), "kept"))
+    (copy / "node_modules").mkdir()
+    _winapi.CreateJunction(str(shared), str(copy / "node_modules" / "own"))
+    (copy / "new.txt").write_text("not saved yet")
+    assert await git_run.ask(repo, "worktree", "remove", str(copy)) is None
+    assert (copy / "node_modules" / "own" / "precious.txt").read_text() == "precious"
 
 
 async def test_what_tools_make_again_goes_with_a_copy(repo: Path) -> None:
@@ -146,7 +178,7 @@ async def test_what_tools_make_again_goes_with_a_copy(repo: Path) -> None:
     for only_there in ("build/notes", "out/film", "web/build/.env"):
         copy = await copy_with(*made, only_there)
         assert await git_work.remove_copy(str(copy)) == git_work.Removed(only_there=only_there, in_trash=True) and not copy.exists()
-        left = {str(path.relative_to(in_trash(copy))) for path in in_trash(copy).rglob("*") if path.is_file()}
+        left = {path.relative_to(in_trash(copy)).as_posix() for path in in_trash(copy).rglob("*") if path.is_file()}
         assert only_there in left and not {path for path in left if "node_modules" in path or path.startswith("target")}
         shutil.rmtree(in_trash(copy))
     assert "hyg/" not in git(repo, "branch") and git(repo, "worktree", "list").count("\n") == 0
@@ -267,11 +299,10 @@ def test_what_github_says_is_not_what_git_says() -> None:
 
 
 async def test_says_how_long_it_waited(tmp_path: Path) -> None:
-    with pytest.raises(GitProblem, match=r"^sleep timed out after 1 s\.$"):
-        await git_run.run(["/bin/sleep", "9"], tmp_path, limit=1)
-    program = tmp_path / "lms"
-    program.write_text("#!/bin/sh\nsleep 9\n")
-    program.chmod(0o755)
+    slow = script_program(tmp_path / "sleep", f"#!{sys.executable}\nimport time\ntime.sleep(9)\n")
+    with pytest.raises(GitProblem, match=rf"^{slow.name} timed out after 1 s\.$"):
+        await git_run.run([str(slow), "9"], tmp_path, limit=1)
+    program = script_program(tmp_path / "lms", f"#!{sys.executable}\nimport time\ntime.sleep(9)\n")
     client = LMStudioClient("http://127.0.0.1:9")
     client._require_local_cli = lambda: str(program)  # type: ignore[method-assign]
     with pytest.raises(TimeoutError, match=r"^`lms ps` timed out after 1 s\.$"):
@@ -281,23 +312,29 @@ async def test_says_how_long_it_waited(tmp_path: Path) -> None:
 async def test_pull_request(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     programs = tmp_path / "bin"
     programs.mkdir()
-    (programs / "gh").write_text(
-        f'#!/bin/sh\necho "$@" >> {tmp_path}/said\n'
-        f'if [ "$2" = create ]; then cat > {tmp_path}/body; echo https://github.com/me/plums/pull/7; exit 0; fi\n'
-        f'[ -f {tmp_path}/body ] || exit 1\n'
-        'echo \'{"url":"https://github.com/me/plums/pull/7","number":7,"state":"OPEN","title":"Plums"}\'\n'
-    )
-    (programs / "gh").chmod(0o755)
+    script_program(programs / "gh", f"""#!{sys.executable}
+import pathlib, sys
+said, body = pathlib.Path({str(tmp_path / "said")!r}), pathlib.Path({str(tmp_path / "body")!r})
+with said.open("a") as file:
+    print(*sys.argv[1:], file=file)
+if sys.argv[2] == "create":
+    body.write_bytes(sys.stdin.buffer.read())
+    print("https://github.com/me/plums/pull/7")
+elif body.is_file():
+    print('{{"url":"https://github.com/me/plums/pull/7","number":7,"state":"OPEN","title":"Plums"}}')
+else:
+    sys.exit(1)
+""")
 
     async def path() -> str:
         git_bin = Path(shutil.which("git") or "/usr/bin/git").parent
-        return f"{programs}:{git_bin}:/usr/bin:/bin"
+        return os.pathsep.join([str(programs), str(git_bin), *(("/usr/bin", "/bin") if os.name != "nt" else (os.environ["PATH"],))])
 
     for place in (git_work, git_run):
         monkeypatch.setattr(place, "search_path", path)
     # Named like GitHub, but it ends up in the folder next door.
     git(repo, "remote", "set-url", "origin", "https://key@github.com/me/plums.git")
-    git(repo, "config", f"url.{tmp_path}/server.git.insteadOf", "https://key@github.com/me/plums.git")
+    git(repo, "config", f"url.{tmp_path.as_posix()}/server.git.insteadOf", "https://key@github.com/me/plums.git")
     monkeypatch.setattr(git_work, "_plain_remote", lambda _: "github.com/me/plums")
     await git_work.new_branch(str(repo), "riper")
     (repo / "a.txt").write_text("ripe\n")
@@ -361,7 +398,10 @@ async def test_git_can_vanish_during_an_update_and_come_back(
     (programs / "git").unlink()
     binary = shutil.which("git")
     assert binary
-    (programs / "git").symlink_to(binary)
+    if sys.platform == "win32":
+        programs = Path(binary).parent
+    else:
+        (programs / "git").symlink_to(binary)
     assert await git_run.ask(repo, "rev-parse", "--show-toplevel") == str(repo.resolve())
     assert (repo / "a.txt").read_text() == "still mine\n"
 
@@ -821,12 +861,13 @@ async def test_half_a_merge_is_undone(repo: Path, monkeypatch: pytest.MonkeyPatc
 
 async def test_the_other_side_is_described_by_names_and_not_by_patterns(repo: Path) -> None:
     git(repo, "checkout", "-qb", "side")
-    for name in (":(glob)*", "a.txt"):
+    odd = "[a].txt" if sys.platform == "win32" else ":(glob)*"  # Each of them is a pattern for the other name too.
+    for name in (odd, "a.txt"):
         (repo / name).write_text("changed\n")
         git(repo, "add", "-A")
         git(repo, "commit", "-qm", f"Change {name}")
     git(repo, "checkout", "-q", "main")
-    assert await git_merge.titles_of(str(repo), "side", [":(glob)*"]) == ["Change :(glob)*"]
+    assert await git_merge.titles_of(str(repo), "side", [odd]) == [f"Change {odd}"]
 
 
 async def test_keeps_a_copy_with_commits_whatever_the_branches_are_called(repo: Path) -> None:
@@ -907,7 +948,7 @@ async def test_restore_does_not_overwrite_what_undo_could_not_save(
         assert note.read_text() == "only here\n"
 
 
-@pytest.mark.parametrize(("name", "deleted"), [("a.txt", False), ("new\nnotes", False), ("a.txt", True)])
+@pytest.mark.parametrize(("name", "deleted"), [("a.txt", False), pytest.param("new\nnotes", False, marks=LINE_IN_NAME), ("a.txt", True)])
 async def test_restore_refuses_an_edit_after_undo_was_saved(
     repo: Path, monkeypatch: pytest.MonkeyPatch, name: str, deleted: bool
 ) -> None:
@@ -955,7 +996,7 @@ async def test_restore_protects_ignored_names_and_their_parents(repo: Path, name
 async def test_restore_in_a_subfolder_leaves_the_real_index_and_siblings_alone(repo: Path) -> None:
     folder = repo / "src"
     assert await git_work.take_snapshot(str(folder), "s", "one")
-    odd = "Scope [v1]\nnotes"
+    odd = "Scope [v1] notes" if sys.platform == "win32" else "Scope [v1]\nnotes"
     (folder / odd).write_text("here\n")
     (repo / odd).write_text("sibling\n")
     (folder / "b.txt").write_text("staged\n")

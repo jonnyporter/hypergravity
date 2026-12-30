@@ -53,12 +53,17 @@ def find_engine() -> Path | None:
     chosen = os.environ.get("HYPERGRAVITY_ENGINE")
     if chosen is not None:
         return Path(chosen) if Path(chosen).is_file() else None
-    beside = Path(sys.executable).with_name(NAME)
-    if beside.is_file():
-        return beside
-    built = Path(__file__).resolve().parents[2] / "engine" / ".build"
-    places = ("out/Products/Release", "out/Products/Debug", "release", "debug")
-    found = [path for place in places if (path := built / place / NAME).is_file()]
+    name = f"{NAME}.exe" if sys.platform == "win32" else NAME
+    for folder in Path(sys.executable).parents[: 1 if sys.platform == "darwin" else 4]:
+        if (beside := folder / name).is_file():
+            return beside
+    if sys.platform == "darwin":
+        built = Path(__file__).resolve().parents[2] / "engine" / ".build"
+        places = ("out/Products/Release", "out/Products/Debug", "release", "debug")
+    else:
+        built = Path(__file__).resolve().parents[2] / "engine" / "rust" / "target"
+        places = ("release", "debug")
+    found = [path for place in places if (path := built / place / name).is_file()]
     return max(found, key=lambda path: path.stat().st_mtime, default=None)
 
 

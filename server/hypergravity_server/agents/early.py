@@ -107,7 +107,7 @@ class EarlyStart:
                     folder = await self._runner.own_folders.make("")
                 except GitProblem:
                     return ""
-            elif folder.startswith(("/", "~")) and await asyncio.to_thread(Path(folder).expanduser().is_dir):
+            elif (folder.startswith("~") or os.path.isabs(folder)) and await asyncio.to_thread(Path(folder).expanduser().is_dir):
                 folder = str(await asyncio.to_thread(Path(folder).expanduser().resolve))
             else:
                 return ""

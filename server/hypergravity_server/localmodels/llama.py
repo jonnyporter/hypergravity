@@ -82,6 +82,7 @@ class LlamaEngine(Engine):
         both = fit.together(found, helper.found) if helper else found
         self._program, self._base = program, base
         self._key = secrets.token_urlsafe(32)
+        self._port = _pick_free_port() if sys.platform == "win32" else 0
         self._client: httpx.AsyncClient | None = None
         self._template = ""
         self._places = fit.conversations(both, spare)
@@ -91,7 +92,6 @@ class LlamaEngine(Engine):
         self._held: dict[str, tuple[int, int]] = {}
         # Places with a conversation that nobody needs any more, and its tokens.
         self._left: dict[int, int] = {}
-        self._tcp_port: int | None = None
         self.child = self._program_for(found)
 
     def _layout(self) -> str:
@@ -107,7 +107,12 @@ class LlamaEngine(Engine):
             # Makes it report its progress on standard output and end with standard input.
             "LLAMA_SERVER_ROUTER_PORT": "1",
         }
-        if sys.platform == "darwin":
+        if sys.platform == "win32":
+            from .perigee_hip import rocm_dll_dirs
+
+            path_dirs = [str(self._program.parent), *rocm_dll_dirs()]
+            env["PATH"] = os.pathsep.join(dict.fromkeys(path_dirs))
+        elif sys.platform == "darwin":
             # The weights stay locked in memory as long as the program runs: 115 days. macOS 14
             # does not know that yet, there `--load-mode` does it.
             env["GGML_METAL_RESIDENCY_KEEP_ALIVE_S"] = "10000000"
@@ -118,22 +123,20 @@ class LlamaEngine(Engine):
         )
 
     def _arguments(self, own: Path) -> list[str]:
-        (own / "key").write_text(self._key + "\n", "utf-8")
-        with suppress(OSError):
-            os.chmod(own / "key", 0o600)
-        if os.name == "nt":
-            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-                probe.bind(("127.0.0.1", 0))
-                self._tcp_port = int(probe.getsockname()[1])
-            endpoint_args = ["--host", "127.0.0.1", "--port", str(self._tcp_port)]
-        else:
-            self._tcp_port = None
-            endpoint_args = ["--host", str(own / "s.sock")]
+        (own / "key").write_text(self._key + "\n", "utf-8", newline="\n")
+        if sys.platform != "win32":
+            with suppress(OSError):
+                os.chmod(own / "key", 0o600)
+        bind = (
+            ["--host", "127.0.0.1", "--port", str(self._port)]
+            if sys.platform == "win32"
+            else ["--host", str(own / "s.sock")]
+        )
         # It accepts any name for the model. It is also what it writes into its answers.
         return [
             "--model", self.found.files[0], "--alias", "model",
             *(["--mmproj", self.found.eyes] if self.found.eyes else ["--no-mmproj"]),
-            *endpoint_args, "--api-key-file", str(own / "key"),
+            *bind, "--api-key-file", str(own / "key"),
             "--ctx-size", str(self.context_length),
             "--batch-size", str(_LONGEST_STEP), "--ubatch-size", str(_LONGEST_STEP),
             "--parallel", str(self._places), "--kv-unified",
@@ -185,11 +188,13 @@ class LlamaEngine(Engine):
 
         async def watch() -> None:
             # The weights are used from the file, so for llama.cpp they are there at once. What takes
-            # the time is reading them into memory, and macOS knows how far that is.
+            # the time is reading them into memory, and macOS knows how far that is. Elsewhere that
+            # counts as the program's own, and `look` finds nothing.
             share = 0.0
             while True:
                 await asyncio.to_thread(self.look)
-                share = max(share, min(0.99, self._from_files / max(1, self.found.size)))
+                read = self.memory_bytes() if sys.platform != "darwin" else self._from_files
+                share = max(share, min(0.99, read / max(1, self.found.size)))
                 await progress(share)
                 await asyncio.sleep(0.3)
 
@@ -213,9 +218,9 @@ class LlamaEngine(Engine):
         return False
 
     def _open(self, child: Child) -> httpx.AsyncClient:
-        if self._tcp_port is not None:
+        if sys.platform == "win32":
             return httpx.AsyncClient(
-                base_url=f"http://127.0.0.1:{self._tcp_port}",
+                base_url=f"http://127.0.0.1:{self._port}",
                 headers={"Authorization": f"Bearer {self._key}"},
                 timeout=httpx.Timeout(connect=10.0, read=None, write=60.0, pool=10.0),
             )
@@ -476,9 +481,15 @@ class LlamaEngine(Engine):
             await self.child.end(goodbye=_GOODBYE)
 
 
+def _pick_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
 def _says_ready(line: str) -> bool:
     if not line.startswith(_STATE):
-        return False
+        return sys.platform == "win32" and "server is listening on" in line.lower()
     try:
         return json.loads(line[len(_STATE) :])["state"] == "ready"
     except (ValueError, KeyError, TypeError):

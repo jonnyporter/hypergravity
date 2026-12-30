@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape, quoteattr
 
+from ..platform import at
 from .ooxml_safe import DEFAULT_LIMITS, Limits, OOXMLSafeError, PictureInfo, validate_picture
 
 EMU_PER_INCH = 914_400
@@ -317,7 +318,7 @@ def write_ooxml_zip(
                 info = zipfile.ZipInfo(name)
                 info.external_attr = (stat.S_IFREG | 0o644) << 16
                 zf.writestr(info, data, compress_type=chosen)
-        os.replace(tmp_name, dest)
+        at.replace(tmp_name, dest)
     except BaseException:
         if fd >= 0:
             try:

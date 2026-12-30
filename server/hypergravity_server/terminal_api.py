@@ -29,7 +29,7 @@ from fastapi import (
 from fastapi.requests import HTTPConnection
 from pydantic import BaseModel, Field, field_validator
 
-from . import words
+from . import platform, words
 from .db import Database, TerminalRecord
 from .files.hiding import Values, without_secrets
 from .git_run import GitProblem
@@ -62,6 +62,8 @@ _READ_CHUNK_BYTES = 65_536
 _SCRUB_OVERLAP_BYTES = 64 * 1024
 _SEND_TIMEOUT_SECONDS = 5.0
 _CLOSE_TIMEOUT_SECONDS = 1.0
+# The makers write their lines for this one, see `agents.adapters`.
+_SETUP_SHELL = "powershell.exe" if platform.IS_WINDOWS else "/bin/bash"
 
 
 def _ws_reason(text: str) -> str:
@@ -272,8 +274,13 @@ def _read_log_snapshot_sync(live: TerminalSession, tail_bytes: int) -> bytes:
     if tail_bytes <= 0:
         return b""
     read_cap = min(MAX_LOG_BYTES, tail_bytes + _SCRUB_OVERLAP_BYTES)
+    if platform.IS_WINDOWS and live.log_path.is_symlink():
+        return b""
     try:
-        fd = os.open(live.log_path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        fd = os.open(
+            live.log_path,
+            os.O_RDONLY | platform.O_NONBLOCK | platform.O_NOFOLLOW | platform.O_BINARY,
+        )
     except OSError as exc:
         if not isinstance(exc, FileNotFoundError):
             logger.warning("Failed to read terminal log %s: %s", live.log_path, exc)
@@ -557,11 +564,13 @@ def register_terminal_routes(
                     raise HTTPException(409, words.AGENT_RUNNING_UNDO)
                 state.terminals.logs_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
                 command = offer.command
-                if offer.folders:
+                if offer.folders and platform.IS_WINDOWS:
+                    command = "$env:CI='1'; $env:GIT_TERMINAL_PROMPT='0'; $null | " + command
+                elif offer.folders:
                     command = ("CI=1 GIT_TERMINAL_PROMPT=0 SUDO_ASKPASS=/usr/bin/false "
                                "HOMEBREW_NO_AUTO_UPDATE=1 " + command + " </dev/null")
                 term = await state.terminals.create(
-                    "install-" + id, state.terminals.logs_dir, title=spec.name, shell="/bin/bash",
+                    "install-" + id, state.terminals.logs_dir, title=spec.name, shell=_SETUP_SHELL,
                     setup_command=command, setup_path=path,
                 )
             except BaseException:
@@ -591,7 +600,7 @@ def register_terminal_routes(
                 raise HTTPException(503, words.SURE_UNAVAILABLE)
             state.terminals.logs_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             term = await state.terminals.create(
-                group, state.terminals.logs_dir, title=spec.name, shell="/bin/bash",
+                group, state.terminals.logs_dir, title=spec.name, shell=_SETUP_SHELL,
                 setup_command=spec.install_command, setup_path=path,
             )
             return term.info().to_dict()
@@ -616,7 +625,7 @@ def register_terminal_routes(
                 raise HTTPException(503, words.SURE_UNAVAILABLE)
             state.terminals.logs_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             term = await state.terminals.create(
-                group, state.terminals.logs_dir, title=name, shell="/bin/bash",
+                group, state.terminals.logs_dir, title=name, shell=_SETUP_SHELL,
                 setup_command=command, setup_path=path,
             )
 

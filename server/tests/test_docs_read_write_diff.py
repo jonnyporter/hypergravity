@@ -20,6 +20,7 @@ from hypergravity_server.docs.ooxml_write_sheet import Sheet, write_xlsx
 from hypergravity_server.docs.ooxml_write_slides import write_pptx
 from hypergravity_server.files.hiding import Values
 from hypergravity_server.files.spots import Refused
+from support.programs import script_program
 
 _OFFICE_DOC_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"
 _RELS_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
@@ -110,9 +111,7 @@ for line in sys.stdin:
     sys.stdout.write(json.dumps(reply) + "\\n")
     sys.stdout.flush()
 """
-    script.write_text(code, encoding="utf-8")
-    os.chmod(script, 0o755)
-    return script
+    return script_program(script, code)
 
 
 def _write_fake_pdf(path: Path, pages: list[str], *, title: str = "", encrypted: bool = False) -> Path:

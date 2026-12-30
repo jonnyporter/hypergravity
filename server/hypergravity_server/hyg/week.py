@@ -9,13 +9,14 @@ from pathlib import Path
 from typing import Any
 
 from .. import words as texts
+from ..platform.names import here
 from . import words as hyg_words
 from .commands import DONE, Desk
 from .mac import HygProblem
 from .screen import Screen
 from .words import one_line, plain, when
 
-_OLD_HELPER = "Update Hypergravity on your Mac to use this command."
+_OLD_HELPER = here("Update Hypergravity on your Mac to use this command.")
 _DEFAULT_DAYS = 7
 _MIN_DAYS = 1
 _MAX_DAYS = 365

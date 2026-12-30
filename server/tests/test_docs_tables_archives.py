@@ -226,6 +226,13 @@ def test_table_rejects_limit_cap_symlinks_and_binary(tmp_path: Path) -> None:
     assert refused_bin.value.status == 400 and refused_bin.value.detail == words.DOC_UNREADABLE
 
 
+def _as_named(name: str) -> zipfile.ZipInfo:
+    """Python writes "/" for every backslash on Windows. Others do not."""
+    info = zipfile.ZipInfo(name)
+    info.filename, info.compress_type = name, zipfile.ZIP_DEFLATED
+    return info
+
+
 def test_zip_lists_safely_and_blocks_unsafe_entries_and_methods(tmp_path: Path) -> None:
     archive = tmp_path / "bundle.zip"
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -239,10 +246,10 @@ def test_zip_lists_safely_and_blocks_unsafe_entries_and_methods(tmp_path: Path) 
             (r"app\credentials.json", '{"token": "secret"}\n'),
             (r"app\secrets.yaml", "api_key: secret\n"),
         ):
-            zf.writestr(name, body)
+            zf.writestr(_as_named(name), body)
         zf.writestr("pic.bin", b"\x89PNG\x00\x01\x02")
         zf.writestr("../escape.txt", "nope")
-        zf.writestr(r"..\win_escape.txt", "nope")
+        zf.writestr(_as_named(r"..\win_escape.txt"), "nope")
         zf.writestr("/etc/passwd", "nope")
         zf.writestr("safe-dir/", b"")
         link = zipfile.ZipInfo("evil-link")

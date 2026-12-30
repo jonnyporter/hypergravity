@@ -108,7 +108,7 @@ def _wrote(messages: list[Any], root: str) -> list[str]:
             try:
                 path = json.loads(call.arguments_json).get("path")
                 full = Path(os.path.realpath(base / os.path.expanduser(path)))
-                found[str(full.relative_to(base))] = None
+                found[full.relative_to(base).as_posix()] = None
             except (ValueError, TypeError, AttributeError, OSError):
                 continue
     return list(found)

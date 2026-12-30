@@ -24,7 +24,7 @@ from contextlib import aclosing, asynccontextmanager, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import git_run, git_work, words
+from . import git_run, git_work, platform, words
 from .agents.bridge import redact_secrets
 from .agents.catalog import LOCAL_AGENT
 from .agents.process import AgentProblem
@@ -35,8 +35,10 @@ from .guards import GuardSettings
 from .lmstudio import LMStudioError
 from .localmodels.process import EngineError
 from .models import SessionSummary
+from .platform import at
 from .reading import Reading, read_first
 from .reading.revisions import with_env
+from .starting import remove_folder
 from .tools import get_workspace_git_changes
 from .work import Agreed, ChangeReview, GuardFinding, ReadFirst, ReviewNote, WorkRecord, active_guard_findings
 from .work_agreed import _fresh_values, _merge_net_values
@@ -105,8 +107,19 @@ def _is_valid_ref(ref: str) -> bool:
     return bool(ref) and not ref.startswith("-") and "\n" not in ref and "\0" not in ref
 
 
+# Windows leaves out dots and spaces at the end of a name, and knows long names by a short one too.
+_GIT_ON_WINDOWS = re.compile(r"(?:\.git|git~\d+)[ .]*", re.IGNORECASE)
+
+
 def clean_rel_path(workspace_path: str | Path, raw: str) -> str:
     """Validate and normalize a relative path strictly inside `workspace_path`."""
+    if platform.IS_WINDOWS:
+        raw = raw.replace("\\", "/")
+        # A colon names a drive, or another stream of a file.
+        if ":" in raw or any(
+            _GIT_ON_WINDOWS.fullmatch(one) or (one not in ("", ".") and not one.strip(" .")) for one in raw.split("/")
+        ):
+            raise ReviewForbidden(words.BAD_FILE_PATH)
     if not raw or raw.startswith("/") or "\0" in raw:
         raise ReviewForbidden(words.BAD_FILE_PATH)
     parts: list[str] = []
@@ -121,7 +134,7 @@ def clean_rel_path(workspace_path: str | Path, raw: str) -> str:
     root_real = os.path.realpath(str(workspace_path))
     rel = "/".join(parts)
     parent_real = os.path.realpath(os.path.join(root_real, os.path.dirname(rel)))
-    if parent_real != root_real and not parent_real.startswith(root_real + "/"):
+    if parent_real != root_real and not parent_real.startswith(root_real.rstrip(os.sep) + os.sep):
         raise ReviewForbidden(words.BAD_FILE_PATH)
     return rel
 
@@ -138,7 +151,7 @@ def file_content_hash(workspace_path: str | Path, rel_path: str) -> str | None:
             return None
         raise ReviewConflict(f"Could not read {clean}.") from exc
     parent_real = os.path.realpath(os.path.dirname(full))
-    if parent_real != root_real and not parent_real.startswith(root_real + "/"):
+    if parent_real != root_real and not parent_real.startswith(root_real.rstrip(os.sep) + os.sep):
         raise ReviewForbidden(words.BAD_FILE_PATH)
     if stat.S_ISLNK(info.st_mode):
         try:
@@ -150,9 +163,9 @@ def file_content_hash(workspace_path: str | Path, rel_path: str) -> str | None:
         return "dir"
     if not stat.S_ISREG(info.st_mode):
         return f"special:{stat.S_IFMT(info.st_mode)}"
-    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDONLY | at.O_NONBLOCK | at.O_NOFOLLOW
     try:
-        fd = os.open(full, flags)
+        fd = at.open(full, flags)
     except OSError as exc:
         if exc.errno in (2, 20):
             return None
@@ -188,8 +201,9 @@ async def _workspace_prefix(workspace_path: str) -> tuple[str | None, str]:
     ws_real = os.path.realpath(workspace_path)
     if ws_real == root_real:
         return root_real, ""
-    if ws_real.startswith(root_real + "/"):
-        return root_real, ws_real[len(root_real) + 1 :] + "/"
+    prefix = root_real.rstrip(os.sep) + os.sep
+    if ws_real.startswith(prefix):
+        return root_real, ws_real[len(prefix) :].replace(os.sep, "/") + "/"
     return root_real, ""
 
 
@@ -211,7 +225,7 @@ def _read_first_in_env(
             return read_first(project, base, head, only=only, ignore=ignore)
     finally:
         if scratch is not None:
-            shutil.rmtree(scratch, ignore_errors=True)
+            remove_folder(scratch)
 
 
 async def run_read_first(
@@ -246,7 +260,7 @@ async def run_read_first(
         objects = os.path.join(scratch, "objects")
         info_dir = os.path.join(objects, "info")
         os.makedirs(info_dir, exist_ok=True)
-        with open(os.path.join(info_dir, "alternates"), "w", encoding="utf-8") as alternates:
+        with open(os.path.join(info_dir, "alternates"), "w", encoding="utf-8", newline="\n") as alternates:
             alternates.write(f"{common_dir}/objects\n")
         index_path = os.path.join(scratch, "index")
         live_index = os.path.join(git_dir, "index")
@@ -285,7 +299,7 @@ async def run_read_first(
         )
     finally:
         if not handed_off:
-            shutil.rmtree(scratch, ignore_errors=True)
+            remove_folder(scratch)
 
 
 async def changes_for(
@@ -699,7 +713,7 @@ async def _ephemeral_tree(workspace_path: str) -> str | None:
         objects = os.path.join(scratch, "objects")
         info_dir = os.path.join(objects, "info")
         os.makedirs(info_dir, exist_ok=True)
-        with open(os.path.join(info_dir, "alternates"), "w", encoding="utf-8") as alternates:
+        with open(os.path.join(info_dir, "alternates"), "w", encoding="utf-8", newline="\n") as alternates:
             alternates.write(f"{common_dir}/objects\n")
         index_path = os.path.join(scratch, "index")
         live_index = os.path.join(git_dir, "index")
@@ -734,7 +748,7 @@ async def _ephemeral_tree(workspace_path: str) -> str | None:
         return None
     finally:
         if scratch is not None:
-            shutil.rmtree(scratch, ignore_errors=True)
+            remove_folder(scratch)
 
 
 def _trim_chars(text: str, limit: int) -> str:

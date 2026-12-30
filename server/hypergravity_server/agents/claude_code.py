@@ -20,6 +20,7 @@ from ..efforts import nearest
 from ..files.rules import claude_config_folder, for_agent, for_claude_code
 from ..models import PlanStep, RunOutcome, SessionSummary
 from ..outcomes import record_ending
+from ..starting import as_powershell
 from ..tools import _make_unified_diff
 from ..words import UPDATE_PRIVATE, clean_error, clean_said, program_failed, sign_in_first
 from ..work_details import Guard, limit_of, moment
@@ -61,6 +62,8 @@ _MCP_GATED_PROXY = frozenset(f"mcp__{SERVER_NAME}__{name}" for name in _GATED_PR
 _LOOK_ONLY = "This session may only look at things. Say what you would do instead."
 # So many seconds a question waits for the words before it.
 _PATIENCE = 2.0
+# On Windows it has a tool for each of them, and which one it takes is its own choice.
+_SHELLS = ("Bash", "PowerShell") if os.name == "nt" else ("Bash",)
 # Same bound as snapshots, so a slow Git call never stalls or aborts a turn.
 _SCAN_TIMEOUT = 8.0
 
@@ -184,7 +187,7 @@ class ClaudeCode:
             allow_mcp += [f"mcp__{SERVER_NAME}__{name}" for name in _GATED_PROXY_TOOLS]
         # Files that the person sends along with a message lie beside the project. Giving them was the yes.
         if (given := self._turn.given_folder()) is not None:
-            allow_mcp.append(f"Read(/{given}/**)")
+            allow_mcp.append(f"Read(/{_in_rules(given)}/**)")
         settings: dict[str, Any] = {
             "showThinkingSummaries": True,
             "fastMode": False,
@@ -193,7 +196,7 @@ class ClaudeCode:
                 "deny": [
                     rule
                     for path in [*deny_paths, *(p + "/**" for p in updates)]
-                    for rule in (f"Read(/{path})", f"Edit(/{path})")
+                    for rule in (f"Read(/{_in_rules(path)})", f"Edit(/{_in_rules(path)})")
                 ],
             },
         }
@@ -224,7 +227,7 @@ class ClaudeCode:
         if mode == "ask":
             # Commands too: the person's own settings may let some through without a question.
             disallowed = [
-                "Edit", "Write", "MultiEdit", "NotebookEdit", "Bash",
+                "Edit", "Write", "MultiEdit", "NotebookEdit", *_SHELLS,
                 "WebSearch", "WebFetch",
                 *(f"mcp__{SERVER_NAME}__{name}" for name in _GATED_PROXY_TOOLS),
             ]
@@ -238,7 +241,7 @@ class ClaudeCode:
         elif policy == "read_only" and not session.bypass:
             disallowed = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
             if mode == "auto":
-                disallowed.append("Bash")
+                disallowed += _SHELLS
         disallowed += for_claude_code(claude_config_folder(self._env), found)
         if disallowed:
             words += ["--disallowedTools", ",".join(disallowed)]
@@ -251,7 +254,8 @@ class ClaudeCode:
         from ..files.where import files_with_keys
         from ..git_run import GitProblem, ask
 
-        home = Path(self._env["HOME"]) if self._env.get("HOME") else Path.home()
+        own = self._env.get("HOME") if os.name != "nt" else self._env.get("USERPROFILE")
+        home = Path(own) if own else Path.home()
         try:
             async with asyncio.timeout(_SCAN_TIMEOUT):
                 top = await ask(self._turn.folder, "rev-parse", "--show-toplevel")
@@ -311,7 +315,7 @@ class ClaudeCode:
         await self._process.send({
             "type": "control_request", "request_id": "initialize",
             "request": {"subtype": "initialize", "hooks": {
-                "PreToolUse": [{"matcher": "Bash", "hookCallbackIds": ["folder"]}],
+                "PreToolUse": [{"matcher": "|".join(_SHELLS), "hookCallbackIds": ["folder"]}],
             }},
         })
 
@@ -374,7 +378,9 @@ class ClaudeCode:
         except asyncio.CancelledError:
             self._turn.close_prompt()
             # It writes down what it has done until then, and goes on from there next time.
-            process.interrupt()
+            process.interrupt(in_its_words={
+                "type": "control_request", "request_id": "stop", "request": {"subtype": "interrupt"},
+            })
             self._process = None
             await asyncio.shield(process.stop(patience=0.18 if live else 2.0))
             raise
@@ -714,7 +720,7 @@ class ClaudeCode:
             return short_path(str(given.get(key) or ""), self._turn.folder)
 
         match name:
-            case "Bash":
+            case "Bash" | "PowerShell":
                 return "run_command", {"command": given.get("command") or ""}
             case "Read":
                 return "read_file", {"path": path()}
@@ -821,7 +827,7 @@ class ClaudeCode:
     def _remember_command(self, request: dict[str, Any]) -> None:
         # Only the control stream knows the shell's folder. The permission arrives over MCP.
         data = request.get("input")
-        if not isinstance(data, dict) or data.get("hook_event_name") != "PreToolUse" or data.get("tool_name") != "Bash":
+        if not isinstance(data, dict) or data.get("hook_event_name") != "PreToolUse" or data.get("tool_name") not in _SHELLS:
             return
         step = data.get("tool_use_id") or request.get("tool_use_id")
         if not isinstance(step, str) or not step or request.get("tool_use_id") not in (None, step):
@@ -922,9 +928,11 @@ class ClaudeCode:
                     await self._turn.refuse_step(id, message)
                     return no(message)
         await self._note_step(id, name, given, parent_call_id=parent_id)
-        command = str(given.get("command") or "") if name == "Bash" else None
+        command = str(given.get("command") or "") if name in _SHELLS else None
         observed = self._commands.pop(id, None)
         folder = observed[1] if observed and command == observed[0] else ""
+        if command and name == "PowerShell":
+            command = as_powershell(command)
         # Native Auto, and Claude's critical-folder exception in Bypass, expressly ask a person.
         review: Literal["person", "critical", "helper"] = "helper"
         if self._actual_mode == "bypassPermissions":
@@ -937,6 +945,14 @@ class ClaudeCode:
         if (await self._turn.session_now()).agent_mode in ("ask", "plan"):
             return no(_LOOK_ONLY)
         return no("The person said no to this step. Ask what they want instead, or go on without it.")
+
+
+def _in_rules(path: str | Path) -> str:
+    """Claude Code compares paths as Git Bash writes them, so C:\\Users is /c/Users in a rule."""
+    if os.name != "nt":
+        return str(path)
+    drive, rest = os.path.splitdrive(path)
+    return f"/{drive[0].lower()}{rest}".replace("\\", "/") if drive[1:] == ":" else str(path).replace("\\", "/")
 
 
 def _helper_name(given: dict[str, Any]) -> str | None:
@@ -959,8 +975,8 @@ def _as_text(content: Any) -> str:
 
 def _draft_words(name: str, written: str) -> str:
     found = re.search(r'"file_path"\s*:\s*"((?:[^"\\]|\\.)+)"', written)
-    file = found[1].rsplit("/", 1)[-1] if found else ""
-    if name == "Bash":
+    file = re.split(r"/|\\\\", found[1])[-1] if found else ""
+    if name in _SHELLS:
         return "Writing a command"
     if name not in ("Write", "Edit"):
         return ""

@@ -6,11 +6,10 @@ import asyncio
 import base64
 import io
 import json
-import os
 import shlex
 import socket
-import stat
 import subprocess
+import sys
 import tarfile
 import threading
 import time
@@ -75,12 +74,20 @@ from hypergravity_server.places.tunnels import (
     parse_tunnel_port,
     validate_tunnel_port,
 )
+from hypergravity_server.platform import is_process_alive
 from hypergravity_server.rights import route_scopes
 from tests.phone import DoorPhone, Keys, Left
+from tests.support.programs import private, shell_program
 from tests.test_channel import free_socket
 from tests.test_server import MockLMStudioClient
 
 VECTOR = Path(__file__).parents[2] / "tests/Channel/Tests/ChannelTests/vector.json"
+
+
+@pytest.fixture(autouse=True)
+def _a_mac(monkeypatch: pytest.MonkeyPatch) -> None:
+    if sys.platform == "win32":  # Nothing moves to a Windows computer yet, so nobody asks one for its projects.
+        monkeypatch.setattr("hypergravity_server.pairing.normalize_os", lambda: "darwin")
 
 
 @asynccontextmanager
@@ -372,7 +379,7 @@ def test_peers_store_mode_0600_keyed_by_server_id_and_corrupt_check(tmp_path: Pa
         relay_url="https://oovra-relay.pages.dev",
     )
     store.upsert(record)
-    assert stat.S_IMODE(store.path.stat().st_mode) == 0o600
+    assert private(store.path, 0o600)
     raw = json.loads(store.path.read_text(encoding="utf-8"))
     assert list(raw.keys()) == ["peer-studio-1"]
     assert raw["peer-studio-1"]["lan_url"] == "http://192.168.1.42:8765"
@@ -629,7 +636,7 @@ async def test_ssh_places_add_install_remove_and_host_key_refusal(tmp_path: Path
         assert added.status_code == 200
         place_id = added.json()["id"]
         assert added.json()["state"] == "helper_missing"
-        assert stat.S_IMODE(app.state.places.ssh_places.path.stat().st_mode) == 0o600
+        assert private(app.state.places.ssh_places.path, 0o600)
 
         # Install requires confirmed=true and returns confirm facts.
         unconfirmed = await mac.post(f"/api/places/{place_id}/install", json={"confirmed": False})
@@ -811,48 +818,39 @@ async def test_paired_mac_tunnel_end_to_end_limits_and_cleanup(tmp_path: Path) -
 
 
 async def test_ssh_tunnel_process_flags_and_cleanup(tmp_path: Path) -> None:
+    patience = 20.0 if sys.platform == "win32" else 2.0
+    # Git Bash counts its programs in its own way.
+    own_number = "cat /proc/$$/winpid" if sys.platform == "win32" else "echo $$"
     record_file = tmp_path / "argv.txt"
-    fake_ssh = tmp_path / "fake-ssh"
-    fake_ssh.write_text(
-        "#!/bin/sh\n"
-        f"printf '%s\\n' \"$@\" > {shlex.quote(str(record_file))}\n"
+    fake_ssh = shell_program(
+        tmp_path / "fake-ssh",
+        f"printf '%s\\n' \"$@\" > {shlex.quote(record_file.as_posix())}\n"
         "sleep 0.35\n"
         "echo 'debug1: Local forwarding listening on 127.0.0.1 port 55000.' >&2\n"
         "trap 'exit 0' TERM INT\n"
         "sleep 30\n",
-        encoding="utf-8",
     )
-    fake_ssh.chmod(0o755)
 
-    failing_ssh = tmp_path / "fail-ssh"
-    failing_ssh.write_text(
-        "#!/bin/sh\n"
+    failing_ssh = shell_program(
+        tmp_path / "fail-ssh",
         "sleep 0.35\n"
         "echo 'Host key verification failed.' >&2\n"
         "exit 255\n",
-        encoding="utf-8",
     )
-    failing_ssh.chmod(0o755)
 
-    short_lived_ssh = tmp_path / "short-ssh"
-    short_lived_ssh.write_text(
-        "#!/bin/sh\n"
+    short_lived_ssh = shell_program(
+        tmp_path / "short-ssh",
         "echo 'debug1: Local forwarding listening on 127.0.0.1 port 55001.' >&2\n"
         "sleep 0.4\n"
         "exit 1\n",
-        encoding="utf-8",
     )
-    short_lived_ssh.chmod(0o755)
 
     pid_file = tmp_path / "slow.pid"
-    slow_ssh = tmp_path / "slow-ssh"
-    slow_ssh.write_text(
-        "#!/bin/sh\n"
-        f"echo $$ > {shlex.quote(str(pid_file))}\n"
+    slow_ssh = shell_program(
+        tmp_path / "slow-ssh",
+        f"{own_number} > {shlex.quote(pid_file.as_posix())}\n"
         "sleep 30\n",
-        encoding="utf-8",
     )
-    slow_ssh.chmod(0o755)
 
     async def fake_preflight(host: str, *, timeout: float = 20.0, runner: Any = None) -> PreflightReport:
         return PreflightReport(os="linux", arch="x86_64", python_version="3.12.0", git_version="2.44.0", supported=True)
@@ -868,7 +866,7 @@ async def test_ssh_tunnel_process_flags_and_cleanup(tmp_path: Path) -> None:
 
     try:
         manager = TunnelManager(
-            registry, own_port=8765, ssh_binary=str(fake_ssh), start_grace_seconds=2.0
+            registry, own_port=8765, ssh_binary=str(fake_ssh), start_grace_seconds=patience
         )
         tunnel = await manager.open_tunnel(place_id, 5173)
         try:
@@ -885,14 +883,14 @@ async def test_ssh_tunnel_process_flags_and_cleanup(tmp_path: Path) -> None:
             assert active_proc.pid in cmd_registry._running
         finally:
             assert await manager.close_tunnel(place_id, tunnel["id"]) is True
-        deadline = time.monotonic() + 2.0
+        deadline = time.monotonic() + patience
         while active_proc.pid in cmd_registry._running and time.monotonic() < deadline:
             await asyncio.sleep(0.02)
         assert active_proc.pid not in cmd_registry._running
 
         # Delayed host-key failure (> old 0.25 s grace) still returns 403 and frees slot.
         fail_manager = TunnelManager(
-            registry, own_port=8765, ssh_binary=str(failing_ssh), start_grace_seconds=2.0
+            registry, own_port=8765, ssh_binary=str(failing_ssh), start_grace_seconds=patience
         )
         with pytest.raises(TunnelError) as exc_info:
             await fail_manager.open_tunnel(place_id, 5173)
@@ -902,38 +900,35 @@ async def test_ssh_tunnel_process_flags_and_cleanup(tmp_path: Path) -> None:
 
         # Exiting after reporting ready evicts the dead tunnel from _tunnels.
         evict_manager = TunnelManager(
-            registry, own_port=8765, ssh_binary=str(short_lived_ssh), start_grace_seconds=2.0
+            registry, own_port=8765, ssh_binary=str(short_lived_ssh), start_grace_seconds=patience
         )
         evicted = await evict_manager.open_tunnel(place_id, 5173)
-        deadline = time.monotonic() + 2.0
+        deadline = time.monotonic() + patience
         while evicted["id"] in evict_manager._tunnels and time.monotonic() < deadline:
             await asyncio.sleep(0.02)
         assert evicted["id"] not in evict_manager._tunnels
 
         # Cancelling while opening kills the subprocess and clears CommandRegistry.
         cancel_manager = TunnelManager(
-            registry, own_port=8765, ssh_binary=str(slow_ssh), start_grace_seconds=5.0
+            registry, own_port=8765, ssh_binary=str(slow_ssh), start_grace_seconds=patience + 3
         )
         open_task = asyncio.create_task(cancel_manager.open_tunnel(place_id, 5173))
-        deadline = time.monotonic() + 2.0
-        while not pid_file.exists() and time.monotonic() < deadline:
+        deadline = time.monotonic() + patience
+        while not (pid_file.exists() and pid_file.read_text()) and time.monotonic() < deadline:
             await asyncio.sleep(0.02)
         assert pid_file.exists()
         slow_pid = int(pid_file.read_text(encoding="utf-8").strip())
         open_task.cancel()
         with suppress(asyncio.CancelledError):
             await open_task
-        deadline = time.monotonic() + 2.0
+        deadline = time.monotonic() + patience
         while time.monotonic() < deadline:
-            try:
-                os.kill(slow_pid, 0)
-            except ProcessLookupError:
+            if not is_process_alive(slow_pid):
                 break
             await asyncio.sleep(0.02)
-        with pytest.raises(ProcessLookupError):
-            os.kill(slow_pid, 0)
+        assert not is_process_alive(slow_pid)
         assert cancel_manager._pending_by_place == {}
-        deadline = time.monotonic() + 2.0
+        deadline = time.monotonic() + patience
         while slow_pid in cmd_registry._running and time.monotonic() < deadline:
             await asyncio.sleep(0.02)
         assert slow_pid not in cmd_registry._running

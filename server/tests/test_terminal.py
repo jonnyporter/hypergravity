@@ -4,16 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import itertools
 import os
-import stat
 import subprocess
 import time
 from pathlib import Path
 
 import pytest
+from support.programs import private
 
+from hypergravity_server import platform, words
 from hypergravity_server import terminal as terminal_mod
-from hypergravity_server import words
 from hypergravity_server.files.hiding import Stream, Values
 from hypergravity_server.files.net import set_global_values
 from hypergravity_server.git_run import GitProblem
@@ -31,6 +32,8 @@ from hypergravity_server.terminal import (
     resolve_shell,
 )
 
+ON_WINDOWS = os.name == "nt"
+GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
 KEY = "sk_live_51HabcXYZ0123456789qrst"
 UNLISTED_TOKEN = "ghp_UnlistedSecretToken1234567890"
 
@@ -49,7 +52,8 @@ async def _collect_until(
 ) -> tuple[str, int | None]:
     chunks: list[str] = []
     exit_code: int | None = None
-    deadline = time.monotonic() + timeout
+    # A console and the shell of Git take their time on Windows, most of all beside other work.
+    deadline = time.monotonic() + (max(timeout, 90) if ON_WINDOWS else timeout)
     while time.monotonic() < deadline:
         left = deadline - time.monotonic()
         try:
@@ -191,7 +195,8 @@ def pty_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path
     copy = tmp_path / "copy"
     copy.mkdir()
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("SHELL", "/bin/sh")
+    # What these tests type is for a shell as on the Mac. Git brings one to Windows.
+    monkeypatch.setenv("SHELL", GIT_BASH if ON_WINDOWS else "/bin/sh")
     monkeypatch.setenv("HYPERGRAVITY_TOKEN", "hg-secret-token-value")
     monkeypatch.setenv("HYPERGRAVITY_CUSTOM_SECRET", "hg-custom-secret")
     monkeypatch.setenv("CLAUDECODE", "1")
@@ -208,8 +213,12 @@ def reset_global_secrets() -> object:
 
 def test_shell_resolution_and_size_clamping(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SHELL", str(tmp_path / "missing-shell"))
-    assert resolve_shell() in ("/bin/zsh", "/bin/sh")
-    assert resolve_shell("/bin/sh") == "/bin/sh"
+    if ON_WINDOWS:
+        assert Path(resolve_shell()).name in ("pwsh.exe", "powershell.exe")
+        assert Path(resolve_shell(GIT_BASH)) == Path(GIT_BASH)
+    else:
+        assert resolve_shell() in ("/bin/zsh", "/bin/sh")
+        assert resolve_shell("/bin/sh") == "/bin/sh"
     assert clamp_size(0, -5) == (1, 1)
     assert clamp_size(9999, 9999) == (500, 200)
     assert decode_input_frame(base64.b64encode(b"hi").decode("ascii")) == b"hi"
@@ -230,10 +239,8 @@ async def test_pty_env_resize_alt_screen_and_exit(pty_env: tuple[Path, Path, Pat
         term = await manager.create("s1", copy, project_root=project, cols=80, rows=24)
         queue = term.subscribe()
 
-        log_mode = stat.S_IMODE(term.log_path.stat().st_mode)
-        dir_mode = stat.S_IMODE(term.log_path.parent.stat().st_mode)
-        assert log_mode == 0o600
-        assert dir_mode == 0o700
+        assert private(term.log_path, 0o600)
+        assert private(term.log_path.parent)
         assert term.info().is_history is False
 
         await _prepare_quiet_shell(term, queue)
@@ -343,7 +350,7 @@ async def test_log_ring_cap_and_mode_0600(pty_env: tuple[Path, Path, Path]) -> N
         await _collect_until(queue, lambda text, _c: "TAIL_MARKER" in text, timeout=15.0)
         size = term.log_path.stat().st_size
         assert size <= MAX_LOG_BYTES
-        assert stat.S_IMODE(term.log_path.stat().st_mode) == 0o600
+        assert private(term.log_path, 0o600)
         raw = term.log_path.read_bytes()
         assert b"TAIL_MARKER" in raw
         assert b"HEAD_MARKER" not in raw
@@ -384,7 +391,8 @@ async def test_close_session_and_close_all_logs(pty_env: tuple[Path, Path, Path]
     q2 = t2.subscribe()
     await _prepare_quiet_shell(t1, q1)
     # Keep default job control enabled so SIGHUP propagation and child job cleanup are exercised.
-    t1.write(b"sleep 60 & echo $! > bg.pid; printf 'BG_%s\\n' READY\n")
+    number = b"cat /proc/$!/winpid" if ON_WINDOWS else b"echo $!"
+    t1.write(b"sleep 60 & " + number + b" > bg.pid; printf 'BG_%s\\n' READY\n")
     await _collect_until(q1, lambda text, _c: "BG_READY" in text)
     bg_pid = int(pid_file.read_text().strip())
 
@@ -399,9 +407,7 @@ async def test_close_session_and_close_all_logs(pty_env: tuple[Path, Path, Path]
     assert manager.get(t1.id) is None
     deadline = time.monotonic() + 1.0
     while time.monotonic() < deadline:
-        try:
-            os.kill(bg_pid, 0)
-        except ProcessLookupError:
+        if platform.process_start_time(bg_pid) is None:
             break
         await asyncio.sleep(0.02)
     else:
@@ -603,6 +609,53 @@ async def test_log_compacts_to_watermark_and_avoids_per_chunk_rewrite(
         await manager.close_all()
 
 
+@pytest.mark.skipif(not ON_WINDOWS, reason="The console of Windows")
+async def test_console_of_windows(pty_env: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    """PowerShell is what a person gets there. A build that says much must not wait for whoever reads it."""
+    copy, project, logs = pty_env
+    monkeypatch.delenv("SHELL")
+    manager = TerminalManager(logs_dir=logs)
+    try:
+        term = await manager.create("s1", copy, project_root=project)
+        queue = term.subscribe()
+        await _collect_until(queue, lambda text, _c: "PS " in text)
+        term.write(b"\"ROOT=$env:T3CODE_PROJECT_ROOT|TOK=$env:HYPERGRAVITY_TOKEN|APP=$env:APPDATA|\"\r")
+        told, _ = await _collect_until(queue, lambda text, _c: "ROOT=C" in text and "|\r\n" in text)
+        plain = told.replace("\r\n", "")
+        assert f"ROOT={project.resolve()}|TOK=|APP={os.environ['APPDATA']}|" in plain
+        term.write(b"foreach ($i in 1..15000) { 'x' * 60 }; 'TAIL_' + 'MARKER'\r")
+        pieces = itertools.count()
+        await _collect_until(queue, lambda text, _c: next(pieces) < 0 or "TAIL_MARKER" in text)
+        # As it comes from the console it would be 24,000 pieces and take ten times as long, whatever else goes on here.
+        assert next(pieces) < 8000
+        term.write(b"exit 7\r")
+        _, code = await _collect_until(queue, lambda _t, code: code is not None)
+        assert code == 7
+    finally:
+        await manager.close_all()
+
+
+@pytest.mark.skipif(not ON_WINDOWS, reason="The console of Windows")
+async def test_console_that_never_starts_leaves_no_folder(pty_env: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    copy, _, logs = pty_env
+    logs.mkdir(exist_ok=True)
+    made: list[Path] = []
+
+    def fail(self: terminal_mod.TerminalSession, *_: object) -> None:
+        made.append(Path(self.cwd))
+        raise terminal_mod.TerminalError("no console")
+
+    monkeypatch.setattr(terminal_mod.TerminalSession, "_spawn_conpty", fail)
+    with pytest.raises(terminal_mod.TerminalError):
+        terminal_mod.TerminalSession(
+            terminal_id="t1", session_id="s1", cwd=str(copy), project_root=None, title="Install", cols=80, rows=24,
+            log_path=logs / "t1.log", shell_path="powershell.exe", setup_command="npm ci",
+            tracker=terminal_mod._SecretTracker([]), loop=asyncio.get_running_loop(),
+        )  # fmt: skip
+    assert made and not made[0].exists()
+
+
+@pytest.mark.skipif(ON_WINDOWS, reason="Windows has no poll")
 async def test_reader_poll_error_triggers_eof_instead_of_hanging(
     pty_env: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:

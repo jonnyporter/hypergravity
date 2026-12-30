@@ -26,6 +26,7 @@ if str(SERVER) not in sys.path:
 
 from hypergravity_server import project_text  # noqa: E402
 from hypergravity_server.files.spots import Refused, Spot, held, parts_of, true_folder  # noqa: E402
+from hypergravity_server.platform import at  # noqa: E402
 from hypergravity_server.localmodels.mlx_worker.drafts import MOST as ENGINE_MOST, Lookup  # noqa: E402
 
 DEFAULT_MOST = 7
@@ -252,10 +253,10 @@ def _read_project_file(root: str, rel: str) -> str | None:
     max_bytes = project_text._MAX_FILE_BYTES
     try:
         with held(spot) as folder:
-            seen = os.stat(spot.name, dir_fd=folder, follow_symlinks=False)
+            seen = at.stat(spot.name, dir_fd=folder, follow_symlinks=False)
             if not stat.S_ISREG(seen.st_mode) or (getattr(seen, "st_flags", 0) & project_text._IS_ELSEWHERE):
                 return None
-            fd = os.open(spot.name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=folder)
+            fd = at.open(spot.name, os.O_RDONLY | at.O_NONBLOCK | at.O_NOFOLLOW, dir_fd=folder)
             try:
                 about = os.fstat(fd)
                 if not stat.S_ISREG(about.st_mode) or (getattr(about, "st_flags", 0) & project_text._IS_ELSEWHERE):

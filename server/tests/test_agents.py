@@ -6,7 +6,6 @@ import asyncio
 import json
 import os
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
@@ -18,7 +17,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from hypergravity_server import git_work
+from hypergravity_server import git_work, platform
 from hypergravity_server.git_run import GitProblem
 from hypergravity_server.agent import (
     AgentRunner,
@@ -41,6 +40,7 @@ from hypergravity_server.files import rules, where
 from hypergravity_server.lmstudio import LMStudioClient
 from hypergravity_server.main import create_app
 from hypergravity_server.models import ChatMessage, SessionSummary
+from support.programs import private, python_program, there
 
 EVERYONE = ["claude", "codex", "antigravity"]
 STAND_IN = Path(__file__).parent / "support" / "fake_agents.py"
@@ -49,6 +49,11 @@ STAND_IN = Path(__file__).parent / "support" / "fake_agents.py"
 def put_stand_in(program: Path) -> None:
     """It plays whatever program it is named after."""
     program.parent.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "win32":
+        script = program.with_name(f".{program.name}.py")
+        script.write_text(STAND_IN.read_text(encoding="utf-8"), encoding="utf-8")
+        python_program(program, script, plays=program)
+        return
     program.write_text(f"#!{sys.executable}\n{STAND_IN.read_text()}")
     program.chmod(0o755)
 
@@ -77,7 +82,7 @@ class Desk:
         return made
 
     async def until(self, true: Callable[[], Any], what: str = "it") -> Any:
-        for _ in range(600):
+        for _ in range(2400 if sys.platform == "win32" else 600):  # Programs start slowly there.
             if found := true():
                 return found
             await asyncio.sleep(0.01)
@@ -162,6 +167,7 @@ async def test_says_when_a_program_is_missing(desk: Desk, tmp_path: Path) -> Non
     assert "Codex isn’t installed on your computer" in (desk.event("error") or {})["message"]
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="Only macOS has sandbox-exec")
 @pytest.mark.parametrize("agent", EVERYONE)
 async def test_updates_do_not_wrap_external_agents(desk: Desk, agent: str, monkeypatch: pytest.MonkeyPatch) -> None:
     from hypergravity_server import update_paths
@@ -468,6 +474,12 @@ async def test_passes_questions_on(desk: Desk, agent: str) -> None:
     assert "Red" in json.dumps(desk.notes("answer"))
 
 
+def _runs_from(folder: Path) -> list[int]:
+    from hypergravity_server.platform.win_callers import query_pid_image_path
+
+    return [pid for pid in platform.snapshot_processes() if Path(query_pid_image_path(pid) or "").is_relative_to(folder)]
+
+
 @pytest.mark.parametrize("agent", EVERYONE)
 async def test_stops_and_leaves_nothing_running(desk: Desk, agent: str) -> None:
     session = await desk.session(agent)
@@ -476,10 +488,13 @@ async def test_stops_and_leaves_nothing_running(desk: Desk, agent: str) -> None:
     await desk.runner.stop(session.id)
     assert await desk.done(session) == "stopped"
     assert (await desk.messages(session))[-1].content == "Working on it"
-    left = await asyncio.create_subprocess_exec(
-        "/usr/bin/pgrep", "-f", str(desk.folder.parent / "programs"), stdout=asyncio.subprocess.PIPE
-    )
-    assert (await left.communicate())[0] == b""
+    if sys.platform == "win32":
+        await desk.until(lambda: not _runs_from(desk.folder.parent / "programs"), "the end of the program")
+    else:
+        left = await asyncio.create_subprocess_exec(
+            "/usr/bin/pgrep", "-f", str(desk.folder.parent / "programs"), stdout=asyncio.subprocess.PIPE
+        )
+        assert (await left.communicate())[0] == b""
     # And it can go on afterwards.
     assert await desk.says(session, "again") == "completed"
 
@@ -663,6 +678,7 @@ async def test_the_files_can_be_put_back(desk: Desk) -> None:
     assert not (desk.folder / "hello.txt").exists()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows keeps the PATH of a person in the registry, not in a file of the shell")
 async def test_asks_the_shell_for_its_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / ".zshrc").write_text(f'export PATH="{tmp_path}/my tools:$PATH"\n')
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -677,10 +693,11 @@ async def test_asks_the_shell_for_its_path(tmp_path: Path, monkeypatch: pytest.M
 
 async def test_looking_again_shows_that_it_looks(desk: Desk) -> None:
     agents = desk.runner.agents
-    (desk.notes_file.parent / "codex").rename(desk.notes_file.parent / "codex-away")
+    codex = there(desk.notes_file.parent / "codex")
+    codex.rename(desk.notes_file.parent / "codex-away")
     by_id = {info.id: info for info in await agents.settled()}
     assert by_id["codex"].state == "missing" and by_id["claude"].state == "ready"
-    (desk.notes_file.parent / "codex-away").rename(desk.notes_file.parent / "codex")
+    (desk.notes_file.parent / "codex-away").rename(codex)
     by_id = {info.id: info for info in await agents.look(again=True)}
     assert by_id["codex"].state == "checking" and by_id["claude"].state == "ready"
     assert {info.state for info in await agents.settled()} == {"ready"}
@@ -771,7 +788,7 @@ async def test_claude_open_writes_pid_config_and_close_removes_it(
         assert config.parent == tmp_path
         assert config.name.startswith(f"hypergravity-{os.getpid()}-")
         assert config.name.endswith(".json")
-        assert stat.S_IMODE(config.stat().st_mode) == 0o600
+        assert private(config, 0o600)
         assert remove_leftovers(tmp_path) == 0
         assert config.exists()
     finally:
@@ -1082,7 +1099,7 @@ async def test_only_this_sessions_unchanged_temporary_file(desk: Desk) -> None:
     other = await desk.session("claude", agent_mode="auto", sandbox_policy="workspace")
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch).resolve() / "own.txt"
-        command, remove = f"touch {path}", f"rm -f {path}"
+        command, remove = f"touch {path.as_posix()}", f"rm -f {path.as_posix()}"
         folder = str(desk.folder)
         turn = AgentTurn(desk.runner, session, "run")
         await turn.step("write", "run_command", {"command": command})
@@ -1095,6 +1112,24 @@ async def test_only_this_sessions_unchanged_temporary_file(desk: Desk) -> None:
         assert not await desk.runner.calm_command(session, remove, folder)
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="The commands of Windows")
+def test_stop_only_our_children_on_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    from hypergravity_server.agents import owned
+
+    parents = {20: 10, 21: 20, 33: 1, 44: 10}
+    began = {10: 5.0, 20: 6.0, 21: 7.0, 33: 1.0, 44: 2.0}  # 44 is older than 10, so its real parent is gone.
+    monkeypatch.setattr(owned.platform, "snapshot_processes", lambda: parents)
+    monkeypatch.setattr(owned.platform, "process_start_time", began.get)
+    for stop in ("taskkill /PID 21 /T /F", "taskkill //F //PID 21", "Stop-Process -Id 21 -Force", "stop-process 21"):
+        assert owned.other_targets(stop, 10) == [], stop
+    assert owned.other_targets("taskkill /F /PID 33", 10) == [33]
+    assert owned.other_targets("Stop-Process -Id 10", 10) == [10]
+    assert owned.other_targets("taskkill /PID 44", 10) == [44]
+    for command in ("taskkill /IM node.exe /F", "Stop-Process -Name node", "taskkill /PID 21 & del x", "kill 21"):
+        assert owned.other_targets(command, 10) is None, command
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="The commands of the Mac. Those of Windows are above.")
 def test_stop_only_our_children(monkeypatch: pytest.MonkeyPatch) -> None:
     from hypergravity_server.agents import owned
 
@@ -1117,3 +1152,17 @@ def test_stop_only_our_children(monkeypatch: pytest.MonkeyPatch) -> None:
     assert owned.other_targets("kill 33", 10) == [33]
     for command in ("kill -1", "kill 0", "kill 21 33", "kill 21; rm x", 'pkill -f ".*"', 'pkill -f "$name"'):
         assert owned.other_targets(command, 10) is None
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Only there an agent works with PowerShell")
+async def test_looking_with_powershell_is_as_calm(desk: Desk) -> None:
+    from hypergravity_server.starting import as_powershell
+
+    (desk.folder / "src").mkdir()
+    (desk.folder / "src" / "a.py").write_text("print(1)\n")
+    session = await desk.session("codex")
+    for command, calm in {
+        r"Get-Content src\a.py": True, "Get-ChildItem": True, r"cat src\a.py | Select-Object -First 5": True, "Get-ChildItem -Recurse": False,
+        r"Remove-Item src\a.py": False, r"Get-Content $HOME\.ssh\id_rsa": False, r"Get-Content src\a.py > b": False, "Get-Content 'a": False,
+    }.items():  # fmt: skip
+        assert await desk.runner.calm_command(session, as_powershell(command), str(desk.folder)) is calm, command

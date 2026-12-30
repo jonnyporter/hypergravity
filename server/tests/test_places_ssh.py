@@ -9,7 +9,6 @@ import json
 import os
 import shlex
 import signal
-import stat
 import subprocess
 import sys
 import tarfile
@@ -65,6 +64,12 @@ from hypergravity_server.places import (
 )
 from hypergravity_server.places.bundle import _CLAUDE_AUTH_PY
 from hypergravity_server.places.ssh import FRAME_HEADER
+from tests.support.programs import SHELL
+from tests.support.programs import shell_program as _make_script
+
+on_the_other_computer = pytest.mark.skipif(
+    sys.platform == "win32", reason="What it starts runs on the other computer, which is a Mac or has Linux"
+)
 
 
 def _make_bundle(
@@ -114,12 +119,6 @@ def _make_bundle(
     )
 
 
-def _make_script(path: Path, body: str) -> Path:
-    path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
-    path.chmod(path.stat().st_mode | stat.S_IXUSR)
-    return path
-
-
 def _local_shell_runner(home: Path, *, fail_stderr: str | None = None, fail_code: int = 255):
     async def runner(
         host: str,
@@ -132,7 +131,7 @@ def _local_shell_runner(home: Path, *, fail_stderr: str | None = None, fail_code
             return SshResult(returncode=fail_code, stdout=b"", stderr=fail_stderr)
         env = {**os.environ, "HOME": str(home), "PATH": os.environ.get("PATH", "/usr/bin:/bin")}
         proc = await asyncio.create_subprocess_exec(
-            "/bin/sh",
+            SHELL,
             "-c",
             command,
             env=env,
@@ -815,13 +814,13 @@ def test_parse_preflight_variants() -> None:
 
 async def test_run_preflight_uses_ssh_runner() -> None:
     preflight_cmd = build_preflight_command(__version__)
-    assert subprocess.run(["/bin/sh", "-n", "-c", preflight_cmd], check=False).returncode == 0
+    assert subprocess.run([SHELL, "-n", "-c", preflight_cmd], check=False).returncode == 0
     assert subprocess.run(
-        ["/bin/sh", "-n", "-c", build_install_command("2.0.0", "a" * 64, nonce="abcdef0123456789")],
+        [SHELL, "-n", "-c", build_install_command("2.0.0", "a" * 64, nonce="abcdef0123456789")],
         check=False,
     ).returncode == 0
-    assert subprocess.run(["/bin/sh", "-n", "-c", build_remove_command("2.0.0")], check=False).returncode == 0
-    assert subprocess.run(["/bin/sh", "-n", "-c", build_remove_command()], check=False).returncode == 0
+    assert subprocess.run([SHELL, "-n", "-c", build_remove_command("2.0.0")], check=False).returncode == 0
+    assert subprocess.run([SHELL, "-n", "-c", build_remove_command()], check=False).returncode == 0
 
     seen: list[str] = []
 
@@ -877,7 +876,10 @@ def test_stdio_sigterm_exits_cleanly_and_releases_lock() -> None:
     try:
         write_frame_sync(proc.stdin, {"id": 1, "type": "ping"})
         assert read_frame_sync(proc.stdout) == {"id": 1, "type": "pong", "version": __version__}
-        proc.send_signal(signal.SIGTERM)
+        if sys.platform == "win32":
+            proc.stdin.close()  # Windows has no signal that asks. There the end of the connection does.
+        else:
+            proc.send_signal(signal.SIGTERM)
         assert proc.wait(timeout=10) == 0
     finally:
         for pipe in (proc.stdin, proc.stdout, proc.stderr):
@@ -891,6 +893,7 @@ def test_stdio_sigterm_exits_cleanly_and_releases_lock() -> None:
     lock.release()
 
 
+@on_the_other_computer
 async def test_install_upgrade_signal_and_backup_cleanup(tmp_path: Path) -> None:
     home = tmp_path / "sig-home"
     home.mkdir()
@@ -909,7 +912,7 @@ async def test_install_upgrade_signal_and_backup_cleanup(tmp_path: Path) -> None
     )
     hup_cmd = build_install_command("2.0.0", v2.sha256, nonce="1111111122222222")
     hup_proc = await asyncio.create_subprocess_exec(
-        "/bin/sh",
+        SHELL,
         "-c",
         hup_cmd,
         env={**os.environ, "HOME": str(home), "PATH": f"{stub_hup}:{os.environ['PATH']}"},
@@ -925,7 +928,7 @@ async def test_install_upgrade_signal_and_backup_cleanup(tmp_path: Path) -> None
     # SIGTERM during upload exits with 143 and deletes staging without running later checks.
     term_cmd = build_install_command("2.0.0", v2.sha256, nonce="3333333344444444")
     term_proc = await asyncio.create_subprocess_exec(
-        "/bin/sh",
+        SHELL,
         "-c",
         term_cmd,
         env={**os.environ, "HOME": str(home), "PATH": os.environ["PATH"]},
@@ -954,7 +957,7 @@ async def test_install_upgrade_signal_and_backup_cleanup(tmp_path: Path) -> None
     )
     rm_cmd = build_install_command("2.0.0", v2.sha256, nonce="5555555566666666")
     rm_proc = await asyncio.create_subprocess_exec(
-        "/bin/sh",
+        SHELL,
         "-c",
         rm_cmd,
         env={**os.environ, "HOME": str(home), "PATH": f"{stub_rm}:{os.environ['PATH']}"},
@@ -967,6 +970,7 @@ async def test_install_upgrade_signal_and_backup_cleanup(tmp_path: Path) -> None
     assert "v2" in (target / "bin" / "python").read_text(encoding="utf-8")
 
 
+@on_the_other_computer
 async def test_remove_stops_live_stdio_gracefully(tmp_path: Path) -> None:
     home = tmp_path / "live-home"
     ver_dir = home / ".hypergravity" / "remote" / "2.0.0"
@@ -1081,6 +1085,7 @@ async def test_cancellation_cleans_registry_and_call_send_timeout(tmp_path: Path
     assert closed_exc.value.kind == "closed"
 
 
+@on_the_other_computer
 async def test_install_and_remove_remote_helper_atomic(tmp_path: Path) -> None:
     home = tmp_path / "remote-home"
     home.mkdir()

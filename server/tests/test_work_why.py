@@ -516,6 +516,52 @@ async def test_work_why_subdirectory_workspace_and_committed_hand_edit(tmp_path:
         await why.close()
 
 
+@pytest.mark.parametrize(("convert", "rule", "kept"), [
+    ("true", "", b"\n"),  # As Git for Windows is set up.
+    ("false", "* text=auto\n", b"\n"),
+    ("false", "", b"\r\n"),
+    ("true", "* -text\n", b"\r\n"),
+])  # fmt: skip
+async def test_work_why_knows_a_step_whatever_git_does_to_the_line_ends(
+    tmp_path: Path, convert: str, rule: str, kept: bytes
+) -> None:
+    db = Database(get_db_path())
+    await db.init()
+    repo = _make_repo(tmp_path)
+    _git(repo, "config", "core.autocrlf", convert)
+    if rule:
+        (repo / ".gitattributes").write_bytes(rule.encode())
+    first, second = b"const wait = 1000;\r\n", b"const wait = 1000;\r\nconst burstLimitForEveryCaller = 5;\r\n"
+    limits, fresh = repo / "limits.ts", repo / "new.ts"
+    limits.write_bytes(first)
+    _commit(repo, "Limits")
+    await db.create_session(
+        session_id="s-ends", title="Line ends", workspace_path=str(repo), agent_id="codex", model_id="default"
+    )
+    await _add_step_message(db, "s-ends", "m-ends", "tc-ends")
+    why = WorkWhy(db=db)
+    try:
+        limits.write_bytes(second)
+        await why.wrote("s-ends", "Add a burst limit", "tc-ends", "codex", "limits.ts", first, second, folder=repo)
+        fresh.write_bytes(second)
+        await why.wrote("s-ends", "Add a burst limit", "tc-ends", "codex", "new.ts", b"", second, folder=repo)
+        before = await why.why(repo, "limits.ts", 2, second)
+        assert (before.kind, before.confidence) == ("step", "exact")
+        sha = _commit(repo, "Burst limit")
+        for name in ("limits.ts", "new.ts"):
+            stored = subprocess.run(["git", "cat-file", "blob", f"HEAD:{name}"], cwd=repo, capture_output=True, check=True).stdout
+            assert stored == second.replace(b"\r\n", kept)
+        # The app was not told of the commit, so only the file itself says that it is the same.
+        for shown in (second, second.decode()):
+            for name in ("limits.ts", "new.ts"):
+                found = await why.why(repo, name, 2, shown)
+                assert (found.kind, found.confidence, found.commit, found.message_id) == ("step", "exact", sha, "m-ends")
+        old = await why.why(repo, "limits.ts", 1, second)
+        assert old.kind == "git" and old.commit != sha
+    finally:
+        await why.close()
+
+
 async def test_old_projects_release_history_files_and_keep_their_lines(tmp_path: Path) -> None:
     why = WorkWhy(store_dir=tmp_path / "history")
     first = None

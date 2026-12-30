@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import json
 import os
-import stat
 import sys
 import threading
 import time
@@ -17,6 +16,7 @@ import aiosqlite
 import pytest
 from pydantic import ValidationError
 
+from support.rights import has_rights
 from hypergravity_server.db import Database
 from hypergravity_server.files.net import Nets
 from hypergravity_server.models import (
@@ -636,13 +636,13 @@ def test_proof_store_save_read_permissions_and_magic_bytes(
 
     before = save_artifact("s1", "before", JPEG_BYTES, artifact_id="p_before")
     assert before.path == proof_root() / "s1" / "p_before.jpg"
-    assert stat.S_IMODE(before.path.stat().st_mode) == 0o600
-    assert stat.S_IMODE(before.path.parent.stat().st_mode) == 0o700
+    assert has_rights(before.path, 0o600)
+    assert has_rights(before.path.parent, 0o700)
     assert read_artifact("s1", "p_before") == (JPEG_BYTES, "image/jpeg")
 
     rec = save_artifact("s1", "recording", MP4_HEADER + b"\x00" * 32, artifact_id="p_rec")
     assert rec.path == proof_root() / "s1" / "p_rec.mp4"
-    assert stat.S_IMODE(rec.path.stat().st_mode) == 0o600
+    assert has_rights(rec.path, 0o600)
     assert read_artifact("s1", "p_rec") == (MP4_HEADER + b"\x00" * 32, "video/mp4")
 
     # Failing to write a replacement keeps the previous file under the other extension.

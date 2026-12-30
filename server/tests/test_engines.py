@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import fcntl
 import json
 import os
 import plistlib
@@ -20,6 +19,8 @@ from typing import Any
 
 import pytest
 
+from support.programs import script_program
+from support.rights import has_rights
 from hypergravity_server.localmodels import fit, keep, kept as kept_mod, llama, mlx, process, sandbox, service, thinking, words
 from hypergravity_server.localmodels.find import Found
 from hypergravity_server.localmodels.kept import Kept
@@ -28,6 +29,7 @@ from hypergravity_server.localmodels.mac import in_memory
 from hypergravity_server.localmodels.mlx import MlxEngine
 from hypergravity_server.localmodels.process import Child, EngineError
 from hypergravity_server.localmodels.service import Installed, LocalModels
+from hypergravity_server.platform import is_process_alive
 
 SUPPORT = Path(__file__).parent / "support"
 
@@ -55,6 +57,7 @@ def python(code: str, tmp_path: Path, **more: Any) -> Child:
 # --- The walls ---------------------------------------------------------------------------------
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="The sandbox is a part of macOS")
 async def test_an_engine_can_only_touch_what_it_is_given(tmp_path: Path) -> None:
     (tmp_path / "diary.txt").write_text("private")
     (tmp_path / "models").mkdir()
@@ -93,6 +96,7 @@ async def test_an_engine_can_only_touch_what_it_is_given(tmp_path: Path) -> None
         await child.end()
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="The sandbox is a part of macOS")
 def test_a_path_can_not_break_out_of_the_rules(tmp_path: Path) -> None:
     odd = tmp_path / 'a" b)(allow network*)\\'
     rules = sandbox.profile(Path("/bin/ls"), folders=[odd], files=[], own=tmp_path)
@@ -103,6 +107,7 @@ def test_a_path_can_not_break_out_of_the_rules(tmp_path: Path) -> None:
         sandbox.profile(Path("/bin/ls"), folders=[tmp_path / "a\nb"], files=[], own=tmp_path)
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="The sandbox is a part of macOS")
 async def test_what_macos_builds_for_a_program_can_have_folders_of_its_own(tmp_path: Path) -> None:
     program, name = Path(os.path.realpath(sys.executable)), f"net.oovra.hypergravity.test-{os.getpid()}"
     temporary, caches = (Path(os.path.realpath(os.confstr(which) or "")) for which in (65537, 65538))
@@ -135,6 +140,7 @@ async def test_what_macos_builds_for_a_program_can_have_folders_of_its_own(tmp_p
     ]
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="The sandbox is a part of macOS")
 async def test_a_program_of_a_signed_app_names_its_folders_itself(tmp_path: Path) -> None:
     """There macOS ignores the variable. Without the folders it builds everything for the graphics chip anew, each
     time a model is loaded."""
@@ -173,7 +179,7 @@ async def test_a_program_of_a_signed_app_names_its_folders_itself(tmp_path: Path
 async def test_its_private_folder_is_only_for_this_user_and_goes_with_it(tmp_path: Path) -> None:
     child = python("import sys; sys.stdin.read()", tmp_path)
     await child.start()
-    assert child.own.stat().st_mode & 0o777 == 0o700
+    assert has_rights(child.own, 0o700)
     assert child.alive
     await child.end()
     assert child.exit_code == 0
@@ -192,7 +198,7 @@ async def test_one_that_does_not_listen_is_ended_all_the_same(tmp_path: Path) ->
     await child.start()
     assert await anext(child.lines()) == "here"
     await child.end(patience=0.1)
-    assert child.exit_code == -9
+    assert child.exit_code == (-9 if sys.platform != "win32" else child.exit_code) != 0
 
 
 async def test_an_engine_ends_when_the_helper_is_gone(tmp_path: Path) -> None:
@@ -212,9 +218,7 @@ async def test_an_engine_ends_when_the_helper_is_gone(tmp_path: Path) -> None:
     helper = subprocess.run([sys.executable, "-c", code, str(tmp_path)], capture_output=True, text=True)
     pid = int(helper.stdout)
     for _ in range(100):
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
+        if not is_process_alive(pid):
             return
         await asyncio.sleep(0.05)
     os.kill(pid, 9)
@@ -226,7 +230,10 @@ def test_the_memory_of_a_process_is_known() -> None:
     assert process.own_memory(2**22 + 1) == 0
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="Only macOS lets a program keep a file out of memory with fcntl")
 def test_how_much_of_a_file_is_in_memory(tmp_path: Path) -> None:
+    import fcntl
+
     file, size, no_cache = tmp_path / "weights", 64 * 2**20, 48
     with open(file, "wb") as made:
         fcntl.fcntl(made.fileno(), no_cache, 1)
@@ -271,15 +278,13 @@ def test_what_macos_takes_out_of_memory_is_noticed(
 @pytest.fixture
 async def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Runs the stand-in without the sandbox, which does not start scripts."""
-    program = tmp_path / "llama-server"
-    program.write_text(f"#!{sys.executable}\n" + (SUPPORT / "fake_llama.py").read_text())
+    program = script_program(tmp_path / "llama-server", f"#!{sys.executable}\n" + (SUPPORT / "fake_llama.py").read_text(encoding="utf-8"))
     outside = tmp_path / "no-sandbox"
     outside.write_text('#!/bin/sh\nshift 2\nexec "$@"\n')
-    for file in (program, outside):
-        file.chmod(0o755)
+    outside.chmod(0o755)
     monkeypatch.setattr(sandbox, "SANDBOX_EXEC", str(outside))
     engines: list[llama.LlamaEngine] = []
-    short = Path(tempfile.mkdtemp(prefix="hg-", dir=os.environ.get("TMPDIR", "/tmp")))
+    short = Path(tempfile.mkdtemp(prefix="hg-", dir=os.environ.get("TMPDIR", "/tmp") if os.name != "nt" else None))
 
     def make(**acts: Any) -> llama.LlamaEngine:
         model = tmp_path / "model.gguf"
@@ -324,15 +329,16 @@ async def test_it_loads_with_progress_and_answers(run: Any, tmp_path: Path) -> N
     assert events[3].figures == {
         "kept": 0, "read": 800, "read_seconds": 4.0, "written": 20, "write_seconds": 1.0, "guessed": 3,
     }
-    # macOS does not count the file of the weights as the program's own memory.
-    weights = tmp_path / "weights"
-    weights.write_bytes(b"x" * 50_000_000)
-    before, engine.found.files = engine.memory_bytes(), [str(weights)]
-    engine.look()
-    assert 49_000_000 < engine.memory_bytes() - before < 60_000_000
-    weights.unlink()
-    engine.look()
-    assert 49_000_000 < engine.memory_bytes() - before < 60_000_000
+    if sys.platform == "darwin":
+        # macOS does not count the file of the weights as the program's own memory. Others do.
+        weights = tmp_path / "weights"
+        weights.write_bytes(b"x" * 50_000_000)
+        before, engine.found.files = engine.memory_bytes(), [str(weights)]
+        engine.look()
+        assert 49_000_000 < engine.memory_bytes() - before < 60_000_000
+        weights.unlink()
+        engine.look()
+        assert 49_000_000 < engine.memory_bytes() - before < 60_000_000
     await engine.stop()
     assert engine.child.exit_code == 0 and engine.memory_bytes() == 0
 
@@ -640,7 +646,7 @@ def test_kept_parts_growth_crash_limit_and_corruption(
 
     monkeypatch.setattr(os, "replace", fail_read)
     assert not kept.take(_staged(stage, "sc", [p4], {p4: body}), model, "c", 20_000)
-    monkeypatch.undo()
+    monkeypatch.setattr(os, "replace", real_replace)
     assert not list(parts_dir.glob(f"{p4}.*"))
 
     # Deletion by the limit removes the oldest unused conversation as a whole, keeping shared parts.
@@ -856,13 +862,14 @@ def test_kept_invariants_and_broken_symlinks(tmp_path: Path, monkeypatch: pytest
     assert kept.take(_staged(stage, "s", [p0], {p0: body}), model, "../../../evil", 50_000)
     place = kept.find(model, "../../../evil")
     assert place and place.resolve().is_relative_to(kept.folder.resolve())
-    assert place.stat().st_mode & 0o777 == 0o600
-    assert kept.folder.stat().st_mode & 0o777 == 0o700
+    assert has_rights(place, 0o600)
+    assert has_rights(kept.folder, 0o700)
     parts_dir = kept._model(model) / "parts"
     part0 = next(parts_dir.glob(f"{p0}.*.part"))
-    assert part0.stat().st_mode & 0o777 == 0o600
-    marked = subprocess.run(["/usr/bin/xattr", str(kept.folder)], capture_output=True, text=True)
-    assert "com_apple_backup_excludeItem" in marked.stdout
+    assert has_rights(part0, 0o600)
+    if sys.platform == "darwin":
+        marked = subprocess.run(["/usr/bin/xattr", str(kept.folder)], capture_output=True, text=True)
+        assert "com_apple_backup_excludeItem" in marked.stdout
 
     # Moving a slot to another model fails CRC check.
     assert kept.take(_staged(stage, "s2", [p0], {p0: body}), "two", "conv", 50_000)

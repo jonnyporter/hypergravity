@@ -15,16 +15,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-try:
-    import fcntl
-except ImportError:  # pragma: no cover - Windows
-    fcntl = None  # type: ignore[assignment]
-
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi import WebSocket, WebSocketDisconnect
 
+from . import platform
 from .computer.hands import Hands, HandsProblem
 from .rights import ALL, caller_rights
 
@@ -142,24 +138,20 @@ def record(fd: int, device: str, mode: str, reason: str | None = None) -> None:
 @contextmanager
 def journal(db: Path, *, create: bool = True) -> Iterator[int]:
     """Hold the same private file until the end. A pipe must not block the helper."""
-    flags = os.O_RDWR | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    fd = os.open(db.with_name("screen.jsonl"), flags | (os.O_CREAT if create else 0), 0o600)
+    target = db.with_name("screen.jsonl")
+    if platform.IS_WINDOWS and target.is_symlink():
+        raise OSError("Unsafe screen record")
+    flags = os.O_RDWR | os.O_APPEND | platform.O_NOFOLLOW | platform.O_NONBLOCK | platform.O_BINARY
+    fd = os.open(target, flags | (os.O_CREAT if create else 0), 0o600)
     try:
         info = os.fstat(fd)
-        uid_ok = not hasattr(os, "getuid") or info.st_uid == os.getuid()
-        mode_ok = os.name == "nt" or not (info.st_mode & 0o077)
-        if not stat.S_ISREG(info.st_mode) or not uid_ok or info.st_nlink != 1 or not mode_ok:
+        if (not stat.S_ISREG(info.st_mode) or not platform.is_private_to_current_user(info)
+                or info.st_nlink != 1):
             raise OSError("Unsafe screen record")
-        if fcntl is not None:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        platform.lock_file(fd, exclusive=True, nonblocking=True, advisory_offset=True)
         size = os.fstat(fd).st_size
         if size:
-            offset = max(0, size - 1024)
-            if hasattr(os, "pread"):
-                tail = os.pread(fd, 1024, offset)
-            else:
-                os.lseek(fd, offset, os.SEEK_SET)
-                tail = os.read(fd, 1024)
+            tail = platform.pread(fd, 1024, max(0, size - 1024))
             try:
                 previous = json.loads(tail.splitlines()[-1])
                 if not tail.endswith(b"\n") or not isinstance(previous, dict) or previous["event"] not in ("start", "end"):
@@ -171,6 +163,8 @@ def journal(db: Path, *, create: bool = True) -> Iterator[int]:
                 raise OSError("Incomplete screen record") from None
         yield fd
     finally:
+        with suppress(OSError):
+            platform.unlock_file(fd, advisory_offset=True)
         os.close(fd)
 
 

@@ -55,6 +55,9 @@ def slow(patch: pytest.MonkeyPatch, folder: Path) -> Drive:
     drive = Drive(folder)
     for name in ("stat", "lstat", "scandir", "listdir", "open"):
         patch.setattr(os, name, drive.held(getattr(os, name)))
+    if os.name == "nt":  # There these ask the disk themselves, without `stat`.
+        for name in ("exists", "isfile", "isdir"):
+            patch.setattr(os.path, name, drive.held(getattr(os.path, name)))
     patch.setattr(builtins, "open", drive.held(builtins.open))
     patch.setattr(drives, "name_of", lambda path: "Slow" if drive.has(path) else "")
     patch.setattr(drives, "connected", lambda: {"slow": drive.volume})

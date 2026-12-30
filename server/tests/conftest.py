@@ -13,14 +13,29 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 import pytest
-import uvloop
 from _pytest.faulthandler import fault_handler_stderr_fd_key
 from starlette.testclient import TestClient
+
+try:
+    import uvloop
+except ImportError:
+    uvloop = None  # type: ignore[assignment]
 
 # Every test calls from this Mac, as the app does: the key of the Mac counts from nowhere else. One that plays a stranger gives an address.
 _USUAL = TestClient.__init__.__defaults__
 assert _USUAL and _USUAL[-1] == ("testclient", 50000)
 TestClient.__init__.__defaults__ = (*_USUAL[:-1], ("127.0.0.1", 50000))
+
+if sys.platform != "darwin":
+    # Before anything of ours is imported, which may look for the home folder right away.
+    from support import own_home
+
+    own_home.move_in()
+
+if sys.platform == "win32":
+    from support import on_windows
+
+    on_windows.prepare()
 
 # These work with sockets themselves, so they run on the loop that the real helper has.
 _ON_THE_REAL_LOOP = {"test_attacks", "test_before", "test_channel", "test_relay"}
@@ -48,15 +63,25 @@ def roomy_disk(monkeypatch: pytest.MonkeyPatch) -> None:
 _LONGEST_SECONDS = 180
 # What a stuck test leaves behind can hang as well while it is put away, and there an exception helps nobody.
 _LONGEST_CLEANING = 90
+# Without that alarm the run ends at the first test that takes too long. Starting programs takes many times longer on Windows, so a
+# test of whole sessions needs minutes there while the computer has other work.
+_LONGEST_WITHOUT_ALARM = 900
 
 
-def _end_the_run_soon(item: pytest.Item) -> None:
-    """Ends the whole run after 90 seconds, and says where every thread stands."""
-    faulthandler.dump_traceback_later(_LONGEST_CLEANING, exit=True, file=item.config.stash[fault_handler_stderr_fd_key])
+def _end_the_run_soon(item: pytest.Item, seconds: int = _LONGEST_CLEANING) -> None:
+    """Ends the whole run after that time, and says where every thread stands."""
+    faulthandler.dump_traceback_later(seconds, exit=True, file=item.config.stash[fault_handler_stderr_fd_key])
 
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_call(item: pytest.Item) -> Iterator[None]:
+    if not hasattr(signal, "SIGALRM"):
+        _end_the_run_soon(item, _LONGEST_WITHOUT_ALARM)
+        try:
+            return (yield)
+        finally:
+            faulthandler.cancel_dump_traceback_later()
+
     def too_long(*_: object) -> None:
         _end_the_run_soon(item)  # The test may be inside of a `with` that never ends either.
         raise TimeoutError(f"{item.name} was not done after {_LONGEST_SECONDS} seconds")
@@ -73,7 +98,7 @@ def pytest_runtest_call(item: pytest.Item) -> Iterator[None]:
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_teardown(item: pytest.Item) -> Iterator[None]:
-    _end_the_run_soon(item)
+    _end_the_run_soon(item, _LONGEST_CLEANING if hasattr(signal, "SIGALRM") else 3 * _LONGEST_CLEANING)
     try:
         return (yield)
     finally:
@@ -83,22 +108,29 @@ def pytest_runtest_teardown(item: pytest.Item) -> Iterator[None]:
 def pytest_asyncio_loop_factories(
     config: pytest.Config, item: pytest.Item
 ) -> dict[str, Callable[[], asyncio.AbstractEventLoop]]:
-    if item.path.stem in _ON_THE_REAL_LOOP:
+    if uvloop is not None and item.path.stem in _ON_THE_REAL_LOOP:
         return {"uvloop": uvloop.new_event_loop}
     return {"asyncio": asyncio.new_event_loop}
 
 
 @pytest.fixture(autouse=True)
-def _on_its_own(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+def _on_its_own(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
     """No test writes next to the database and the settings of a person, or into the Trash. The engine is only there for the tests that
     ask for it, so all others are quick and also show that everything goes on without it."""
+    if sys.platform != "darwin":
+        own_home.check()
     home = tmp_path_factory.mktemp("home")
     monkeypatch.setenv("HYPERGRAVITY_DB", str(home / "test.db"))
     monkeypatch.setenv("HYPERGRAVITY_CONFIG", str(home / "config.json"))
     (home / "Trash").mkdir()
     monkeypatch.setenv("HYPERGRAVITY_TRASH", str(home / "Trash"))
     monkeypatch.setenv("HYPERGRAVITY_ENGINE", "none")
+    if request.path.stem != "test_perigee_hip":
+        # Models of the person take many gigabytes of memory, and no other test may wake them by chance.
+        monkeypatch.setenv("HYPERGRAVITY_RUNTIME", str(home / "no-runtime"))
     monkeypatch.setenv("HYPERGRAVITY_KEEP_KEY", secrets.token_hex(32))
+    if sys.platform == "win32":
+        monkeypatch.setenv("HYPERGRAVITY_CONFIG_PLAINTEXT", "1")
 
 
 @pytest.fixture(autouse=True)

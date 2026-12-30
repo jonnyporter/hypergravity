@@ -637,7 +637,7 @@ async def test_mcp_blocked_stdout_write_does_not_stall_signals(monkeypatch: pyte
             writer.flush()
             assert await asyncio.to_thread(write_entered.wait, 2.0)
             # Loop remains responsive while sink.write is blocked, and SIGINT exits promptly.
-            os.kill(os.getpid(), signal.SIGINT)
+            signal.raise_signal(signal.SIGINT) if sys.platform == "win32" else os.kill(os.getpid(), signal.SIGINT)
             code = await asyncio.wait_for(task, timeout=2.0)
             assert code == 130
     finally:
@@ -645,6 +645,7 @@ async def test_mcp_blocked_stdout_write_does_not_stall_signals(monkeypatch: pyte
         reader.close()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no signal that asks a program to end")
 async def test_mcp_signal_during_eof_grace_exits_promptly(monkeypatch: pytest.MonkeyPatch) -> None:
     started = asyncio.Event()
     cancelled = 0

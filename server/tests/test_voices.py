@@ -9,6 +9,7 @@ import os
 import plistlib
 import signal
 import subprocess
+import sys
 import wave
 from collections.abc import AsyncIterator, Callable
 from io import BytesIO
@@ -32,6 +33,7 @@ FAKE = Path(__file__).parent / "support/fake_voice.py"
 REPO = "somebody/voices"
 FILES = {"model.safetensors": b"m" * 300_000} | {f"voices/{v.id}.safetensors": v.id.encode() * 100 for v in VOICES}
 Make = Callable[..., Voices]
+ONLY_MAC = "These voices need MLX, which only a Mac has. Elsewhere they are unavailable."
 
 
 def source_of(files: dict[str, bytes]) -> Source:
@@ -70,6 +72,8 @@ async def make(site: Site, tmp_path: Path) -> AsyncIterator[Make]:
 @pytest.fixture(scope="module")
 def fence() -> None:
     """macOS puts no fence inside another one, so where the tests are behind one themselves, nothing here can speak."""
+    if sys.platform != "darwin":
+        pytest.skip(ONLY_MAC)
     tried = subprocess.run(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"], capture_output=True)
     if tried.returncode == 71 and b"sandbox_apply" in tried.stderr:
         pytest.skip("macOS allows no fence inside the one that these tests run in")
@@ -173,6 +177,7 @@ async def test_what_cannot_be_packed_goes_and_says_so(make: Make, site: Site, tm
     assert voices._child is None
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason=ONLY_MAC)
 async def test_stopping_removes_what_has_arrived(make: Make, site: Site, tmp_path: Path) -> None:
     site.faults = ["", "", "", "wait"]
     voices = make()

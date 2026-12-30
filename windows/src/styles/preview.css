@@ -1,0 +1,77 @@
+/* The running app beside a conversation: sizes from PreviewPage.swift */
+
+.preview { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.preview-page { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.preview-proof { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; min-height: 0; background: var(--hg-bg); }
+
+.preview-address { display: flex; align-items: center; gap: 2px; min-height: 42px; padding: 0 16px 0 10px; }
+.preview-address input { flex: 1; min-width: 0; margin: 0 10px 0 8px; padding: 0; border: 0; outline: 0; background: none; color: var(--hg-ink); font: 12px/1.4 var(--font-mono); text-overflow: ellipsis; }
+.preview :is(.preview-address, .preview-bar) input::placeholder { color: var(--hg-dim); opacity: 1; }
+
+.preview-bar { display: flex; align-items: center; padding: 6px 16px; }
+.preview-bar > div { display: flex; gap: 8px; }
+.preview-bar .preview-word, .preview-sign-in .preview-word { min-height: 24px; }
+.preview-bar.is-tools { flex-wrap: wrap; gap: 4px 12px; }
+.preview-bar.is-find { gap: 8px; padding-right: 10px; }
+.preview-bar.is-find input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; color: var(--hg-ink); font: 12px/1.4 var(--font-mono); }
+.preview-bar.is-find > span { flex: none; color: var(--hg-muted); font-size: 13px; }
+.preview-bar.is-find > button { margin-left: -8px; }
+.preview-bar.is-find > button:first-of-type { margin-left: 0; }
+.preview-bar.is-inspector { gap: 14px; padding: 4px 10px 4px 16px; }
+.preview-bar.is-inspector > div { gap: 14px; }
+.preview-bar.is-back { min-height: 40px; padding: 0 16px; }
+.preview-room { flex: 1; }
+.preview-zoom { font: 12px/1.4 var(--font-mono); }
+.preview-recording { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; color: var(--hg-bad); font-size: 13px; }
+.preview-recording > * { color: inherit; }
+
+.preview-note { margin: 0; padding: 8px 16px; border-bottom: 1px solid var(--hg-rule); color: var(--hg-muted); font-size: 13px; line-height: 1.4; }
+
+/* The browser would cover the line on the left of the panel. */
+.preview-surface { display: flex; flex: 1; align-items: center; justify-content: center; min-height: 0; margin-left: 1px; overflow: hidden; }
+.preview-surface[hidden] { display: none; }
+.preview-screen { position: relative; flex: none; overflow: hidden; outline: 0; }
+.preview-screen img { display: block; width: 100%; height: 100%; }
+.preview-screen.has-edge { padding: 1px; box-shadow: inset 0 0 0 1px var(--hg-rule); }
+.preview-screen.is-lit { box-shadow: inset 0 0 0 1px var(--hg-accent); }
+.preview-screen.is-gone img { object-fit: contain; opacity: 0.45; }
+
+.preview-empty { flex: 1; min-height: 0; padding: 20px; overflow-y: auto; color: var(--hg-muted); font-size: 14px; line-height: 1.35; }
+.preview-empty p { display: flex; align-items: center; gap: 10px; margin: 0; color: inherit; }
+.preview-empty > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 12px; }
+
+.preview-entries { flex: none; max-height: 160px; margin: 0; padding: 0; overflow-y: auto; color: var(--hg-muted); font: 12px/1.4 var(--font-mono); list-style: none; }
+.preview-entries li { display: flex; padding: 4px 16px; border-bottom: 1px solid var(--hg-rule); user-select: text; }
+.preview-entries li.is-bad { color: var(--hg-bad); }
+.preview-entries li > span { flex: none; white-space: pre; }
+.preview-entries li > span:first-child { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.preview-entries li.is-text > span { display: -webkit-box; overflow-wrap: anywhere; white-space: pre-wrap; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+
+.preview-status { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 16px; color: var(--hg-muted); font: 12px/1.4 var(--font-mono); }
+.preview-status p { display: flex; gap: 12px; width: 100%; margin: 0; color: inherit; font: inherit; }
+.preview-status p:not(:has(> span:not(.preview-room))) { display: none; }
+.preview-status span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.preview-status .is-note { font: 13px/1.3 var(--font-sans); }
+.preview-status .is-running { flex: none; }
+.preview-status button { padding: 0; border: 0; background: none; color: var(--hg-dim); font: inherit; text-align: left; cursor: default; }
+.preview-status button:hover { color: var(--hg-ink); }
+.preview-status button.is-bad { color: var(--hg-bad); }
+
+.preview-sign-in { display: flex; flex-direction: column; gap: 14px; margin: 0; }
+.preview-sign-in h2 { margin: 0; color: var(--hg-ink); font-size: 20px; font-weight: 500; line-height: 1.25; }
+.preview-sign-in p { margin: 0; color: var(--hg-muted); font-size: 14px; line-height: 1.35; }
+.preview-sign-in > div { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.preview-sign-in small { color: var(--hg-dim); font-size: 13px; }
+.preview-sign-in .preview-site { display: flex; align-items: center; gap: 12px; }
+.preview-site code { flex: 1; min-width: 0; overflow: hidden; color: var(--hg-ink); font: 12px/1.4 var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
+.preview-sign-in footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 6px; }
+
+/* Pointed at in the page, and on the way with the next message */
+.preview-pins { margin: 0 0 8px; padding: 0; list-style: none; }
+.preview-pins li { display: flex; align-items: center; gap: 8px; padding: 4px 0; color: var(--hg-muted); font: 12px/1.4 var(--font-mono); }
+.preview-pins li + li { border-top: 1px solid var(--hg-rule); }
+.preview-pins img { flex: none; width: 32px; height: 24px; border-radius: 4px; object-fit: cover; }
+.preview-pins span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.preview-pins.is-sent { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; margin: 0; padding-inline-start: 20px; }
+.preview-pins.is-sent li { padding: 0; border: 0; }
+.preview-pins.is-sent span { text-align: end; }

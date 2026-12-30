@@ -1,0 +1,244 @@
+@layer reset, tokens, base, components, utilities;
+
+@font-face {
+  font-family: "Newsreader";
+  src: url("/fonts/Newsreader-Regular.ttf") format("truetype");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Newsreader";
+  src: url("/fonts/Newsreader-Italic.ttf") format("truetype");
+  font-weight: 400 700;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Geist";
+  src: url("/fonts/Geist-Regular.ttf") format("truetype");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Geist Mono";
+  src: url("/fonts/GeistMono-Regular.ttf") format("truetype");
+  font-weight: 400 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@layer tokens {
+  :root {
+    color-scheme: dark;
+
+    /* Default Night + Indigo palette from shared/Design/Colors.swift */
+    --hg-bg: #0a0a0e;
+    --hg-raised: #15151b;
+    --hg-rule: #26262d;
+    --hg-code: #101015;
+
+    --hg-ink: #eceae3;
+    --hg-muted: #aba9b0;
+    --hg-dim: #87858f;
+
+    --hg-accent: #9297ff;
+    --hg-accent-text: #9297ff;
+    --hg-accent-soft: #1f2040;
+    --hg-on-accent: #0a0a0e;
+
+    --hg-dot: #ff5a3c;
+    --hg-bad: #ff7a60;
+    --hg-bad-soft: #38201d;
+
+    --hg-added: #6fd394;
+    --hg-added-back: #11301f;
+    --hg-removed: #ff8a87;
+    --hg-removed-back: #3b191b;
+
+    --hg-code-keyword: #a4a8f9;
+    --hg-code-string: #dcb98a;
+    --hg-code-number: #86c9bd;
+    --hg-code-key: #93bfe6;
+    --hg-code-comment: #93919a;
+
+    /* Typography — Newsreader ONLY for Hypergravity brand wordmark */
+    --font-brand: "Newsreader", Georgia, serif;
+    --font-sans: "Geist", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    --font-mono: "Geist Mono", "Cascadia Code", Consolas, monospace;
+
+    /* Mac desktop type scale (MacStyles.swift) */
+    --text-brand: 28px;
+    --text-title: 22px;
+    --text-bar: 15px;
+    --text-body: 15px;
+    --text-row: 14px;
+    --text-note: 13px;
+    --text-mono: 12.5px;
+    --text-mono-sm: 12px;
+
+    /* Depth: one mass, one light (docs/plan/depth.md)
+       Lamp L = (-0.62, -0.52, 0.59) -> edge highlight upper-left 9% to lower-right 2% */
+    --hg-rim-top: rgba(255, 255, 255, 0.09);
+    --hg-rim-bottom: rgba(255, 255, 255, 0.02);
+    --hg-rim-border: linear-gradient(140deg, var(--hg-rim-top), var(--hg-rim-bottom));
+
+    /* Lift z moves shadow by (1.05, 0.88)z and blurs by 2.4z at 40% black:
+       card z = 1, held z = 2, sheet z = 3 */
+    --hg-shadow-card: 1.05px 0.88px 2.4px rgba(0, 0, 0, 0.40);
+    --hg-shadow-held: 2.10px 1.76px 4.8px rgba(0, 0, 0, 0.40);
+    --hg-shadow-sheet: 3.15px 2.64px 7.2px rgba(0, 0, 0, 0.40);
+
+    /* Physics motion curves from docs/plan/depth.md §3 */
+    --hg-ease-fall: cubic-bezier(0.90, 0.60, 1, 0.94);
+    --hg-ease-rise: cubic-bezier(0, 0.06, 0.10, 0.40);
+    --hg-ease-settle: cubic-bezier(0.16, 1, 0.30, 1);
+    --hg-duration-settle: 280ms;
+    --hg-duration-merge: 540ms;
+    --hg-duration-wave: 360ms;
+    --hg-duration-event: 900ms;
+
+    /* Legacy aliases preserved for compatibility */
+    --depth-edge: var(--hg-rim-border);
+    --depth-shadow-card: var(--hg-shadow-card);
+    --depth-shadow-held: var(--hg-shadow-held);
+    --depth-shadow-sheet: var(--hg-shadow-sheet);
+    --ease-fall: var(--hg-ease-fall);
+    --ease-rise: var(--hg-ease-rise);
+    --ease-settle: var(--hg-ease-settle);
+
+    /* Layout geometry — exact Mac WindowModel / StartPlaces / MacStyles metrics */
+    --sidebar-width: 300px;
+    --titlebar-height: 52px;
+    --hg-scale: 1;
+    --radius-card: 14px;
+    --radius-sheet: 14px;
+    --radius-control: 10px;
+    --radius-pill: 9999px;
+
+    /* Scrollbars (>= 3:1 thumb contrast against track/bg) */
+    --scrollbar-thumb: #4b4a56;
+    --scrollbar-track: transparent;
+    accent-color: var(--hg-accent);
+  }
+}
+
+@layer reset {
+  html,
+  body,
+  #root {
+    margin: 0;
+    padding: 0;
+    inline-size: 100%;
+    block-size: 100%;
+    overflow: hidden;
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+    color: inherit;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  p,
+  ul,
+  ol,
+  pre {
+    margin: 0;
+  }
+
+  ul,
+  ol {
+    padding: 0;
+    list-style: none;
+  }
+}
+
+@layer base {
+  html {
+    background-color: var(--hg-bg);
+    color: var(--hg-ink);
+    font-family: var(--font-sans);
+    font-size: var(--text-body);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    user-select: none;
+  }
+
+  :where(a:any-link, button, input, textarea, select, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--hg-accent);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background-color: var(--hg-accent-soft);
+    color: var(--hg-ink);
+  }
+
+  ::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+
+  ::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.18);
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.28);
+  }
+
+  /* Native modal dialog scroll containment (modern-web-guidance) */
+  dialog:modal {
+    overscroll-behavior: contain;
+  }
+
+  dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+    background-color: rgba(4, 4, 8, 0.68);
+    backdrop-filter: blur(4px);
+  }
+}
+
+@layer utilities {
+  .visually-hidden:where(:not(:focus-within, :active)) {
+    position: absolute !important;
+    clip-path: inset(50%) !important;
+    overflow: hidden !important;
+    width: 1px !important;
+    height: 1px !important;
+    margin: -1px !important;
+    padding: 0 !important;
+    border: 0 !important;
+    white-space: nowrap !important;
+  }
+
+  .hg-mono {
+    font-family: var(--font-mono);
+    font-size: var(--text-mono);
+  }
+}

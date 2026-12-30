@@ -10,11 +10,12 @@ from .agents.keychain import KeychainError, KeychainStore
 from .config import _write_private_file, get_config_path
 from .files.hiding import Values, without_secrets
 from .files.net import get_global_values, set_global_source
+from .platform.names import here
 
 STORE = KeychainStore(service="net.oovra.hypergravity.hosts")
 VALUES = Values()
 INVALID = "Check the tracker address and account."  # words: draft
-LOCKED = "Couldn’t access the tracker key in your Mac’s Keychain."  # words: draft
+LOCKED = here("Couldn’t access the tracker key in your Mac’s Keychain.")  # words: draft
 
 
 def safe(value: str) -> bool:

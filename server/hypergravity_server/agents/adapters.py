@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import sys
+from dataclasses import dataclass, replace
 from typing import Literal
 
 DriverKind = Literal["claude", "codex", "acp", "pi", "muse"]
@@ -143,3 +144,15 @@ ADAPTERS: dict[str, AdapterSpec] = {
         acp_args=("acp",),
     ),
 }
+
+# The makers' lines for PowerShell. Whoever has none here only has a page to get it from.
+_FOR_WINDOWS = {
+    "claude": "irm https://claude.ai/install.ps1 | iex",
+    "codex": "irm https://chatgpt.com/codex/install.ps1 | iex",
+    "antigravity": "irm https://antigravity.google/cli/install.ps1 | iex",
+    "opencode": "npm install -g opencode-ai --registry=https://registry.npmjs.org/",
+    "copilot": ADAPTERS["copilot"].install_command,
+    "pi": ADAPTERS["pi"].install_command,
+}
+if sys.platform == "win32":
+    ADAPTERS = {id: replace(spec, install_command=_FOR_WINDOWS.get(id)) for id, spec in ADAPTERS.items()}

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-speech-finish-segment"
+description = "Enables the speech_finish_segment command without any pre-configured scope."
+commands.allow = ["speech_finish_segment"]
+
+[[permission]]
+identifier = "deny-speech-finish-segment"
+description = "Denies the speech_finish_segment command without any pre-configured scope."
+commands.deny = ["speech_finish_segment"]

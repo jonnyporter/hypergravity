@@ -50,6 +50,17 @@ from .library import Engines, Entry, Library
 from .listing import describe
 from .llama import LlamaEngine
 from .mlx import MlxEngine
+from .perigee_hip import (
+    DEFAULT_RUNTIME_DIR,
+    PerigeeHipEngine,
+    automatic_length as perigee_automatic_length,
+    local_perigee,
+    planning_helper as perigee_planning_helper,
+    planning_model as perigee_planning_model,
+    possible_context as perigee_possible_context,
+    supports_model as perigee_supports_model,
+    use_host_fallback as perigee_use_host_fallback,
+)
 from .process import (
     ConversationTooLong,
     Engine,
@@ -104,18 +115,24 @@ class Installed:
 
     llama: Path | None = None
     mlx: Path | None = None
+    perigee_hip: Path | None = None
 
     @property
     def any(self) -> bool:
-        return self.llama is not None or self.mlx is not None
+        return self.llama is not None or self.mlx is not None or self.perigee_hip is not None
 
     def about(self) -> dict[str, dict[str, Any]]:
         """For the clients: which engines are there, and why one is not."""
         lacks = self.for_library()
         lines = {"": None, "needs_macos": words.needs_newer_macos(lacks.mlx_macos)}
+        rows: list[tuple[str, str]] = [("llama", lacks.llama)]
+        if sys.platform != "win32" or self.mlx is not None:
+            rows.append(("mlx", lacks.mlx))
+        if sys.platform == "win32" or self.perigee_hip is not None:
+            rows.append(("perigee_hip", lacks.perigee_hip))
         return {
             name: {"there": not why, "line": lines.get(why, words.ENGINE_MISSING)}
-            for name, why in (("llama", lacks.llama), ("mlx", lacks.mlx))
+            for name, why in rows
         }
 
     def for_library(self) -> Engines:
@@ -130,6 +147,7 @@ class Installed:
             ),
             mlx_families=families.mlx_families(self.mlx) if self.mlx and is_apple_silicon else frozenset(),
             mlx_macos=macos,
+            perigee_hip="" if self.perigee_hip else "no_engine",
         )
 
 
@@ -143,12 +161,56 @@ def _numbers(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in version.split(".") if part.isdigit())
 
 
+def _discover_windows_llama() -> Path | None:
+    """Locate `llama-server.exe` on Windows (ROCm preferred, then Vulkan, then PATH)."""
+    runtime = Path(os.environ.get("HYPERGRAVITY_RUNTIME") or DEFAULT_RUNTIME_DIR)
+    candidates: list[Path] = []
+    if override := os.environ.get("HYPERGRAVITY_LLAMA", "").strip():
+        candidates.append(Path(override))
+    candidates.extend([
+        Path(sys.prefix) / "engines" / "llama-server.exe",
+        runtime / "rocm-10.0" / "llama-server.exe",
+        runtime / "vulkan" / "llama-server.exe",
+    ])
+    if on_path := shutil.which("llama-server"):
+        candidates.append(Path(on_path))
+    for path in candidates:
+        try:
+            if path.is_file() and path.stat().st_size > 0:
+                return path
+        except OSError:
+            continue
+    return None
+
+
 def installed() -> Installed:
     """Looks beside the helper's own Python, or where HYPERGRAVITY_ENGINES says."""
-    folder = Path(os.environ.get("HYPERGRAVITY_ENGINES") or Path(sys.prefix) / "engines")
-    llama_name = "llama-server.exe" if os.name == "nt" else "llama-server"
-    llama, mlx = folder / llama_name, folder / "mlx"
-    has_llama = llama.is_file() and (os.name == "nt" or os.access(llama, os.X_OK))
+    env_folder = os.environ.get("HYPERGRAVITY_ENGINES")
+    if sys.platform == "win32":
+        if env_folder:
+            folder = Path(env_folder)
+            llama_bin = folder / "llama-server.exe"
+            if not llama_bin.is_file():
+                llama_bin = folder / "llama-server"
+            mlx_dir = folder / "mlx"
+            perigee_override = os.environ.get("HYPERGRAVITY_PERIGEE", "").strip()
+            perigee_bin = (
+                Path(perigee_override) if perigee_override and Path(perigee_override).is_file()
+                else folder / "perigee.exe"
+            )
+            return Installed(
+                llama_bin if llama_bin.is_file() else None,
+                mlx_dir if mlx_dir.is_dir() else None,
+                perigee_bin if perigee_bin.is_file() else None,
+            )
+        return Installed(
+            llama=_discover_windows_llama(),
+            mlx=None,
+            perigee_hip=local_perigee(),
+        )
+    folder = Path(env_folder or Path(sys.prefix) / "engines")
+    llama, mlx = folder / "llama-server", folder / "mlx"
+    has_llama = llama.is_file() and os.access(llama, os.X_OK)
     has_mlx = sys.platform == "darwin" and platform.machine().lower() == "arm64" and mlx.is_dir()
     return Installed(llama if has_llama else None, mlx if has_mlx else None)
 
@@ -354,14 +416,30 @@ class LocalModels(LMStudioClient):
     def _lm_studio_is_here(self) -> bool:
         return is_local_lm_studio_url(self.base_url) and find_lms_binary() is not None
 
+    def _use_perigee_hip(self, found: Found) -> bool:
+        if self.engines.perigee_hip is None:
+            return False
+        backend = os.environ.get("HYPERGRAVITY_BACKEND", "").strip().lower()
+        if backend == "llama":
+            return False
+        if backend in ("perigee", "perigee_hip", "perigee-hip"):
+            return perigee_supports_model(found)
+        return (sys.platform == "win32" or self.engines.llama is None) and perigee_supports_model(found)
+
     def engine_for(self, entry: Entry) -> str:
-        """`llama`, `mlx`, `lmstudio`, or nothing where no engine can run it."""
+        """`perigee_hip`, `llama`, `mlx`, `lmstudio`, or nothing where no engine can run it."""
         theirs = "LM Studio" in entry.found.owners and bool(entry.names) and self._lm_studio_is_here
         if theirs and self.library.settings["run_with"] == "lmstudio" and not entry.why:
             return "lmstudio"
         # What is in memory goes on when its drive is gone, or does not answer.
         if not entry.why or (entry.why in _MAY_PASS and self._has(entry, None)):
-            return "llama" if entry.found.form == "gguf" else "mlx"
+            if entry.found.form == "gguf":
+                if self._use_perigee_hip(entry.found):
+                    return "perigee_hip"
+                if self.engines.llama is not None:
+                    return "llama"
+                return "lmstudio" if theirs else ""
+            return "mlx"
         return "lmstudio" if theirs and entry.why in _PERHAPS_LM_STUDIO else ""
 
     async def look_for(self, model_id: str) -> None:
@@ -369,7 +447,7 @@ class LocalModels(LMStudioClient):
 
     def is_ours(self, model_id: str) -> bool:
         entry = self.library.get(model_id)
-        return entry is not None and self.engine_for(entry) in ("llama", "mlx")
+        return entry is not None and self.engine_for(entry) in ("llama", "mlx", "perigee_hip")
 
     def _asks_lm_studio(self) -> bool:
         """Whether a model can be loaded there on our behalf. Asking takes half a second."""
@@ -619,6 +697,14 @@ class LocalModels(LMStudioClient):
         )
         self._lm_studio_memory.forget()
 
+    def _load_plan(self, entry: Entry, wished: int, room: fit.Room) -> tuple[Entry, int]:
+        if self.engine_for(entry) != "perigee_hip":
+            return entry, _length_for(entry, wished, room)
+        capacity = wished or perigee_automatic_length(entry.found, None, room)
+        found = perigee_planning_model(entry.found, capacity or fit.LEAST)
+        planning = replace(entry, found=found)
+        return planning, _length_for(planning, capacity, room, original=entry)
+
     async def _load_ourselves(
         self, entry: Entry, wished: int, progress_cb: ProgressCallback
     ) -> None:
@@ -630,30 +716,42 @@ class LocalModels(LMStudioClient):
                 raise EngineError(words.not_usable(entry.title, line))
             entry = again
         room = await self._room()
-        length = _length_for(entry, wished, room)
+        planning, length = self._load_plan(entry, wished, room)
         helper = await asyncio.to_thread(self._helper_for, entry.found)
-        if fit.fits(entry.found, length, room) != "yes":
+        if fit.fits(planning.found, length, room) != "yes":
             held = await self._lm_studio_gives_way(progress_cb)
             room = await self._room()
-            length = _length_for(entry, wished, room)
+            planning, length = self._load_plan(entry, wished, room)
             # Other apps can move their memory to the disk. What a model holds stays.
-            if held and fit.fits(entry.found, length, room) != "yes":
+            if held and fit.fits(planning.found, length, room) != "yes":
                 raise EngineError(words.other_app_holds(entry.title, held * GIB))
         await _require_room(entry, length)
         # Only now, when it is sure that the new one can come.
         await self._end_engine()
         if self._closed:
             raise LoadCancelled(words.LOAD_CANCELLED)
-        counted = entry.found
+        counted = planning.found
+        host_embeddings = False
         if helper is not None:
-            if longest := fit.length_with_helper(entry.found, helper.found, wished, room):
-                length, counted = longest, fit.together(entry.found, helper.found)
+            if planning is entry:
+                profile, draft = entry.found, helper.found
+                longest = fit.length_with_helper(profile, draft, wished, room)
+            else:
+                wanted = length if wished else perigee_automatic_length(entry.found, helper.found, room)
+                host_embeddings = perigee_use_host_fallback(entry.found, helper.found, wanted, room)
+                draft = perigee_planning_helper(helper.found, wanted, host_embeddings=host_embeddings)
+                profile = perigee_planning_model(entry.found, wanted, host_embeddings=host_embeddings)
+                longest = fit.length_with_helper(profile, draft, wanted, room) if wanted else 0
+            if longest:
+                length = longest
+                counted = fit.together(profile, draft)
             else:
                 helper = None
+                host_embeddings = False
         spare = room.free - fit.needed(counted, length)
         try:
             engine = await asyncio.to_thread(
-                drives.ask, entry.found.path, self._make, entry, length, spare, helper
+                drives.ask, entry.found.path, self._make, entry, length, spare, helper, host_embeddings,
             )
         except drives.DriveSilent as exc:
             raise EngineError(words.not_usable(entry.title, str(exc))) from exc
@@ -669,8 +767,17 @@ class LocalModels(LMStudioClient):
             return None
         return self._available_helper_for(found)
 
-    def _make(self, entry: Entry, length: int, spare: int, helper: Helper | None) -> Engine:
+    def _make(
+        self, entry: Entry, length: int, spare: int, helper: Helper | None, host_embeddings: bool = False,
+    ) -> Engine:
         """`spare` is the memory that is free beside all that the model needs."""
+        kind = self.engine_for(entry)
+        if kind == "perigee_hip":
+            assert self.engines.perigee_hip
+            return PerigeeHipEngine(
+                self.engines.perigee_hip, entry.found, length, base=self._run_folder, spare=spare,
+                helper=helper, host_embeddings=host_embeddings,
+            )
         if entry.found.form == "gguf":
             assert self.engines.llama
             return LlamaEngine(
@@ -935,7 +1042,10 @@ class LocalModels(LMStudioClient):
                                     yield event
                             return
                         except ConversationTooLong as exc:
-                            most = fit.most_possible(entry.found, await self._room())
+                            room = await self._room()
+                            most = (perigee_possible_context(entry.found, None, room)
+                                    if self.engine_for(entry) == "perigee_hip"
+                                    else fit.most_possible(entry.found, room))
                             raise ConversationTooLong(
                                 exc.used, exc.length, can_be_longer=most > exc.length
                             ) from exc
@@ -1159,10 +1269,10 @@ class LocalModels(LMStudioClient):
             return False
         room = await self._room()
         try:
-            length = _length_for(entry, context_length, room)
+            planning, length = self._load_plan(entry, context_length, room)
         except EngineError:
             return False
-        room_there = fit.fits(entry.found, length, room)
+        room_there = fit.fits(planning.found, length, room)
         if room_there == "tight" and self._lm_studio_is_here:
             return not await self._held_by_lm_studio()
         return room_there != "no"
@@ -1331,15 +1441,22 @@ async def _require_room(entry: Entry, length: int) -> None:
         raise EngineError(words.need_room(entry.title, length))
 
 
-def _length_for(entry: Entry, wished: int, room: fit.Room) -> int:
+def _length_for(entry: Entry, wished: int, room: fit.Room, *, original: Entry | None = None) -> int:
     found = entry.found
     if wished:
         length = min(wished, found.context or wished)
         if fit.fits(found, length, room) != "no":
             return length
         # The length every session had before there was a choice. Nobody wished for it.
-        if wished != DEFAULT_CONTEXT and (fitting := fit.most_possible(found, room)) >= fit.LEAST:
-            raise EngineError(words.length_does_not_fit(entry.title, wished, fitting))
+        if wished != DEFAULT_CONTEXT:
+            if original:
+                fitting = perigee_possible_context(original.found, None, room, ceiling=wished)
+            else:
+                fitting = fit.most_possible(found, room)
+            if fitting >= fit.LEAST:
+                raise EngineError(words.length_does_not_fit(entry.title, wished, fitting))
+            if original:
+                raise EngineError(words.does_not_fit(entry.title, fit.needed(perigee_planning_model(original.found, fit.LEAST), fit.LEAST), room.limit))
     if length := fit.longest(found, room):
         return length
     raise EngineError(words.does_not_fit(entry.title, fit.needed(found, fit.LEAST), room.limit))

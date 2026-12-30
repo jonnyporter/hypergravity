@@ -35,8 +35,10 @@ from .files.net import Nets, _Net, combine_values, get_global_values
 from .files.spots import Refused
 from .files.where import LARGEST, files_with_keys
 from .git_run import GitProblem, ask
+from .last_change import last_change
 from .models import title_for
 from .night_power import NIGHT_DISK_FLOOR_GB
+from .platform import is_elsewhere
 from .rules_file import STEP_EFFECTS
 from .rules_store import RulesStore, _cap_result_json, _history, _journal_labels, step_idempotency_key
 
@@ -80,7 +82,6 @@ PENDING_KINDS: frozenset[str] = frozenset(
 )
 
 _MOST_SECRET_FOLDERS = 40
-_IS_ELSEWHERE = 0x40000000
 _SKIP_SCRUB_KEYS: frozenset[str] = frozenset(
     {
         "type",
@@ -231,13 +232,13 @@ def _learn_secret_file(values: Values, seen: set[str], path: str) -> None:
         info = os.stat(real)
         if not stat.S_ISREG(info.st_mode) or info.st_size > LARGEST:
             return
-        if getattr(info, "st_flags", 0) & _IS_ELSEWHERE:
+        if is_elsewhere(info):
             return
         with open(real, "rb") as file:
             opened = os.fstat(file.fileno())
             if not stat.S_ISREG(opened.st_mode) or opened.st_size > LARGEST:
                 return
-            if getattr(opened, "st_flags", 0) & _IS_ELSEWHERE:
+            if is_elsewhere(opened):
                 return
             data = file.read(LARGEST)
         seen.add(real)
@@ -269,7 +270,8 @@ _Marks = dict[str, tuple[int, int, int, int, int]]
 
 def _mark(path: str) -> tuple[int, int, int, int, int]:
     info = os.stat(path)
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+    changed = info.st_ctime_ns if stat.S_ISDIR(info.st_mode) else last_change(os.path.realpath(path), info)
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, changed
 
 
 def _unchanged(marks: _Marks) -> bool:

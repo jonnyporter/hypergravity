@@ -15,6 +15,7 @@ from typing import Any
 
 import httpx
 import pytest
+from support.shell import needed
 # Import main before helpers that pull in git_work to avoid the git_work/agents import cycle.
 from hypergravity_server.main import create_app
 from office import make_repo, own_surroundings  # noqa: F401
@@ -951,6 +952,7 @@ def test_cli_entrypoint_json_and_help(tmp_path: Path) -> None:
         cfg.write_text(json.dumps({"token": "t" * 32, "server_id": "srv-1", "port": server.server_port}))
         server_dir = Path(__file__).resolve().parents[1]
         env = {
+            **needed(tmp_path),
             "PATH": "/usr/bin:/bin",
             "HOME": str(tmp_path),
             "PYTHONPATH": str(server_dir),

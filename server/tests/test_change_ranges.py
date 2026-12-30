@@ -1,5 +1,6 @@
 """The comparisons on the Changes page."""
 
+import sys
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -65,7 +66,7 @@ def test_range_batches_and_counts(client: TestClient, tmp_path: Path) -> None:
     root = make_repo(tmp_path / "history")
     session = client.post("/api/sessions", json={"workspace_path": str(root)}).json()
     url = "/api/sessions/" + session["id"] + "/changes"
-    names = [f"file {i}.txt" for i in range(40)] + ["two\nlines.txt"]
+    names = [f"file {i}.txt" for i in range(40)] + ["zwei Zeilen – é.txt" if sys.platform == "win32" else "two\nlines.txt"]
     for name in names:
         (root / name).write_text("content " + name)
     git(root, "add", ".")

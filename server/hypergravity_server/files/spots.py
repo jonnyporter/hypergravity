@@ -9,19 +9,16 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-try:
+from .. import platform, words
+from ..config import is_config_file
+from ..platform import at
+
+if not platform.IS_WINDOWS:
     import fcntl
-except ImportError:  # pragma: no cover - Windows
+else:
     fcntl = None  # type: ignore[assignment]
 
-from .. import words
-from ..config import is_config_file
-
 _LONGEST = 4096
-_USE_DIR_FD = os.name != "nt" and hasattr(os, "O_DIRECTORY")
-_O_NOFOLLOW_ANY = getattr(os, "O_NOFOLLOW_ANY", getattr(os, "O_NOFOLLOW", 0))
-_O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
-_O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 
 
 class Refused(Exception):
@@ -41,11 +38,14 @@ class Spot:
 
     @property
     def full(self) -> str:
-        return os.path.join(self.root, self.path) if self.path else self.root
+        if not self.path:
+            return self.root
+        rel = self.path.replace("/", os.sep) if platform.IS_WINDOWS else self.path
+        return os.path.join(self.root, rel)
 
     @property
     def name(self) -> str:
-        return os.path.basename(self.path)
+        return self.path.rsplit("/", 1)[-1] if self.path else ""
 
 
 def find(root: str, path: str, *, follows: bool = True) -> Spot:
@@ -59,16 +59,16 @@ def find(root: str, path: str, *, follows: bool = True) -> Spot:
     if given == true_root:
         return Spot(true_root, "")
     folder, name = os.path.split(given)
-    _below(true_root, folder := os.path.realpath(folder))
+    # The folder of a true path is a true one, and `_held` checks it once more.
+    _below(true_root, folder := folder if follows and platform.IS_WINDOWS else os.path.realpath(folder))
     # As it is spelled on the disk. A Mac does not tell large letters from small ones, or the two ways to
     # write an accent.
     with _held(folder) as opened:
-        actual_folder = _path_of(opened) if opened >= 0 else os.path.realpath(folder)
-        inside = _below(true_root, actual_folder)
-        name = _as_on_disk(opened, name) if opened >= 0 else name
+        inside = _below(true_root, _path_of(opened))
+        name = _as_on_disk(opened, name)
     if _is_git(name):
         raise Refused(403, words.FILE_IN_GIT)
-    return Spot(true_root, os.path.join(inside, name) if inside else name)
+    return Spot(true_root, f"{inside}/{name}" if inside else name)
 
 
 @contextmanager
@@ -80,7 +80,9 @@ def held(spot: Spot) -> Iterator[int]:
 
 
 def true_folder(path: str) -> str:
-    if not _USE_DIR_FD:
+    if platform.IS_WINDOWS:
+        if "\0" in path or not os.path.exists(path):
+            raise Refused(404, words.NO_SUCH_FOLDER)
         if not os.path.isdir(path):
             raise Refused(404, words.NO_SUCH_FOLDER)
         return os.path.realpath(path)
@@ -98,15 +100,21 @@ def true_folder(path: str) -> str:
 
 @contextmanager
 def _held(folder: str) -> Iterator[int]:
-    if not _USE_DIR_FD:
-        if not os.path.isdir(folder):
-            raise Refused(404, words.NO_SUCH_FILE)
-        if os.path.islink(folder):
-            raise Refused(403, words.FILE_LEADS_OUT)
-        yield -1
+    if platform.IS_WINDOWS:
+        try:
+            opened = at.open(folder, os.O_RDONLY | at.O_DIRECTORY | at.O_NOFOLLOW | at.O_STAYS)
+        except OSError as exc:
+            raise Refused(403, words.FILE_LEADS_OUT) if exc.errno == errno.ELOOP else refused(exc) from exc
+        try:
+            # Where it truly is, now that it is open. Another place means that a link was put somewhere on the way.
+            if os.path.normcase(_path_of(opened)) != os.path.normcase(folder):
+                raise Refused(403, words.FILE_LEADS_OUT)
+            yield opened
+        finally:
+            os.close(opened)
         return
     try:
-        opened = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | _O_NOFOLLOW_ANY)
+        opened = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | platform.O_NOFOLLOW_ANY)
     except OSError as exc:
         # A link that was not there a moment ago.
         raise Refused(403, words.FILE_LEADS_OUT) if exc.errno == errno.ELOOP else refused(exc) from exc
@@ -134,20 +142,29 @@ def refused(exc: OSError) -> Refused:
 def parts_of(root: str, path: str) -> list[str]:
     if "\0" in path or len(path) > _LONGEST:
         raise Refused(404, words.NO_SUCH_FILE)
-    if os.path.isabs(path):
-        # Agents name files in full. That is fine as long as they lie in here.
-        norm_path = path.replace("\\", "/")
-        bases = []
-        for base in (root, true_folder(root)):
-            norm_base = base.replace("\\", "/").rstrip("/") + "/"
-            if (norm_path.casefold().startswith(norm_base.casefold()) if os.name == "nt" else norm_path.startswith(norm_base)):
-                bases.append(norm_base)
-        if not bases:
-            raise Refused(403, words.FILE_LEADS_OUT)
-        path = norm_path[len(bases[0]) :]
-    elif os.name == "nt":
-        path = path.replace("\\", "/")
-    parts = [part for part in path.split("/") if part not in ("", ".")]
+    if platform.IS_WINDOWS:
+        norm = path.replace("\\", "/")
+        if os.path.isabs(path) or norm.startswith("/"):
+            # Agents name files in full. That is fine as long as they lie in here.
+            norm_cf = norm.casefold()
+            matched_len: int | None = None
+            for base in (root, true_folder(root)):
+                b = base.replace("\\", "/").rstrip("/") + "/"
+                if norm_cf.startswith(b.casefold()):
+                    matched_len = len(b)
+                    break
+            if matched_len is None:
+                raise Refused(403, words.FILE_LEADS_OUT)
+            norm = norm[matched_len:]
+        parts = [part for part in norm.split("/") if part not in ("", ".")]
+    else:
+        if path.startswith("/"):
+            # Agents name files in full. That is fine as long as they lie in here.
+            bases = [base for base in (root, true_folder(root)) if path.startswith(base.rstrip("/") + "/")]
+            if not bases:
+                raise Refused(403, words.FILE_LEADS_OUT)
+            path = path[len(bases[0]) :]
+        parts = [part for part in path.split("/") if part not in ("", ".")]
     if ".." in parts:
         raise Refused(403, words.FILE_LEADS_OUT)
     if any(_is_git(part) for part in parts):
@@ -155,21 +172,27 @@ def parts_of(root: str, path: str) -> list[str]:
     return parts
 
 
+def relative(path: str, start: str) -> str:
+    """The way from a folder to what is in it, as Git and the apps write it on every system."""
+    return os.path.relpath(path, start).replace(os.sep, "/")
+
+
 def _below(root: str, folder: str) -> str:
-    norm_root = root.replace("\\", "/").rstrip("/")
-    norm_folder = folder.replace("\\", "/").rstrip("/")
-    if os.name == "nt":
-        same = norm_folder.casefold() == norm_root.casefold()
-        below = norm_folder.casefold().startswith(norm_root.casefold() + "/")
-    else:
-        same = norm_folder == norm_root
-        below = norm_folder.startswith(norm_root + "/")
-    if not same and not below:
+    if platform.IS_WINDOWS:
+        r_norm = root.replace("\\", "/").rstrip("/")
+        f_norm = folder.replace("\\", "/").rstrip("/")
+        if f_norm.casefold() != r_norm.casefold() and not f_norm.casefold().startswith(r_norm.casefold() + "/"):
+            raise Refused(403, words.FILE_LEADS_OUT)
+        inside = f_norm[len(r_norm) :].strip("/")
+        if inside and any(_is_git(part) for part in inside.split("/")):
+            raise Refused(403, words.FILE_IN_GIT)
+        return inside
+    if folder != root and not folder.startswith(root.rstrip("/") + "/"):
         raise Refused(403, words.FILE_LEADS_OUT)
-    inside = "" if same else norm_folder[len(norm_root) :].strip("/")
+    inside = folder[len(root) :].strip("/")
     if any(_is_git(part) for part in inside.split("/")):
         raise Refused(403, words.FILE_IN_GIT)
-    return inside.replace("/", os.sep) if os.name == "nt" else inside
+    return inside
 
 
 def _is_git(name: str) -> bool:
@@ -180,6 +203,9 @@ def _is_git(name: str) -> bool:
 
 def _path_of(opened: int) -> str:
     try:
+        if platform.IS_WINDOWS:
+            path = at.path_of(opened)
+            return f"\\\\{path[8:]}" if path.startswith("\\\\?\\UNC\\") else path.removeprefix("\\\\?\\")
         if fcntl is not None and hasattr(fcntl, "F_GETPATH"):
             return os.fsdecode(fcntl.fcntl(opened, fcntl.F_GETPATH, b"\0" * 1024).rstrip(b"\0"))
         proc_fd = f"/proc/self/fd/{opened}"
@@ -193,7 +219,7 @@ def _path_of(opened: int) -> str:
 
 def _as_on_disk(folder: int, name: str) -> str:
     try:
-        there = os.open(name, os.O_RDONLY | _O_NONBLOCK | _O_NOFOLLOW, dir_fd=folder)
+        there = at.open(name, os.O_RDONLY | at.O_NONBLOCK | at.O_NOFOLLOW, dir_fd=folder)
     except OSError:
         # Not there yet, a link, or not for us to read. Then it is spelled as it was asked for.
         return name

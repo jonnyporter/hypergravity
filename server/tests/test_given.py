@@ -6,6 +6,8 @@ import json
 import os
 import shutil
 import subprocess
+import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -250,7 +252,9 @@ async def test_another_agent_goes_on_with_the_file(desk: Desk) -> None:  # noqa:
     await desk.runner.handle_user_message(session.id, "hello")
     assert await desk.done(session) == "completed"
     told = json.dumps(desk.notes("params"))
-    assert "Files that came with this message" in told and f"/given/{session.id}/Contract.txt" in told
+    # It is quoted for the agent, and once more in the notes.
+    file = json.dumps(json.dumps(str(Path("given", session.id, "Contract.txt")))[1:-1])[1:-1]
+    assert "Files that came with this message" in told and file in told
 
 
 async def test_a_file_without_a_word(desk: Desk) -> None:  # noqa: F811
@@ -316,6 +320,10 @@ def test_what_was_worked_on_stays(client: TestClient) -> None:  # noqa: F811
     empty = begin(client)
     give(client, empty, "Contract.txt")
     client.delete(f"/api/sessions/{empty['id']}")
+    # Windows keeps a folder for as long as a program is still ending there.
+    end = time.monotonic() + (20 if sys.platform == "win32" else 0)
+    while Path(empty["workspace_path"]).exists() and time.monotonic() < end:
+        time.sleep(0.05)
     assert not Path(empty["workspace_path"]).exists()
 
 

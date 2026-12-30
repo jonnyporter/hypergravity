@@ -305,7 +305,7 @@ def _has_excluded_part(rel_path: str) -> bool:
 
 
 def _is_safe_rel_path(rel_path: str) -> bool:
-    if not rel_path or rel_path.startswith("/") or "\x00" in rel_path:
+    if not rel_path or rel_path.startswith("/") or "\x00" in rel_path or not git_run.is_plain(rel_path):
         return False
     norm = posixpath.normpath(rel_path)
     if norm in ("", ".") or norm == ".." or norm.startswith("../"):

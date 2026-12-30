@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import sys
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -315,7 +316,7 @@ async def test_an_app_that_does_not_run_is_started(work: Work) -> None:
 
 async def test_without_the_switch_there_is_nothing(work: Work) -> None:
     assert work.computer.is_on("a")
-    assert len(work.computer.definitions("a", can_see=False)) == 14 and "app_look" in work.computer.prompt("a")
+    assert len(work.computer.definitions("a", can_see=False)) == (14 if sys.platform == "darwin" else 13) and "app_look" in work.computer.prompt("a")
     await work.look()
     work.computer.switch("a", False)
     assert work.computer.definitions("a", can_see=True) == [] and work.computer.prompt("a") == ""
@@ -879,7 +880,9 @@ async def test_private_files_are_never_opened_in_an_app(work: Work, monkeypatch:
     assert not work.stage.asked("open")
 
 
-async def test_only_files_of_the_project_are_opened_without_a_question(work: Work, tmp_path: Path) -> None:
+async def test_only_files_of_the_project_are_opened_without_a_question(work: Work, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The temporary folder of Windows is among the files of the apps.
+    monkeypatch.setattr(desk_module, "_OF_APPS", ("elsewhere",))
     (work.folder / "bill.txt").write_text("a")
     outside = tmp_path / "Bills"
     outside.mkdir()
@@ -894,11 +897,11 @@ async def test_only_files_of_the_project_are_opened_without_a_question(work: Wor
     question = work.person.questions[1]
     assert work.person.kinds() == ["app", "files", "files"] and question["title"] == "Open files from Bills in Hands Test?"
     assert "other.txt" in str(work.person.questions[2]["read_texts"])
-    assert question["file"].endswith("/Bills/other.txt")
+    assert Path(question["file"]).parts[-2:] == ("Bills", "other.txt")
     assert work.computer.allowed.all("a", work.project.home)[-1]["line"] == "Files from Bills in Hands Test"
     for name, why in (
-        (".hidden", "never"), ("start.command", "never"), ("rights.mobileconfig", "never"), ("disk.dmg", "never"), ("program", "never"),
-        ("missing.txt", "unclear"),
+        (".hidden", "never"), ("start.command", "never"), ("rights.mobileconfig", "never"), ("disk.dmg", "never"),
+        *([] if sys.platform == "win32" else [("program", "never")]), ("missing.txt", "unclear"),
     ):  # fmt: skip
         assert (await work.do("app_look", file=str(outside / name))).why == why
     link = work.folder / "link.txt"

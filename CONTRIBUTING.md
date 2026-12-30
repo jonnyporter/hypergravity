@@ -7,7 +7,11 @@ screen. Keep unrelated formatting and generated build products out of the diff.
 
 ## Build and check
 
-Start in the repository root on a Mac with Xcode, XcodeGen and uv.
+For Windows and Linux, start with the [desktop build and tests](windows/README.md).
+The [Perigee guide](engines/perigee-hip/README.md) covers the optional Radeon build.
+Use invented examples in reports and keep model files out of Git.
+
+On Mac, start in the repository root with Xcode, XcodeGen and uv.
 [The build instructions](README.md) cover installing the engines and packaging the apps.
 
 ```sh
@@ -62,11 +66,9 @@ for new routes in rights.py and cover both allowed and refused requests.
 
 ## Versioning
 
-Keep versions below `1.0.0` (for example `0.1.0`) until the project goes to release and open source.
+The first download is `0.1.0`. Use the plain semantic version for Settings, About, release titles and public filenames. Keep the release series below `1.0.0` until the project is ready for a stable release.
 
-`Version.xcconfig` holds `MARKETING_VERSION` (`0.Y.Z` pre-release) and `CURRENT_PROJECT_VERSION` (1 to 3 dot-separated integers) for both the Mac and iPhone apps. Settings and About display `<MARKETING_VERSION> (<CURRENT_PROJECT_VERSION>)`, for example `0.1.0 (3)`. Keep `server/hypergravity_server/__init__.py`, `server/pyproject.toml`, and `relay/src/index.ts` aligned with `MARKETING_VERSION`.
-
-When finishing work on the app, increment `CURRENT_PROJECT_VERSION` in `Version.xcconfig` by 1 and report the latest version number (`<MARKETING_VERSION> (<CURRENT_PROJECT_VERSION>)`) in your final summary so it can be verified in Settings. Keep `CURRENT_PROJECT_VERSION` strictly numeric so `UpdateKit` and `tools/release/` checks remain valid.
+`Version.xcconfig` holds `MARKETING_VERSION` and an internal numeric `CURRENT_PROJECT_VERSION`. Increment the build counter when finishing changes to the app. Keep it numeric for Apple packaging and UpdateKit. Use the marketing version for the server, relay, Tauri, npm and desktop Cargo manifests. Keep the lockfiles aligned. Report the version people can see in Settings.
 
 ## AI assistance
 

@@ -368,7 +368,7 @@ async def discover_oauth_metadata(
 async def _default_open_url(url: str) -> bool:
     program = opener()
     if program is None:
-        return False
+        return False  # Elsewhere than on a Mac the app opens the page.
     try:
         code, _, _ = await run([program, url], dict(os.environ))
         return code == 0

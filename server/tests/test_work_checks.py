@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import shlex
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -13,6 +15,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from fastapi.testclient import TestClient
 from office import Desk, Office, client, desk, git, make_repo, needs_engine, office, own_surroundings, put  # noqa: F401
+from support.programs import shell_program
 
 from hypergravity_server import tools, words
 from hypergravity_server.db import utc_now
@@ -29,7 +32,7 @@ async def _choose(office: Office, session: SessionSummary, *commands: str, **mor
 
 
 async def _checked(office: Office, session: SessionSummary) -> Work:
-    return await office.until(session, lambda work: work.state != "working" and "looking" not in work.model_dump_json(), 20)
+    return await office.until(session, lambda work: work.state != "working" and "looking" not in work.model_dump_json(), 20 if sys.platform != "win32" else 60)
 
 
 async def test_checks_run_by_themselves_after_a_change(office: Office) -> None:
@@ -196,8 +199,9 @@ async def test_a_check_has_the_rules_of_the_session(office: Office, monkeypatch:
     monkeypatch.setenv("HYPERGRAVITY_CONFIG", str(key))
     session = await office.copy()
     (Path(session.workspace_path) / "mine.txt").write_text("mine\n")
-    # It works in its copy, and cannot read the key that approves steps.
-    await _choose(office, session, f"echo x > inside.txt && rm mine.txt && if cat '{key}'; then exit 1; fi")
+    # It works in its copy, and cannot read the key that approves steps. Only macOS can keep a command from a file.
+    tries = f" && if cat '{key}'; then exit 1; fi" if sys.platform == "darwin" else ""
+    await _choose(office, session, f"echo x > inside.txt && rm mine.txt{tries}")
     await office.desk.runner.handle_user_message(session.id, "hello")
     assert await office.desk.done(session) == "completed"
     # Nothing was changed in this run.
@@ -247,7 +251,12 @@ async def test_checks_wait_for_each_other(office: Office, tmp_path: Path) -> Non
 
 
 @needs_engine
-def test_the_routes(tmp_path: Path, client: TestClient) -> None:  # noqa: F811
+def test_the_routes(tmp_path: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    if not shutil.which("make"):  # Few have it on Windows, and only what can run is offered.
+        programs = tmp_path / "programs"
+        programs.mkdir()
+        shell_program(programs / "make", "echo '2 passed'")
+        monkeypatch.setenv("PATH", f"{programs}{os.pathsep}{os.environ['PATH']}")
     repo = make_repo(tmp_path / "repo")
     (repo / "Makefile").write_text("test:\n\techo '2 passed'\n")
     made = client.post("/api/sessions", json={"workspace_path": str(repo), "model_id": "m"}).json()

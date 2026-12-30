@@ -86,14 +86,15 @@ from hypergravity_server import packing
 original = sqlite3.connect
 def connection(*args, **kwargs):
     conn = original(*args, **kwargs)
-    conn.create_function("stop_here", 0, lambda: os.kill(os.getpid(), signal.SIGKILL))
+    conn.create_function("stop_here", 0, lambda: os.kill(os.getpid(), getattr(signal, "SIGKILL", signal.SIGTERM)))
     conn.execute("CREATE TEMP TRIGGER stop AFTER UPDATE ON messages BEGIN SELECT stop_here(); END")
     return conn
 
 sqlite3.connect = connection
 packing.batch(Path(sys.argv[1]), 0)
 """, str(path)], timeout=15)
-    assert child.returncode == -signal.SIGKILL
+    # On Windows SIGTERM ends a program just as hard.
+    assert child.returncode == (signal.SIGTERM if sys.platform == "win32" else -signal.SIGKILL)
     assert await Database(path).list_messages("old") == before
     packing.batch(path, 0)
     assert await Database(path).list_messages("old") == before

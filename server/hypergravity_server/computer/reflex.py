@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import sys
 import time
 from collections.abc import Sequence
 from contextlib import suppress
@@ -16,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import words
 from .hands import HandsProblem
+from .kinds import kind_of
 from .looks import cut
 
 if TYPE_CHECKING:
@@ -50,6 +52,13 @@ _APP_ALIASES: dict[str, str] = {
     "brave": "Brave Browser",
     "pixelmator": "Pixelmator Pro",
 }
+if sys.platform != "darwin":
+    _APP_ALIASES |= {
+        "settings": "Settings", "system settings": "Settings", "windows settings": "Settings", "system preferences": "Settings",
+        "preferences": "Settings", "control panel": "Control Panel", "finder": "File Explorer", "explorer": "File Explorer",
+        "files": "File Explorer", "windows explorer": "File Explorer", "brave": "Brave", "calendar": "Calendar", "photos": "Photos",
+        "text edit": "Notepad", "textedit": "Notepad", "app store": "Microsoft Store", "store": "Microsoft Store",
+    }  # fmt: skip
 
 _BROWSER_IDS: tuple[str, ...] = (
     "com.google.chrome",
@@ -62,7 +71,24 @@ _BROWSER_IDS: tuple[str, ...] = (
     "com.vivaldi.vivaldi",
     "com.operasoftware.opera",
     "app.zen-browser.zen",
+    "chrome.exe",
+    "msedge.exe",
+    "firefox.exe",
+    "brave.exe",
+    "arc.exe",
+    "vivaldi.exe",
+    "opera.exe",
+    "zen.exe",
 )
+# On Windows a browser with an id that is not in the list, such as one from the store, still is one.
+_SYSTEM_BROWSER = {"darwin": ("com.apple.safari", "Safari"), "win32": ("msedge.exe", "Microsoft Edge")}.get(sys.platform, ("firefox", "Firefox"))
+
+
+def _is_browser(app: str) -> bool:
+    app = app.casefold()
+    return app in _BROWSER_IDS or sys.platform != "darwin" and "_crx_" not in app and kind_of(app) == "browser"
+
+
 
 _POLITE_PREFIX = re.compile(
     r"^(?:(?:hey|hi|ok|okay|please|just|go\s+ahead\s+and|can\s+you|could\s+you|would\s+you|"
@@ -251,6 +277,8 @@ def _clean_app_candidate(raw: str) -> str | None:
         return None
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 .&+'-]*", candidate):
         return None
+    if sys.platform != "darwin" and candidate.casefold() in ("file explorer", "control panel"):
+        return candidate
     parts = candidate.split()
     if not (1 <= len(parts) <= 4) or candidate.isdigit():
         return None
@@ -412,7 +440,7 @@ async def resolve_app(computer: Computer, query: str, *, session_id: str | None 
 
     if cleaned == BROWSER_TARGET:
         running = await lookup()
-        browsers = [app for app in running if app["is_running"] and app["id"].casefold() in _BROWSER_IDS]
+        browsers = [app for app in running if app["is_running"] and _is_browser(app["id"])]
         if browsers:
             front = [app for app in browsers if app.get("is_front")]
             if front:
@@ -422,8 +450,9 @@ async def resolve_app(computer: Computer, query: str, *, session_id: str | None 
                 return pick_best_app(on_screen)
             rank = {bid: idx for idx, bid in enumerate(_BROWSER_IDS)}
             return min(browsers, key=lambda app: rank.get(app["id"].casefold(), 999))
-        safari = await lookup("Safari")
-        exact = [app for app in safari if app["id"].casefold() == "com.apple.safari" or app["name"].casefold() == "safari"]
+        known, called = _SYSTEM_BROWSER
+        own = await lookup(called)
+        exact = [app for app in own if app["id"].casefold() == known or app["name"].casefold() == called.casefold()]
         return pick_best_app(exact) if exact else None
 
     target = _APP_ALIASES.get(cleaned.casefold(), cleaned)
@@ -529,7 +558,7 @@ async def try_instant(computer: Computer, session_id: str, text: str) -> ReflexR
         if app is None or relaxed != computer.is_relaxed(session_id):
             return None
         target = app["id"]
-        if browser and target.casefold() not in _BROWSER_IDS:
+        if browser and not _is_browser(target):
             return None
         name = cut(computer.scrub(session_id, app["name"]), 100)
         if not await _prepare_live_hands(computer, session_id, target):

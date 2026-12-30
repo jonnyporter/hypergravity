@@ -102,10 +102,12 @@ def _callers(project: Path, head: str, symbols: set[tuple[str, str]]) -> dict[tu
     # the opening parenthesis and check identifiers in one pass here.
     patterns = sorted({name for _, name in symbols}) if len(symbols) <= 3 else ["("]
     revision = head + "^{tree}"
+    if revision.startswith("-"):  # `git grep` only knows --end-of-options since 2.43, and no name in Git starts like this.
+        return sites
     try:
         data = git(
             project, "grep", "--threads=1", "-I", "-n", "-z", "-F", "--no-color",
-            "-f", "-", "--end-of-options", revision, "--", *paths, data="\n".join(patterns).encode(),
+            "-f", "-", revision, "--", *paths, data="\n".join(patterns).encode(),
         )
     except subprocess.CalledProcessError as exc:
         if exc.returncode == 1:  # No matches.

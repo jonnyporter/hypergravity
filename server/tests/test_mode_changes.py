@@ -134,6 +134,8 @@ def test_restart_then_return_to_each_stop(
         return str(programs)
 
     monkeypatch.setattr(catalog, "search_path", path)
+    # Whoever runs the tests may have turned Bypass off in Claude Code.
+    monkeypatch.setenv("HOME", str(tmp_path))
     key = "key-of-some-length"
 
     def helper() -> TestClient:

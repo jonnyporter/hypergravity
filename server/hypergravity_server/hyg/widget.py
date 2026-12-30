@@ -22,13 +22,14 @@ from ..glance import (
     WIDGET_FORMS,
     WIDGET_STATUSES,
 )
+from ..platform.names import here
 from . import words as hyg_words
 from .commands import DONE, Desk
 from .mac import HygProblem
 from .screen import Screen
 from .words import plain, when
 
-_OLD_HELPER = "Update Hypergravity on your Mac to use this command."
+_OLD_HELPER = here("Update Hypergravity on your Mac to use this command.")
 _SET_ATTRS = (
     "form",
     "title",

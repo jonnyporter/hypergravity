@@ -5,18 +5,21 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from pathlib import Path
 from typing import Any
 
 import pytest
 from support.fake_hands import MAIL, TEST_APP, Stage
+from support.rights import is_private, open_to_others
 from support.scripted_model import ScriptedModel
 from test_computer import Work, computer, until, work  # noqa: F401
-from test_computer_session import KEY, LOOK, SEND, Helper, begin, helper, stage  # noqa: F401
+from test_computer_session import KEY, LOOK, SEND, Helper, as_the_app_waits, begin, helper, stage  # noqa: F401
 
 
-def test_timeline_contents(helper: Helper, stage: Stage) -> None:
+def test_timeline_contents(helper: Helper, stage: Stage, tmp_path: Path) -> None:
     from tools.live_times import EVENTS, lines
 
+    open_to_others(tmp_path)
     assert helper.asks("POST", helper.place + "/front", app="", live=True).json()["live"]
     helper.model.turns = [("app_do", {"steps": [
         {"do": "write", "thing": "e6", "text": "June"}, {"do": "write", "thing": "e8", "text": "July"},
@@ -36,7 +39,8 @@ def test_timeline_contents(helper: Helper, stage: Stage) -> None:
     assert row["speech"] == times["speech"] and row["submitted"] == times["submitted"]
     assert row["session"] == times["session"] < row["received"] <= min(row["ready"], row["look"])
     assert max(row["ready"], row["look"]) <= row["prompt"] <= row["tool"] < row["first"] < row["last"] < row["word"] <= row["end"]
-    assert path.stat().st_mode & 0o077 == 0 and record.file("timing.jsonl") is None
+    assert record.file("timing.jsonl") is None
+    assert is_private(path)
     assert "live_times" not in str(helper.model.requests) and str(times["speech"]) not in str(helper.model.requests)
     with path.open("ab") as out:
         out.write(b'{"received":')
@@ -369,8 +373,8 @@ async def test_live_waits_for_a_slow_opening_look(begin: Any, stage: Stage, monk
     assert "app in front" in session.model.told.messages[0]["content"] and "files" in session.model.told.messages[0]["content"]
 
 
-async def test_live_timeout_keeps_the_app_and_retries_with_app_look(begin: Any, stage: Stage) -> None:
-    session = await begin(ScriptedModel(("app_look", {}), "Done."))
+async def test_live_timeout_keeps_the_app_and_retries_with_app_look(as_the_app_waits: Any, stage: Stage) -> None:
+    session = await as_the_app_waits(ScriptedModel(("app_look", {}), "Done."))
     session.computer.take_over(session.id, "", live=True)
     stage.play("apps", front=TEST_APP)
     stage.play("look", silent=True)

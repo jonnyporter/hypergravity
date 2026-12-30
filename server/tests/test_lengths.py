@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import io
 import json
-import shlex
-import sys
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -27,6 +25,7 @@ from hypergravity_server.localmodels.process import EngineError, Helper
 from hypergravity_server.localmodels.service import _length_for
 from hypergravity_server.models import ContextMemory
 from support.fake_lmstudio import FakeLMStudio, default_state
+from support.programs import python_program
 
 GB = 10**9
 SUPPORT = Path(__file__).resolve().parent / "support"
@@ -245,12 +244,7 @@ async def test_lm_studio_models_only_carry_max_context_length(
     state_path.write_text(json.dumps(state), encoding="utf-8")
 
     lms_wrapper = tmp_path / "lms"
-    lms_wrapper.write_text(
-        f"#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(SUPPORT / 'fake_lms.py'))} \"$@\"\n",
-        encoding="utf-8",
-    )
-    lms_wrapper.chmod(0o755)
-    monkeypatch.setenv("HYPERGRAVITY_LMS_BIN", str(lms_wrapper))
+    monkeypatch.setenv("HYPERGRAVITY_LMS_BIN", str(python_program(lms_wrapper, SUPPORT / "fake_lms.py")))
     monkeypatch.setenv("FAKE_LMS_STATE", str(state_path))
     monkeypatch.setenv("FAKE_LMS_DELAY", "0")
 

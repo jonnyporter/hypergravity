@@ -13,6 +13,18 @@ The applications
   Newsreader, Geist and Geist Mono, SIL Open Font License 1.1,
   shared/Fonts/LICENSES.txt. These font licenses cover the fonts themselves.
 
+Windows and Linux
+  The desktop includes Tauri, React, xterm.js, Lucide and their dependencies.
+  About > Licenses lists components and notices collected at build time by
+  windows/pack/parts.py from the Rust lockfiles, windows/package-lock.json,
+  the fonts and the installed Python distributions. The Python runtime also
+  includes its own LICENSE.txt. See server/uv.lock for dependency versions.
+  The Windows Radeon build includes Perigee-HIP. The AMD runtime, target
+  models and helper models are installed separately under their own terms.
+  Linux builds use the system WebKitGTK and GTK stack. The AppImage also
+  carries libraries from the build distribution. See the release notes for
+  details and a list of bundled libraries.
+
 The Mac helper
   CPython (PSF and included notices), its LICENSE.txt and mac/licenses/python-parts.txt.
   The latter covers OpenSSL, SQLite, XZ, bzip2, libffi, Expat and mpdecimal.

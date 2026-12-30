@@ -27,6 +27,7 @@ from pathlib import Path
 from threading import RLock
 from typing import Any, Literal
 
+from ..starting import quietly
 from .history import BY_HAND, TELLING, UNKNOWN, Commit, Entry, Index, Page, Reader, Trail, commits, git, head_of, runs
 from .journal import FOUND, HAND, STEP, Edit, Journal, Patch, blob_id, is_secret_file
 from .lines import Content, again, closes, hunks, indent, key, lines, match, run_of, telling
@@ -41,6 +42,14 @@ _NEAR = 10
 # For lines that stood somewhere else before, when nobody can say where.
 _NOWHERE = 1 << 40
 _PULL_REQUEST = re.compile(r"(?:Merge pull request #|\(#)(\d+)\b")
+
+
+def _beside_all_else() -> dict[str, Any]:
+    """What the program does itself elsewhere: whatever the person does comes first."""
+    how = quietly()
+    if sys.platform == "win32":
+        how["creationflags"] |= subprocess.BELOW_NORMAL_PRIORITY_CLASS
+    return how
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,7 +256,7 @@ class Origins:
                 if reader is None or reader.poll() is not None:
                     reader = self._readers[project] = subprocess.Popen(
                         [sys.executable, "-m", __name__, self._path, project], cwd=Path(__file__).parents[2],
-                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **_beside_all_else(),
                     )  # fmt: skip
             try:
                 reader.wait(patience)

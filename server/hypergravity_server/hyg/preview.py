@@ -10,6 +10,7 @@ from typing import Any
 from urllib.parse import quote
 
 from .. import words as texts
+from ..platform.names import here
 from . import words as hyg_words
 from .commands import DONE, Desk, place_of
 from .mac import HygProblem, NeedsYes
@@ -17,7 +18,7 @@ from .screen import Screen
 from .words import one_line, plain
 
 OLD_HELPER_ERRORS = frozenset({
-    "Update Hypergravity on your Mac to use this command.",
+    here("Update Hypergravity on your Mac to use this command."),
     "Method Not Allowed",
     "Hypergravity returned error 405.",
 })

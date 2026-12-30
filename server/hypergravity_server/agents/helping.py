@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 from .. import git_work, words
 from ..db import utc_now
 from ..models import Asked, SessionSummary, title_for
+from ..platform.names import here
 from . import delegation, teams
 from .adapters import ADAPTERS
 from .bridge import ASK_AGENT, WAIT_FOR_AGENT
@@ -64,12 +65,12 @@ _DEFINITIONS: list[dict[str, Any]] = [
     {
         "name": ASK_AGENT,
         "description": (
-            "Let another AI agent on this Mac (such as Codex, Claude Code, Antigravity with Gemini, or a local model) do a "
+            here("Let another AI agent on this Mac (such as Codex, Claude Code, Antigravity with Gemini, or a local model) do a "
             "part of the work, and get its answer. Use it whenever the person asks for one by name, such as \"let Codex "
             "write the tests\" or \"ask Gemini to review this\", instead of starting its program yourself. It uses that "
             "agent's own plan, so never use it on an idea of your own. It works in this same folder and sees your uncommitted "
             "changes, but not this conversation: say everything it needs in the task. Leave the files alone until it has "
-            "finished, then look at what it changed."
+            "finished, then look at what it changed.")
         ),
         "inputSchema": {
             "type": "object",

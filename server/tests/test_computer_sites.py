@@ -9,8 +9,9 @@ from typing import Any
 import pytest
 from support.fake_hands import TEST_APP, Stage
 
+from hypergravity_server.computer import sites
 from hypergravity_server.computer.hands import Hands, HandsProblem
-from hypergravity_server.computer.kinds import App
+from hypergravity_server.computer.kinds import App, kind_of
 from hypergravity_server.computer.sites import site_of
 
 LOOKS = Path(__file__).parent / "support" / "looks"
@@ -220,3 +221,26 @@ async def test_fake_hands_checks_site_in_mark_and_expect(tmp_path: Path) -> None
         assert "site" not in unknown and unknown["mark"] != after["mark"]
     finally:
         await hands.close()
+
+
+@pytest.mark.parametrize(
+    ("app", "kind"),
+    [
+        ("chrome.exe", "browser"), ("msedge.exe", "browser"), ("firefox", "browser"), ("Mozilla.Firefox_n80bbvh6b1yt2!App", "browser"),
+        ("chrome._crx_cadlkienfkclaiaibeoongdcgmdikeeg", "browser"), ("MSTeams_8wekyb3d8bbwe!MSTeams", "messages"),
+        ("91750D7E.Slack_8she8kybcnzg4!Slack", "messages"), ("discord.exe", "messages"), ("olk.exe", "mail"),
+        ("Microsoft.OutlookForWindows_8wekyb3d8bbwe!Microsoft.OutlookforWindows", "mail"),
+        ("microsoft.windowscommunicationsapps_8wekyb3d8bbwe!microsoft.windowslive.mail", "mail"),
+        ("windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel", "settings"),
+        ("notepad.exe", ""), ("Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", ""), ("line.exe", "messages"), ("deadline.exe", ""),
+    ],
+)  # fmt: skip
+def test_apps_of_windows_are_known_by_program_and_package(app: str, kind: str) -> None:
+    assert kind_of(app) == kind
+
+
+def test_the_own_sites_of_apps_of_windows() -> None:
+    assert sites._is_own("app.slack.com", "91750d7e.slack_8she8kybcnzg4!slack")
+    assert sites._is_own("open.spotify.com", "spotify.exe")
+    assert not sites._is_own("slack.com.evil.example", "slack.exe")
+    assert not sites._is_own("slack.com", "chrome.exe")

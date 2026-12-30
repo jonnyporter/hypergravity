@@ -124,7 +124,7 @@ async def test_a_model_that_does_not_start_says_so_only_to_the_message(make: Mak
 async def test_a_new_session_begins_with_what_was_read(
     make: Make, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(service, "WORTH_SECONDS_FOR_ALL", 0.0)
+    monkeypatch.setattr(service, "WORTH_SECONDS_FOR_ALL", -1.0)
     monkeypatch.setattr(fit, "is_plugged_in", lambda: False)
     desk = Desk(tmp_path, make())
     await desk.open()

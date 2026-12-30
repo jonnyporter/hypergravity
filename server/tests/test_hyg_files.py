@@ -5,8 +5,6 @@ from __future__ import annotations
 import inspect
 import json
 import os
-import signal
-import stat
 import subprocess
 import sys
 import time
@@ -19,8 +17,12 @@ from typing import Any
 
 import httpx
 import pytest
-from test_hyg import SUPPORT, TEST_PATH, Terminal, free_port
+from support.programs import python_program, script_program
+from support.shell import HELPER, interruptible, needed, press_ctrl_c, with_somebody
+from test_hyg import IS_WINDOWS, SUPPORT, TEST_PATH, Terminal, free_port
 
+from support.rights import has_rights
+from hypergravity_server.config import read_saved_config
 from hypergravity_server.hyg import files, words
 from hypergravity_server.hyg.__main__ import read
 from hypergravity_server.hyg.mac import APP_ID, HygProblem
@@ -77,6 +79,26 @@ sys.stdout.write("\\nBG_RESULT:" + json.dumps(result) + "\\n")
 sys.stdout.flush()
 """
 
+# The same on Windows, where the console keeps how it is set, and what was typed.
+if IS_WINDOWS:
+    _PTY_CHECKER = """\
+import ctypes, json, signal, subprocess, sys
+
+def about(ask):
+    number = ctypes.c_uint()
+    assert ask(ctypes.c_void_p(ctypes.windll.kernel32.GetStdHandle(-10)), ctypes.byref(number))
+    return number.value
+
+mode, waiting = ctypes.windll.kernel32.GetConsoleMode, ctypes.windll.kernel32.GetNumberOfConsoleInputEvents
+before = about(mode)
+signal.signal(signal.SIGINT, signal.SIG_IGN)
+done = subprocess.run([*HYG, *sys.argv[1:]])
+after = about(mode)
+result = {"code": done.returncode, "same": after == before, "echo": bool(after & 4), "unread": bool(about(waiting))}
+sys.stdout.write("\\nTERMIOS_RESULT:" + json.dumps(result) + "\\n")
+sys.stdout.flush()
+""".replace("HYG", repr(with_somebody([sys.executable, "-m", "hypergravity_server.hyg"])))
+
 
 class Home:
     """Isolated helper, fake model server, and Git folders with PYTHONPATH preserved for subprocesses."""
@@ -89,6 +111,7 @@ class Home:
         pythonpath = os.environ.get("PYTHONPATH")
         paths = [str(SERVER_DIR), *(pythonpath.split(os.pathsep) if pythonpath else [])]
         self.env = {
+            **needed(root),
             "PATH": TEST_PATH,
             "SHELL": "/bin/false",
             "HOME": str(root),
@@ -100,7 +123,7 @@ class Home:
             "HYPERGRAVITY_TRASH": str(root / "Trash"),
             "HYPERGRAVITY_ENGINE": "none",
             "HYPERGRAVITY_AGENTS_IN": str(root / "programs"),
-            "HYPERGRAVITY_LMS_BIN": str(SUPPORT / "fake_lms.py"),
+            "HYPERGRAVITY_LMS_BIN": str(python_program(root / "fake_lms", SUPPORT / "fake_lms.py") if IS_WINDOWS else SUPPORT / "fake_lms.py"),
             "FAKE_LMS_STATE": str(self.state),
             "HYPERGRAVITY_HOST": "127.0.0.1",
             "HYPERGRAVITY_DISABLE_WORMHOLE": "1",
@@ -117,10 +140,7 @@ class Home:
             str(SUPPORT / "fake_lmstudio.py"), "--port", str(self.model_port),
             "--state", str(self.state), "--delay", "0.002",
         ]
-        helper = [
-            sys.executable, "-m", "hypergravity_server.cli",
-            "--app-owned", "--no-lms-autostart", "--port", str(self.port),
-        ]
+        helper = [*HELPER, "--port", str(self.port)]
         fake_log = root / "fake.log"
         helper_log = root / "helper.log"
         with fake_log.open("wb") as fake_out, helper_log.open("wb") as helper_out:
@@ -136,7 +156,7 @@ class Home:
         except BaseException:
             self.close()
             raise
-        self.token = json.loads((root / "config.json").read_text())["token"]
+        self.token = read_saved_config(root / "config.json")["token"]
 
     def _wait_ready(self, helper_log: Path, fake_log: Path) -> None:
         end = time.monotonic() + 30
@@ -225,31 +245,42 @@ def termios_result(terminal: Terminal) -> dict[str, Any]:
     return dict(json.loads(line.removeprefix("TERMIOS_RESULT:")))
 
 
+def all_of(file: Path) -> bytes:
+    try:
+        return file.read_bytes()
+    except PermissionError:
+        if not IS_WINDOWS:
+            raise
+        # The helper holds some of its files by their first byte, and on Windows nobody else can read that one.
+        with file.open("rb", buffering=0) as open_file:
+            open_file.seek(1)
+            return open_file.read()
+
+
 def places_with(folder: Path, *values: str) -> list[str]:
     """Every file under `folder` containing any value or half of one."""
     found: list[str] = []
     for path in filter(Path.is_file, folder.rglob("*")):
-        data = path.read_bytes()
+        data = all_of(path)
         try:
             data += zlib.decompress(data)
         except zlib.error:
             pass
         if any(half.encode() in data for value in values for half in (value[: len(value) // 2 + 1], value[-18:])):
-            found.append(str(path.relative_to(folder)))
+            found.append(path.relative_to(folder).as_posix())
     return sorted(found)
 
 
 def make_fake_open(folder: Path) -> tuple[Path, Path]:
     """A stand-in for `/usr/bin/open` that records every invocation and opens no window."""
     log = folder / "opened.jsonl"
-    script = folder / "fake_open"
-    script.write_text(
+    script = script_program(
+        folder / "fake_open",
         f"#!{sys.executable}\n"
         "import json, sys\n"
         f"with open({str(log)!r}, 'a', encoding='utf-8') as f:\n"
         "    f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
     )
-    script.chmod(0o755)
     return script, log
 
 
@@ -384,7 +415,7 @@ def test_env_set_prompts_without_echo_and_restores_terminal(home: Home) -> None:
 
     env_file = folder / ".env"
     assert env_file.read_text() == f"STRIPE_KEY={SECRET}\n"
-    assert stat.S_IMODE(env_file.stat().st_mode) == 0o600
+    assert has_rights(env_file, 0o600)
     assert home.git(folder, "status", "--porcelain") == ""
 
     # Updating preserves comments and other entries, and Backspace works without echo.
@@ -489,14 +520,14 @@ def test_env_set_ctrl_c_cancels_slow_pipe(home: Home) -> None:
         proc = subprocess.Popen(
             [sys.executable, "-m", "hypergravity_server.hyg", "env", "set", "STRIPE_KEY"],
             env=home.env, cwd=folder, stdin=read_fd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
+            text=True, **interruptible(),
         )
         os.close(read_fd)
         read_fd = -1
         os.write(write_fd, b"sk_live_partialPipe")
         time.sleep(1.0)
         assert proc.poll() is None, proc.stderr.read() if proc.stderr else ""
-        proc.send_signal(signal.SIGINT)
+        press_ctrl_c(proc)
         out, err = proc.communicate(timeout=5)
         assert proc.returncode == 130, out + err
         assert "partialPipe" not in out + err
@@ -510,6 +541,7 @@ def test_env_set_ctrl_c_cancels_slow_pipe(home: Home) -> None:
             proc.wait(5)
 
 
+@pytest.mark.skipif(IS_WINDOWS, reason="A console of Windows has no programs in the background")
 def test_env_set_in_background_does_not_stop_or_touch_terminal(home: Home) -> None:
     folder = project(home, "background")
     there = Terminal([sys.executable, "-c", _BG_CHECKER, "env", "set", "STRIPE_KEY"], home.env, folder)
@@ -530,7 +562,7 @@ def test_env_set_accepts_piped_value_and_rm_removes_it(home: Home) -> None:
     assert SECRET not in saved.stdout + saved.stderr
     env_file = folder / ".env"
     assert env_file.read_text() == f"STRIPE_KEY={SECRET}\n"
-    assert stat.S_IMODE(env_file.stat().st_mode) == 0o600
+    assert has_rights(env_file, 0o600)
 
     # Multi-line private keys come through a pipe intact.
     pem_saved = home.hyg(folder, "env", "set", "PRIVATE_KEY", given=f"{PEM}\n")

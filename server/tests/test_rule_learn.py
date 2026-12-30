@@ -475,6 +475,7 @@ async def test_fourteen_day_snooze_and_permanent_never_scoped_per_project(tmp_pa
     assert still_never is not None and still_never["reason"] == "never"
 
 
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="Windows cannot change the time zone of one program")
 def test_offered_today_uses_historical_local_offset_across_dst(monkeypatch: pytest.MonkeyPatch) -> None:
     prior = [{"last_offered_at": "2026-03-08T06:30:00Z"}]  # 2026-03-07 23:30 MST (-07:00)
     denver = ZoneInfo("America/Denver")

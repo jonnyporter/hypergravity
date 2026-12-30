@@ -3,19 +3,20 @@
 from __future__ import annotations
 
 import asyncio
-import os
+import sys
 import time
 from collections.abc import AsyncIterator
 from pathlib import Path
 
 import httpx
 import pytest
+from support.programs import private
 from support.scripted_model import ScriptedModel
-from support.fake_hands import TEST_APP, Stage
+from support.fake_hands import TEST_APP, Stage, give_hands_time
 from test_agents import EVERYONE, Desk, desk  # noqa: F401
 from test_computer_agents import stage  # noqa: F401
 
-from hypergravity_server import no_project
+from hypergravity_server import no_project, platform
 from hypergravity_server.config import ServerConfig
 from hypergravity_server.db import Database
 from hypergravity_server.main import create_app
@@ -39,9 +40,13 @@ async def make(desk: Desk, request: ModelReadyRequest, **changes: object) -> Ses
                                                session_id=session.id if session else None, **options)
 
 
-def gone(pid: int) -> None:
-    with pytest.raises(ProcessLookupError):
-        os.kill(pid, 0)
+def gone(desk: Desk, pid: int) -> None:
+    if sys.platform == "win32" and (born := platform.process_start_time(pid)):
+        # Within seconds Windows gives the number to another program, which then began after ours had said that it runs.
+        launched_at = dict(zip(desk.notes("launch"), desk.notes("launched_at"), strict=True))[pid]
+        if int(born, 16) / 10_000_000 - 11_644_473_600 > launched_at:
+            return
+    assert not platform.is_process_alive(pid)
 
 
 @pytest.fixture(autouse=True)
@@ -51,13 +56,14 @@ async def checked(desk: Desk) -> AsyncIterator[None]:
     (desk.notes_file.parent / "start-seconds").write_text("0")
     yield
     for pid in desk.notes("launch"):
-        gone(pid)
+        gone(desk, pid)
 
 
 @pytest.fixture
 async def panel(desk: Desk, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[tuple[Desk, Stage, httpx.AsyncClient]]:
     stage = Stage(tmp_path / "hands")
     monkeypatch.setenv("HYPERGRAVITY_HANDS", str(stage.program))
+    give_hands_time(monkeypatch)
     config = ServerConfig(token="test-secret-token-0123456789abcdef", default_workspace=str(tmp_path), port=9876)
     app = create_app(config=config, db=Database(tmp_path / "helper.db"), lmstudio=ScriptedModel(),
                      enable_mdns=False, enable_wormhole=False)
@@ -112,14 +118,14 @@ async def test_eight_seconds_of_typing(panel: tuple[Desk, Stage, httpx.AsyncClie
     assert arrived > sent and desk.notes("launch") == [pid]
     assert [name for name, _, _ in desk.notes("received") if name in handshake] == handshake
     assert runner.widget_session(key) is None
-    gone(pid)
+    gone(desk, pid)
 
 
 async def started(desk: Desk, request: ModelReadyRequest) -> int:
     assert await desk.runner.early.start(request) == "starting"
     slot = desk.runner.early._waiting
     assert slot and slot.task
-    await asyncio.wait_for(asyncio.shield(slot.task), 6)
+    await asyncio.wait_for(asyncio.shield(slot.task), 6 if sys.platform != "win32" else 40)
     assert slot.driver
     return desk.notes("launch")[-1]
 
@@ -128,7 +134,7 @@ async def finish(desk: Desk, session: SessionSummary, text: str = "Hello") -> No
     await desk.runner.handle_user_message(session.id, text)
     task = desk.runner._rt(session.id).active_task
     assert task
-    await asyncio.wait_for(task, 7)
+    await asyncio.wait_for(task, 7 if sys.platform != "win32" else 45)
     assert await desk.done(session) == "completed"
 
 
@@ -141,14 +147,19 @@ async def test_a_different_choice_starts_again(desk: Desk, before: bool, after: 
     request = coming(desk, bypass=before)
     first = await started(desk, request)
     session = await make(desk, request, **after)
-    gone(first)
+    gone(desk, first)
     await finish(desk, session)
     assert len(desk.notes("launch")) == 2
     if "bypass" in after:
         assert [("--allow-dangerously-skip-permissions" in args) for args in desk.notes("args")] == [before, after["bypass"]]
 
 
-@pytest.mark.parametrize("change", ["tools", "widget_port", "environment", "folder", "bypass", "denied_file"])
+stays = pytest.mark.skipif(sys.platform == "win32", reason="Windows keeps a folder where it is while a program works in it")
+
+
+@pytest.mark.parametrize("change", [
+    "tools", "widget_port", "environment", pytest.param("folder", marks=stays), "bypass", "denied_file",
+])
 async def test_checks_again_at_the_message(desk: Desk, stage: Stage, change: str, monkeypatch: pytest.MonkeyPatch) -> None:
     runner = desk.runner
     assert runner.computer
@@ -183,29 +194,30 @@ async def test_two_windows_close_only_their_own_program(panel: tuple[Desk, Stage
     folder = Path(desk.notes("folder")[0])
     assert folder.is_dir()
     second = await started(desk, new)
-    gone(first)
+    gone(desk, first)
     assert not folder.exists()
     assert await started(desk, new) == second
     assert (await client.post("/api/models/ready", json={"ready_id": "first", "cancel": True})).is_success
-    os.kill(second, 0)
+    assert platform.is_process_alive(second)
     assert (await client.post("/api/models/ready", json={"ready_id": "second", "cancel": True})).is_success
-    gone(second)
+    gone(desk, second)
     assert not stage.asked("look") and not desk.notes("prompt")
 
 
 async def test_timeout_and_shutdown_even_during_start(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     assert early._IDLE == 120
-    monkeypatch.setattr(early, "_IDLE", 1)
+    # The start counts too, and a program can need several seconds for it on Windows.
+    monkeypatch.setattr(early, "_IDLE", 1 if sys.platform != "win32" else 12)
     pid = await started(desk, coming(desk))
     await desk.until(lambda: desk.runner.early._waiting is None)
     await desk.runner.early.cancel("window")
-    gone(pid)
+    gone(desk, pid)
     (desk.notes_file.parent / "start-seconds").write_text("3")
     await desk.runner.early.start(coming(desk, "antigravity"))
     await desk.until(lambda: len(desk.notes("launch")) == 2)
     await desk.runner.shutdown()
     assert not desk.notes("prompt")
-    gone(desk.notes("launch")[-1])
+    gone(desk, desk.notes("launch")[-1])
 
 
 async def test_only_the_run_can_use_the_bridge_and_widget(desk: Desk, stage: Stage) -> None:
@@ -216,7 +228,7 @@ async def test_only_the_run_can_use_the_bridge_and_widget(desk: Desk, stage: Sta
     waiting = runner.early._waiting
     assert waiting and isinstance(waiting.driver, early.ClaudeCode) and waiting.driver._config
     config = Path(waiting.driver._config)
-    assert not config.stat().st_mode & 0o077
+    assert private(config, 0o600)
     bridge = waiting.driver._bridge
     token = waiting.driver._env[early._TOKEN]
     assert runner.widget_session(token) is None
@@ -242,7 +254,8 @@ async def test_only_the_run_can_use_the_bridge_and_widget(desk: Desk, stage: Sta
 async def test_the_first_look_overlaps_start_and_uses_the_new_mark(desk: Desk, stage: Stage, agent: str) -> None:
     runner = desk.runner
     assert runner.computer
-    (desk.notes_file.parent / "start-seconds").write_text("1")
+    # The agent has to be the slower one. On Windows the hands alone can take three seconds to start.
+    (desk.notes_file.parent / "start-seconds").write_text("1" if sys.platform != "win32" else "8")
     session = await desk.session(agent)
     runner.computer.take_over(session.id, TEST_APP)
     stage.play("look", change={"Name": "Before startup"})
@@ -274,7 +287,8 @@ async def test_only_the_real_turn_can_use_the_app_tools(desk: Desk, stage: Stage
 async def test_stop_before_initialization_finishes(desk: Desk, stage: Stage) -> None:
     runner = desk.runner
     request = coming(desk, "codex")
-    (desk.notes_file.parent / "start-seconds").write_text("3")
+    # It is stopped long before. On Windows the hands alone can take three seconds to start.
+    (desk.notes_file.parent / "start-seconds").write_text("3" if sys.platform != "win32" else "20")
     await runner.early.start(request)
     pid, = await desk.until(lambda: desk.notes("launch"))
     session = await make(desk, request)
@@ -285,15 +299,16 @@ async def test_stop_before_initialization_finishes(desk: Desk, stage: Stage) -> 
     assert not desk.notes("received")
     await runner.stop(session.id)
     assert not runner.early.pending(session.id)
-    gone(pid)
+    gone(desk, pid)
     assert not desk.notes("prompt")
 
 
+@stays
 async def test_never_clean_up_a_replaced_directory(desk: Desk) -> None:
     pid = await started(desk, coming(desk, workspace_path=no_project.WORK))
     folder = Path(desk.notes("folder")[0])
     folder.rename(folder.with_name("moved"))
     folder.mkdir()
     await desk.runner.early.cancel("window")
-    gone(pid)
+    gone(desk, pid)
     assert folder.is_dir()

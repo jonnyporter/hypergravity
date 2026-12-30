@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 
 import pytest
 
+from support.rights import has_rights
 from hypergravity_server.localmodels import keep
 from hypergravity_server.localmodels.keep import Kept
 
@@ -41,9 +43,10 @@ def test_a_file_is_found_for_its_model_only(kept: Kept, tmp_path: Path) -> None:
     assert place and place.read_bytes() == b"x" * 1000 and kept.size() == 1000
     assert kept.find("model two", "a-session") is None and kept.find("model one", "other") is None
     # What was said is in there.
-    assert place.stat().st_mode & 0o777 == 0o600 and kept.folder.stat().st_mode & 0o777 == 0o700
-    marked = subprocess.run(["/usr/bin/xattr", str(kept.folder)], capture_output=True, text=True)
-    assert "com_apple_backup_excludeItem" in marked.stdout
+    assert has_rights(place, 0o600) and has_rights(kept.folder, 0o700)
+    if sys.platform == "darwin":
+        marked = subprocess.run(["/usr/bin/xattr", str(kept.folder)], capture_output=True, text=True)
+        assert "com_apple_backup_excludeItem" in marked.stdout
 
 
 def test_it_goes_with_its_session(kept: Kept, tmp_path: Path) -> None:
@@ -140,6 +143,8 @@ def test_even_a_valid_header_does_not_make_a_slot_safe(kept: Kept, tmp_path: Pat
         assert kept.take(file, "model", "a", 1000)
         place = kept.find("model", "a")
         assert place
+        if sys.platform == "win32":
+            time.sleep(0.05)  # The times of files go in steps of 16 ms there.
         place.write_bytes(bad)
         assert kept.find("model", "a") is None
         assert not place.exists()

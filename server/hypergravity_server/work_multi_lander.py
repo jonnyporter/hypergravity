@@ -577,7 +577,7 @@ class WorkMultiLander:
     @staticmethod
     def _links(parent: RepoRecord, repos: list[RepoRecord], tips: dict[str, str]) -> dict[str, str]:
         return {
-            str(Path(r.path).relative_to(parent.path)): tips[r.id]
+            Path(r.path).relative_to(parent.path).as_posix(): tips[r.id]
             for r in repos if r.parent_repo_id == parent.id
         }
 

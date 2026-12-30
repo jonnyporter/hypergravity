@@ -413,7 +413,10 @@ def test_index_project_skips_swapped_fifo_and_symlinks(
         # Swap a regular file for a FIFO, a leaf for a symlink to .env, and a directory for an outside symlink.
         fifo_path = project / "sub/fifo.py"
         fifo_path.unlink()
-        os.mkfifo(fifo_path)
+        if sys.platform == "win32":
+            fifo_path.mkdir()  # It has no pipes among its files. A folder is as little a file.
+        else:
+            os.mkfifo(fifo_path)
 
         leaf_path = project / "sub/leaf.py"
         leaf_path.unlink()

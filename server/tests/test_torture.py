@@ -8,7 +8,6 @@ import os
 import random
 import re
 import secrets
-import signal
 import sys
 import tempfile
 import time
@@ -25,7 +24,9 @@ from hypergravity_server.localmodels import fit, keep, llama, sandbox, service, 
 from hypergravity_server.localmodels.library import Library
 from hypergravity_server.localmodels.process import Child, EngineError, LoadCancelled
 from hypergravity_server.localmodels.service import Installed, LocalModels
+from hypergravity_server.platform import SIGKILL, is_process_alive
 from slow_drive import slow
+from support.programs import script_program, there
 from test_local_models import lm, make_gguf
 
 MODEL = ("one", "two")
@@ -35,7 +36,7 @@ HERE = Path(__file__).parent
 
 
 def models_at(root: Path) -> LocalModels:
-    engines = Installed(llama=root / "fake_llama")
+    engines = Installed(llama=there(root / "fake_llama"))
     library = Library(
         root / "settings", home=root / "home", env={}, engines=engines.for_library(),
         use_spotlight=False,
@@ -48,11 +49,7 @@ def model_file(root: Path, model: str) -> Path:
 
 
 def alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    return True
+    return is_process_alive(pid)
 
 
 async def killed_helper(root: Path) -> None:
@@ -66,7 +63,7 @@ async def killed_helper(root: Path) -> None:
     partial = models.kept.folder / "interrupted" / "partial.half"
     partial.parent.mkdir(exist_ok=True, parents=True)
     partial.write_bytes(b"unfinished")
-    os.kill(os.getpid(), signal.SIGKILL)
+    os.kill(os.getpid(), SIGKILL)
 
 
 class Day:
@@ -79,12 +76,10 @@ class Day:
         self.children: list[Child] = []
         self.pids = root / "pids"
         self.pids.touch()
-        program = root / "fake_llama"
-        program.write_text(f"#!{sys.executable} -S\n" + (HERE / "support/fake_llama.py").read_text())
+        script_program(root / "fake_llama", f"#!{sys.executable} -S\n" + (HERE / "support/fake_llama.py").read_text(encoding="utf-8"))
         direct = root / "direct"
         direct.write_text('#!/bin/sh\nshift 2\nexec "$@"\n')
-        for file in (program, direct):
-            file.chmod(0o700)
+        direct.chmod(0o700)
         for model in MODEL:
             path = make_gguf(model_file(root, model), "qwen3")
             Path(f"{path}.json").write_text(json.dumps({"control": str(root), "ahead": 0.04}))
@@ -120,7 +115,11 @@ class Day:
     def check_gone(self) -> None:
         for child in self.children:
             assert not child.alive and not child.own.exists(), (child.pid, child.own)
-        assert not [pid for pid in self.pids.read_text().splitlines() if alive(int(pid))]
+        # On Windows the stand-in runs below a small starter, and is gone a moment after it.
+        end = time.monotonic() + (3 if sys.platform == "win32" else 0)
+        while (left := [pid for pid in self.pids.read_text().splitlines() if alive(int(pid))]) and time.monotonic() < end:
+            time.sleep(0.02)
+        assert not left
 
     async def idle(self) -> None:
         models, turns = self.models, self.models._turns
@@ -446,7 +445,7 @@ class Day:
             str(HERE), str(self.root),
         )
         try:
-            assert await helper.wait() == -signal.SIGKILL
+            assert await helper.wait() == (-SIGKILL if os.name != "nt" else SIGKILL)
         finally:
             if helper.returncode is None:
                 helper.kill()

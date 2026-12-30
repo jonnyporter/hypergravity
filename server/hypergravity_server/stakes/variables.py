@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from pathlib import Path
 
 from .files import Arg, Files
@@ -69,10 +70,29 @@ _VALUES = {
 _SETTINGS = re.compile(r"HOME|ZDOTDIR|XDG_\w+_HOME|GIT_CONFIG_(?:GLOBAL|SYSTEM)|\w+_(?:HOME|CONFIG_DIR|CONFIG_HOME|USERCONFIG)|npm_config_userconfig")
 
 
+# On Windows these steer what starts and from where, in whatever case they are written.
+_WINDOWS = frozenset("""
+    PATH PATHEXT COMSPEC SYSTEMROOT SYSTEMDRIVE WINDIR HOME HOMEDRIVE HOMEPATH USERPROFILE APPDATA LOCALAPPDATA PROGRAMDATA
+    PROGRAMFILES COMMONPROGRAMFILES ALLUSERSPROFILE PSMODULEPATH
+    """.split())  # fmt: skip
+
+
+def _is_set(name: str) -> bool:
+    """Whether programs already get a variable with this name."""
+    if name not in os.environ:
+        return False
+    if sys.platform != "win32" or name == name.upper() or name.upper() in _WINDOWS:
+        return True
+    # Python finds TMP there for `tmp` too. For Git Bash these are two, and `tmp=$(mktemp -d)` is only its own.
+    import nt
+
+    return name in nt.environ
+
+
 def is_harmless(name: str, value: Arg | list[Arg], files: Files) -> bool:
     if _SETTINGS.fullmatch(name) and isinstance(value, Arg) and (value.made or value.known and value == "/dev/null"):
         return True
-    if name in _EXACT or _TOOLS.fullmatch(name) or _ENDS.fullmatch(name) or name == "TMPDIR" or name in os.environ and name not in ("USER", "LOGNAME"):
+    if name in _EXACT or _TOOLS.fullmatch(name) or _ENDS.fullmatch(name) or name == "TMPDIR" or _is_set(name) and name not in ("USER", "LOGNAME"):
         if _FINE.fullmatch(name):
             return True
         for names, values in _VALUES.items():

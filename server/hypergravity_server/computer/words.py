@@ -20,6 +20,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+from ..platform.names import here
 from .looks import cut
 
 Title = Sentence = Button = Line = str
@@ -238,7 +239,7 @@ def please_do(app: str, what: str) -> Sentence:
 
 
 # macOS keeps all keys for a password field while somebody types in it, in any app. The agent waited for a minute.
-PASSWORD_IS_TYPED: Sentence = "A password field is in use, so macOS lets nobody else type. Leave the field, then go on."
+PASSWORD_IS_TYPED: Sentence = here("A password field is in use, so macOS lets nobody else type. Leave the field, then go on.")
 
 # macOS has not allowed it to work in other apps yet. macOS shows its own question on the Mac at the same moment, and a
 # button beside this one leads to the switch in the settings. The work goes on by itself as soon as it is switched on. This
@@ -325,8 +326,8 @@ def may(kind: str, name: str) -> Line:
 # The two switches of macOS, with a button beside each that brings up the question of macOS. The first one is needed for
 # everything, the second only for pictures.
 PERMISSIONS: dict[str, tuple[Line, Sentence]] = {
-    "accessibility": ("Use your apps", "macOS calls this Accessibility. Without it no agent can use another app."),
-    "screen": ("See their windows", "macOS calls this Screen Recording. Without it there are no pictures, only words."),
+    "accessibility": ("Use your apps", here("macOS calls this Accessibility. Without it no agent can use another app.")),
+    "screen": ("See their windows", here("macOS calls this Screen Recording. Without it there are no pictures, only words.")),
 }
 
 # In the list of everything that is always allowed, in place of a project folder: what was said in work that belongs to no

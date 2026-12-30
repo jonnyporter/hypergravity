@@ -24,9 +24,11 @@ from typing import Any
 from ..config import get_config_path
 from ..git_run import ask
 from ..git_work import TOOL_FOLDERS, empty_folder
+from ..platform import is_elsewhere
 from ..preview.store import _is_valid_image_data_url
 from . import text as texts
 from .hiding import COULD_HOLD_KEYS, Stream, Values, looks_like_env, looks_secret
+from .spots import relative
 from .where import (
     LARGEST,
     _MOST_WALKED,
@@ -50,8 +52,6 @@ _QUOTED_RES = (
     re.compile(r"`([^`\n]+)`"),
 )
 _TOKEN_SPLIT_RE = re.compile(r"[\s><|;&()=,:\"'`]+")
-# A file that is only in the cloud. Reading it would load it.
-_IS_ELSEWHERE = 0x40000000
 # After these there is no more of the text that came before.
 _ENDS_A_TEXT = {"tool_call_started", "status", "content_delta", "reasoning_delta", "tool_draft"}
 _MAX_FALLBACK = 64
@@ -372,9 +372,9 @@ def _walk_skipping(root: str, skip_roots: set[str]) -> list[str]:
                 continue
             next_folders.append(name)
         folders[:] = next_folders
-        inside = os.path.relpath(folder, real_root)
+        inside = relative(folder, real_root)
         here = "" if inside == "." else inside
-        found += [os.path.join(here, name) for name in sorted(names) if name != ".DS_Store"]
+        found += [f"{here}/{name}" if here else name for name in sorted(names) if name != ".DS_Store"]
         if len(found) > _MOST_WALKED or time.monotonic() > until:
             break
     return found[:_MOST_WALKED]
@@ -403,13 +403,13 @@ def _walk_secret_dirs_skipping(real_root: str, dirs: list[str], skip_roots: set[
                     continue
                 next_folders.append(name)
             folders[:] = next_folders
-            inside = os.path.relpath(folder, real_root)
+            inside = relative(folder, real_root)
             here = "" if inside == "." else inside
             for name in sorted(names):
                 seen += 1
                 if name == ".DS_Store":
                     continue
-                rel = unicodedata.normalize("NFC", os.path.join(here, name))
+                rel = unicodedata.normalize("NFC", f"{here}/{name}" if here else name)
                 if looks_secret(rel):
                     found.append(rel)
                 if seen > _MOST_WALKED or time.monotonic() > until:
@@ -439,7 +439,7 @@ def _learn_file_into(values: Values, path: str, label: str) -> None:
         found = os.stat(path)
         if found.st_size > LARGEST or not stat.S_ISREG(found.st_mode):
             return
-        if getattr(found, "st_flags", 0) & _IS_ELSEWHERE:
+        if is_elsewhere(found):
             return
         with open(path, "rb") as file:
             data = file.read(LARGEST)
@@ -581,7 +581,7 @@ class _Net:
             mark = (found.st_mtime_ns, found.st_size, found.st_ino)
             if self._read.get(path) == mark or found.st_size > LARGEST or not stat.S_ISREG(found.st_mode):
                 return
-            if found.st_flags & _IS_ELSEWHERE:
+            if is_elsewhere(found):
                 return
             with open(path, "rb") as file:
                 data = file.read(LARGEST)

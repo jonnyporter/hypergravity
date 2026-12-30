@@ -12,13 +12,23 @@ Hypergravity runs coding agents on your computer and lets you direct the same wo
 - **See what made it into main.** The [Git engine](engine/) follows changes through a merge and can flag lines that go missing in later commits.
 - **Answer from your phone.** Review a change or answer an agent’s question while you’re away from your desk. The [relay](WORMHOLE.md) carries encrypted messages.
 
-## Get it
+## Get Hypergravity 0.1.0
 
-Download the Mac app
+The [release page](https://github.com/jonnyporter/hypergravity/releases/tag/0.1.0) lists downloads once published. See the [file list and checksums](docs/releases/0.1.0/README.md) before installing.
 
-<!-- Download link goes here. -->
+| Computer | Choose |
+| --- | --- |
+| Windows x64 | The setup program for a normal install, MSI for managed installation or the portable ZIP to run from a folder. |
+| Linux x86-64 | The Debian package, RPM or AppImage. See [Linux setup](windows/README.md#linux). |
+| Mac or iPhone | [Build from source](#build). Apple signing and distribution are separate. |
 
-The Mac app includes the helper and the terminal command. You can also [build both apps](#build).
+The Windows and Linux downloads include the local service, Python, Git tools for sessions and `hyg`. Install Git and any external agents you want to use. Model weights and GPU drivers are separate.
+
+### Local inference with Perigee
+
+The Windows download includes [Perigee for Radeon](engines/perigee-hip/README.md). We tested Muse Glimmer 1.5 30B Q4_K on an RX 7900 XTX. For faster replies with a matching DFlash model, [set up the runtime](windows/README.md#run-muse-with-perigee-on-windows) and turn on **Settings → Models → Use helper models**.
+
+[Compare measured results](docs/benchmarks/0.1.0/README.md) · [Download the data](docs/benchmarks/0.1.0/benchmarks.json) · [Repeat the tests](engines/perigee-hip/bench/PERIGEE-BENCH.md)
 
 ## Your first five minutes
 
@@ -94,6 +104,8 @@ swift build --package-path engine
 (cd tests && swift test)
 ./mac/run-tests.sh
 ```
+
+The [Windows and Linux app](windows/README.md) has its own build and tests.
 
 After editing either app’s `project.yml`, run `xcodegen generate` in its folder.
 Run `bash mac/Tests/picture-book.sh --readme` with ffmpeg installed to redraw the fictional examples.

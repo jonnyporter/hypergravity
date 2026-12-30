@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any, BinaryIO, Literal
 from weakref import WeakValueDictionary
 
-from .. import git_work, words
+from .. import git_work, platform, words
 from ..agent import AgentRunner, SessionBroadcaster
 from ..agents.catalog import AGENT_NAMES
 from ..config import is_config_file
@@ -20,6 +20,7 @@ from ..docs import archives, extract, ooxml_read, tables
 from ..docs.ooxml_safe import OOXMLSafeError, open_safe_zip
 from ..git_run import run
 from ..models import SessionSummary
+from ..platform import at
 from ..work_keeper import WorkKeeper
 from . import disk
 from . import text as texts
@@ -27,7 +28,7 @@ from .branch import Branch, branch_of, git_dir_of, known_to_git, until_git_is_do
 from .hiding import looks_like_env, looks_secret
 from .merge import changes, marks
 from .saving import MOST_TO_CHANGE, Versions, bring_in, in_bytes, version_of
-from .spots import Refused, Spot, find, held, refused, true_folder
+from .spots import Refused, Spot, find, held, refused, relative, true_folder
 from .typed import ByHand, Dropped
 from .watching import Watcher
 
@@ -346,7 +347,7 @@ class Files:
             if not spot.path or not os.path.lexists(spot.full):
                 raise Refused(404, words.NO_SUCH_FILE)
             other = disk.room_for(place.folder, to)
-            if other.full.startswith(spot.full + "/"):
+            if other.full.startswith(spot.full + os.sep):
                 raise Refused(400, words.NAME_DOES_NOT_WORK)
             version, inside = _what_is_there(spot)
             disk.move(spot, other)
@@ -371,13 +372,9 @@ class Files:
             if os.path.islink(spot.full):
                 return _Deleted(place, spot, None, led_to=os.readlink(spot.full), version=version, inside=inside)
             is_folder = os.path.isdir(spot.full)
-            if os.name == "nt":
-                return _Deleted(place, spot, None, is_folder, version=version, inside=inside)
             how = getattr(os, "O_EVTONLY", os.O_RDONLY) if is_folder else os.O_RDONLY
             try:
-                file = os.open(
-                    spot.full, how | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
-                )
+                file = at.open(spot.full, how | at.O_NONBLOCK | at.O_NOFOLLOW | platform.O_BINARY)
                 return _Deleted(place, spot, file, is_folder, version=version, inside=inside)
             except OSError as exc:
                 raise Refused(403, words.FILE_NOT_ALLOWED) from exc
@@ -627,7 +624,7 @@ class Files:
                     told[key] = await self._marks(page.place, file.spot, text)
                 mine["marks"] = told[key]
             if to := event.get("to"):
-                mine["to"] = os.path.relpath(to, page.root) if to.startswith(page.root + "/") else None
+                mine["to"] = relative(to, page.root) if to.startswith(page.root.rstrip(os.sep) + os.sep) else None
             await self._out.broadcast(name, mine)
 
     # Lines that a person typed and somebody else took out
@@ -638,7 +635,7 @@ class Files:
         root = true_folder(place.folder)
         return {
             "dropped": [
-                {"id": one.id, "path": os.path.relpath(full, root), "lines": one.lines, "who": one.who, "at": one.at}
+                {"id": one.id, "path": relative(full, root), "lines": one.lines, "who": one.who, "at": one.at}
                 for full, one in self._by_hand.dropped_in(root)
             ]
         }
@@ -673,7 +670,7 @@ class Files:
         root = true_folder(place.folder)
         for full, one in self._by_hand.dropped_in(root):
             if one.id == id:
-                return Spot(root, os.path.relpath(full, root)), one
+                return Spot(root, relative(full, root)), one
         raise Refused(404, words.CANNOT_UNDO)
 
     async def _compare(
@@ -693,7 +690,7 @@ class Files:
                 await self._tell(file, event)
             for id in runs:
                 if folder := self._folder_of(id):
-                    path = os.path.relpath(full, folder)
+                    path = relative(full, folder)
                     await self._agent.broadcaster.broadcast(id, {**event, "session": id, "path": path})
 
     async def run_begins(self, session_id: str) -> None:
@@ -775,7 +772,7 @@ class Files:
         return {
             id
             for id, record in self._keeper.records.items()
-            if self._agent.is_running(id) and full.startswith(os.path.realpath(record.root or record.folder) + "/")
+            if self._agent.is_running(id) and full.startswith(os.path.realpath(record.root or record.folder) + os.sep)
         }
 
     async def _by(self, runs: set[str]) -> tuple[By, str | None]:
@@ -829,7 +826,11 @@ def open_safe_file(spot: Spot) -> tuple[int, os.stat_result]:
         raise Refused(404, words.NOT_A_FILE)
     with held(spot) as folder:
         try:
-            fd = os.open(spot.name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=folder)
+            fd = platform.dir_open(
+                folder,
+                spot.name,
+                os.O_RDONLY | at.O_NONBLOCK | at.O_NOFOLLOW | platform.O_BINARY,
+            )
         except OSError as exc:
             raise refused(exc) from exc
     try:
@@ -1163,7 +1164,7 @@ def _what_is_there(spot: Spot) -> tuple[str, list[str]]:
         inside: list[str] = []
         for folder, folders, names in os.walk(spot.full):
             folders[:] = [name for name in folders if name.lower() != ".git"]
-            inside += [os.path.relpath(os.path.join(folder, name), spot.root) for name in names]
+            inside += [relative(os.path.join(folder, name), spot.root) for name in names]
             if len(inside) >= _MOST_TOUCHED:
                 break
         return "folder", inside[:_MOST_TOUCHED]

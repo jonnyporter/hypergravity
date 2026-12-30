@@ -18,6 +18,7 @@ import re
 import secrets
 import stat
 import string
+import sys
 import time
 from collections import Counter
 from collections.abc import Callable, Iterable
@@ -35,9 +36,13 @@ from hypergravity_server.engine import Engine
 from hypergravity_server.git_run import GitProblem, ask, do, run
 
 _TEXT, _PROGRAM, _LINK = 0o100644, 0o100755, 0o120000
+# A folder on Windows does not show Git which files are programs or links, so there nobody changes that by hand.
+_AS_PROGRAM, _AS_LINK = (_TEXT, _TEXT) if sys.platform == "win32" else (_PROGRAM, _LINK)
 _MARK = re.compile(r"q[a-z]{10}q")
 _ZONES = 6
 _ODD = ["-dash", ":(glob)*", "quote'\"", "tab\tline\n二", "[*]", " space ", "ä.txt", "new.py", "lib/new.py", "Run"]
+if sys.platform == "win32":  # These are the odd names that a file can have there.
+    _ODD = ["-dash", "(glob)", "quote'", "tab line 二", "[x]", " space", "ä.txt", "new.py", "lib/new.py", "Run"]
 _WORDS = ["total", "items", "price", "user", "cache", "limit", "route", "page", "token", "index", "state", "result"]
 _NOISE = ["", "", "}", "    return", "else:", "    pass", "import os"]
 _VAGUE = ["wip", "Update", "More work", "Prepare the release of next week", "Faster pages", "Remove what is not used"]
@@ -201,8 +206,8 @@ class Story:
                     lines = "\n".join(self.line() for _ in range(rng.randint(1, 5)))
                     if new.get(("file", path)) is None:
                         new["file", path] = rng.choice([
-                            File(_TEXT, lines.encode() + b"\n"), File(_TEXT, lines.encode()), File(_PROGRAM, lines.encode() + b"\n"),
-                            File(_LINK, self.line().strip().encode()), File(_TEXT, lines.encode() + bytes(300)), File(_TEXT, b""),
+                            File(_TEXT, lines.encode() + b"\n"), File(_TEXT, lines.encode()), File(_AS_PROGRAM, lines.encode() + b"\n"),
+                            File(_AS_LINK, self.line().strip().encode()), File(_TEXT, lines.encode() + bytes(300)), File(_TEXT, b""),
                         ])  # fmt: skip
                 case "text" if known:
                     unit = rng.choice(known)
@@ -214,7 +219,7 @@ class Story:
                     new[rng.choice(known)] = None
                 case "mode":
                     unit = ("mode", rng.choice(shared))
-                    new[unit] = _TEXT if new[unit] == _PROGRAM else _PROGRAM
+                    new[unit] = _TEXT if new[unit] == _PROGRAM else _AS_PROGRAM
                 case "name" if rng.random() < 0.5:
                     name = rng.choice(shared)
                     new["name", name] = f"{rng.choice(['src', 'lib', 'x'])}/{name}-{rng.randrange(1000)}.py"
@@ -419,7 +424,7 @@ class Story:
                     continue
                 for path in shown(added).keys() - shown(piece.base).keys():
                     if source in Path(path).parents:
-                        paths.update((path, str(target / Path(path).relative_to(source))))
+                        paths.update((path, (target / Path(path).relative_to(source)).as_posix()))
         return paths
 
     async def take_main_in(self, piece: Piece) -> None:
@@ -938,7 +943,8 @@ async def test_ten_branches_same_three_files_arrive_while_main_moves(
             await do(repo, "add", "-A")
             await do(repo, "commit", "-qm", "Main moves on zone 2")
 
-        end = time.monotonic() + 120
+        # Git starts many hundred times, which takes several times as long on Windows.
+        end = time.monotonic() + (600 if sys.platform == "win32" else 120)
         while time.monotonic() < end:
             row = await db.get_merge_batch(started["batch_id"])
             if row is not None and row["state"] != "running":
@@ -984,10 +990,12 @@ async def test_new_file_in_a_moved_directory(tmp_path: Path) -> None:
     story.main = original
     story.tip = await do(story.repo, "rev-parse", "HEAD")
     # The original name blocks the suggested move. Git reports both names
-    # in a message but leaves no unmerged entries in the index.
+    # in a message but leaves no unmerged entries in the index. Some versions, as 2.41, leave the original name there.
     root = str(piece.folder)
     for _ in range(2):
-        assert {file.path for file in await git_merge.begin_merge(root, "main")} == {"src/auth.py", "lib/auth.py"}
+        found = {file.path for file in await git_merge.begin_merge(root, "main")}
+        unmerged = {line.partition("\t")[2] for line in (await do(piece.folder, "ls-files", "--unmerged")).splitlines()}
+        assert found == (unmerged or {"src/auth.py", "lib/auth.py"}) and "src/auth.py" in found
         assert await git_merge.is_merging(root)
     await git_merge.give_up_merge(root)
     await story.take_main_in(piece)
@@ -1019,6 +1027,7 @@ async def test_revert_keeps_later_files_and_counts_a_shared_mode(tmp_path: Path)
     assert second.may_lack
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="A folder on Windows does not show Git which files are programs")
 async def test_repaired_mode_is_no_longer_left_out(tmp_path: Path) -> None:
     story = Story(tmp_path, 3, None, Counter())
     await story.begin()

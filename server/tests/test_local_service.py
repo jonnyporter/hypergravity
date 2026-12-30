@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from support.programs import script_program
 
 from hypergravity_server.agent import AgentRunner, ApprovalManager, SessionBroadcaster
 from hypergravity_server.config import GIB, ServerConfig
@@ -29,6 +30,7 @@ from hypergravity_server.localmodels.process import EngineError, LoadCancelled
 from hypergravity_server.localmodels.service import Installed, LocalModels
 from hypergravity_server.main import create_app
 from hypergravity_server.models import Instructions
+from hypergravity_server.platform import is_process_alive
 from test_local_models import lm, make_gguf, make_mlx
 
 SUPPORT = Path(__file__).parent / "support"
@@ -38,12 +40,10 @@ Make = Callable[..., LocalModels]
 @pytest.fixture
 async def make(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Make]:
     """Two small models, and a program that behaves like llama-server."""
-    program = tmp_path / "llama-server"
-    program.write_text(f"#!{sys.executable}\n" + (SUPPORT / "fake_llama.py").read_text())
+    program = script_program(tmp_path / "llama-server", f"#!{sys.executable}\n" + (SUPPORT / "fake_llama.py").read_text(encoding="utf-8"))
     outside = tmp_path / "no-sandbox"
     outside.write_text('#!/bin/sh\nshift 2\nexec "$@"\n')
-    for file in (program, outside):
-        file.chmod(0o755)
+    outside.chmod(0o755)
     monkeypatch.setattr(sandbox, "SANDBOX_EXEC", str(outside))
     monkeypatch.setenv("HYPERGRAVITY_LMS_BIN", "none")
     monkeypatch.setattr(fit, "graphics_limit", lambda: 24 * GIB)
@@ -229,8 +229,7 @@ async def test_another_model_takes_the_place_of_the_first(make: Make) -> None:
     # Nobody has loaded the second one, so asking it does.
     assert kinds(await ask(models, model="two"))[0] == "loading"
     assert await models.get_loaded_models() == ["two"]
-    with pytest.raises(ProcessLookupError):
-        service.os.kill(pid, 0)
+    assert pid and not is_process_alive(pid)
     rows = {m.id: m for m in await models.list_models()}
     assert (rows["two"].state, rows["one"].state) == ("loaded", "ready")
     assert rows["two"].context_length == 32768 and rows["two"].engine == "llama"
@@ -282,7 +281,7 @@ async def test_all_sessions_share_the_beginning(
     make: Make, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     models = make()
-    monkeypatch.setattr(service, "WORTH_SECONDS_FOR_ALL", 0.0)
+    monkeypatch.setattr(service, "WORTH_SECONDS_FOR_ALL", -1.0)
     first = await talk(models, "a")
     assert first["kept"] == 0 and first["read"] > 2000
     # The second one does not take it from the first, which goes on where it was.
@@ -299,7 +298,7 @@ async def test_sessions_of_a_project_share_what_it_asks_for(
     make: Make, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     models = make()
-    monkeypatch.setattr(service, "WORTH_SECONDS_FOR_ALL", 0.0)
+    monkeypatch.setattr(service, "WORTH_SECONDS_FOR_ALL", -1.0)
     asks = as_told(Instructions(text="Use tabs. " * 800))
     general = (await talk(models, "elsewhere"))["read"] - 10
     # The words that all sessions share are there already. Only those of the project are read.
@@ -392,7 +391,7 @@ async def test_nothing_is_written_when_enough_was_written_today(
     make: Make, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     models = make()
-    monkeypatch.setattr(service, "WORTH_SECONDS_FOR_ALL", 0.0)
+    monkeypatch.setattr(service, "WORTH_SECONDS_FOR_ALL", -1.0)
     monkeypatch.setattr(service, "WORTH_SECONDS", 0.0)
     models.kept._written[keep._minute()] = keep._A_DAY - 1
     for who in ("a", "b"):
@@ -825,14 +824,14 @@ async def test_nothing_is_loaded_in_lm_studio_when_the_helper_ends(
 
 
 async def test_lm_studio_that_says_nothing_any_more_is_given_up(make: Make) -> None:
-    is_asked = asyncio.Event()
+    is_asked, is_over = asyncio.Event(), asyncio.Event()
 
     async def hangs(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         head = await reader.readuntil(b"\r\n\r\n")
         if b"/v1/models" not in head:
             writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
             is_asked.set()
-            await asyncio.sleep(60)
+            await is_over.wait()
         writer.close()
 
     async with await asyncio.start_server(hangs, "127.0.0.1", 0) as server:
@@ -845,7 +844,7 @@ async def test_lm_studio_that_says_nothing_any_more_is_given_up(make: Make) -> N
                 await asking
             # Everything else could have waited for ever.
             await models.unload_all()
-        server.close_clients()
+        is_over.set()
 
 
 # --- Over the wire -----------------------------------------------------------------------------
@@ -880,7 +879,8 @@ def test_the_routes_for_models(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         listed = models()
         assert [m["id"] for m in listed["models"]] == ["one"]
         assert listed["engines"]["llama"] == {"there": True, "line": None}
-        assert listed["engines"]["mlx"]["there"] is False
+        # Only a Mac can have it, so others are not told of it.
+        assert listed["engines"].get("mlx", {"there": sys.platform == "darwin"})["there"] is False
         assert [(p["name"], p["models"]) for p in listed["places"]] == [("LM Studio", 1)]
 
         added = here.post("/api/models/places", headers=key, json={"path": str(tmp_path / "mine")})

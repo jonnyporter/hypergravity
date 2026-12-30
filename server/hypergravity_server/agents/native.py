@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 from .. import update_paths
 from ..files.rules import for_agent
 from ..models import SessionSummary
+from ..starting import as_agent_runs_it
 from ..words import UPDATE_PRIVATE
 from . import inventory
 from .process import AgentProblem, AgentProcess
@@ -168,7 +169,7 @@ class Native:
             allowed = False
         else:
             allowed = await self.turn.may(
-                step, command=command, why=str(data.get("reviewerReason") or ""),
+                step, command=command and as_agent_runs_it(command), why=str(data.get("reviewerReason") or ""),
                 review="person" if native else "helper",
             )
         decision = "approved" if allowed else "denied"

@@ -6,7 +6,6 @@ import asyncio
 import ctypes
 import json
 import math
-import os
 import re
 import signal
 import sys
@@ -16,7 +15,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, StrictBool, field_validator
 
-from .. import words
+from .. import platform, words
 from ..hyg.words import span
 
 MAX_SIMULATORS = 200
@@ -663,11 +662,8 @@ def _post_mac_text(text: str) -> None:
 
 
 async def _terminate(process: asyncio.subprocess.Process) -> None:
-    for sig, patience in ((signal.SIGTERM, 2.0), (signal.SIGKILL, None)):
-        try:
-            os.killpg(process.pid, sig)
-        except OSError:
-            pass
+    for sig, patience in ((signal.SIGTERM, 2.0), (platform.SIGKILL, None)):
+        platform.signal_process_group(process.pid, sig)
         try:
             await asyncio.wait_for(process.wait(), patience)
             break
@@ -682,7 +678,7 @@ async def _run_subprocess(argv: list[str], timeout: float) -> tuple[int, str, st
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            start_new_session=True,
+            **platform.new_session_kwargs(),
         )
     except FileNotFoundError as exc:
         raise SimulatorError(words.NO_SIMULATOR, status_code=503) from exc

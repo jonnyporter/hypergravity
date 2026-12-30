@@ -8,6 +8,8 @@ import stat
 import tempfile
 import time
 
+from .. import platform
+
 # Old names had no process id, so they are only removed once they cannot belong to a live turn.
 _OLD_AFTER_SECONDS = 24 * 60 * 60
 _WITH_PID = re.compile(r"hypergravity-([1-9][0-9]*)-[A-Za-z0-9_]+\.json")
@@ -16,7 +18,7 @@ _OLD_NAME = re.compile(r"hypergravity-[A-Za-z0-9_]+\.json")
 
 def remove_leftovers(folder: str | os.PathLike[str] | None = None) -> int:
     """Remove stale bridge config files from the temporary folder. Returns how many went."""
-    uid = os.getuid() if hasattr(os, "getuid") else None
+    uid = platform.current_uid()
     now = time.time()
     removed = 0
     try:
@@ -46,7 +48,7 @@ def _should_remove(entry: os.DirEntry[str], *, uid: int | None, now: float) -> b
         info = entry.stat(follow_symlinks=False)
     except OSError:
         return False
-    if not stat.S_ISREG(info.st_mode) or (uid is not None and info.st_uid != uid):
+    if not stat.S_ISREG(info.st_mode) or (not platform.IS_WINDOWS and info.st_uid != uid):
         return False
     if pid is not None:
         return not _is_running(pid)
@@ -56,24 +58,4 @@ def _should_remove(entry: os.DirEntry[str], *, uid: int | None, now: float) -> b
 def _is_running(pid: int) -> bool:
     if pid <= 0 or pid == os.getpid():
         return True
-    if os.name == "nt":
-        try:
-            import ctypes
-
-            handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)  # type: ignore[attr-defined]
-            if handle:
-                ctypes.windll.kernel32.CloseHandle(handle)  # type: ignore[attr-defined]
-                return True
-            return ctypes.GetLastError() == 5  # type: ignore[attr-defined]  # ACCESS_DENIED -> running
-        except Exception:
-            return True
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        # Another user's process has this id now, so leave the file alone.
-        return True
-    except (OSError, OverflowError):
-        return True
-    return True
+    return platform.is_process_alive(pid)

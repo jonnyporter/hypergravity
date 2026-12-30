@@ -8,6 +8,7 @@ import os
 import re
 import stat
 import struct
+import sys
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -73,6 +74,20 @@ NUMBER = Arg("", False, safe="number")
 NAMES = Arg("", False, many=True, safe="name")
 
 
+def is_whole(name: str) -> bool:
+    """Whether a name says by itself where it lies. On Windows it can begin with a drive or another computer as well."""
+    return name.startswith("/") or os.name == "nt" and re.match(r"[A-Za-z]:[\\/]|\\\\", name) is not None
+
+
+def on_disk(name: str) -> str:
+    """Git Bash on Windows writes C: as /c, and has its own name for the folder for things that are thrown away."""
+    if os.name != "nt":
+        return name
+    if drive := re.match(r"/([A-Za-z])(?=/|$)", name):
+        return f"{drive[1]}:/{name[3:]}"
+    return tempfile.gettempdir() + name[4:] if re.match(r"/tmp(?=/|$)", name) else name
+
+
 class Places:
     """Files and folders, however their names are written: most disks take Notes and notes for the same."""
 
@@ -80,14 +95,14 @@ class Places:
         self.names: set[str] = set()
 
     def add(self, path: Path) -> None:
-        self.names.add(fold(str(path)))
+        self.names.add(fold(path.as_posix()))
 
     def __contains__(self, path: object) -> bool:
-        return fold(str(path)) in self.names
+        return fold(Path(str(path)).as_posix()) in self.names
 
     def covers(self, path: Path) -> bool:
         """Whether it is one of these, or lies in one."""
-        text = fold(str(path)) if self.names else ""
+        text = fold(path.as_posix()) if self.names else ""
         while text:
             if text in self.names:
                 return True
@@ -101,7 +116,8 @@ class Files:
     def __init__(self, project: Path, effects: Effects, own: Own | None = None) -> None:
         self.project, self.effects, self.own = Path(os.path.realpath(project)), effects, own or {}
         self.home = Path(os.path.realpath(Path.home()))
-        self.temps = [Path(p) for p in dict.fromkeys(map(os.path.realpath, ("/tmp", "/var/tmp", tempfile.gettempdir())))]
+        temps = (tempfile.gettempdir(),) if os.name == "nt" else ("/tmp", "/var/tmp", tempfile.gettempdir())
+        self.temps = [Path(p) for p in dict.fromkeys(map(os.path.realpath, temps))]
         self.made: set[Path] = set()  # did not exist before
         self.changed = Places()  # is not any more what is on the disk now
         self.built: set[Path] = set()  # what a compiler has made
@@ -114,10 +130,11 @@ class Files:
 
     def at(self, name: str, folder: Path | None) -> Path:
         """The real place, with all links followed, as a program finds it."""
-        if folder is None and not name.startswith("/"):
+        if folder is None and not is_whole(name):
             raise Unclear("unknown_folder", name)
         if len(name) > 1024 or "\0" in name:
             raise Unclear("not_understood", name)
+        name = on_disk(name)
         path = Path(os.path.realpath(os.path.join(folder or "/", name)))
         if self.unsure.covers(path.parent) or self.unsure.covers(Path(os.path.abspath(os.path.join(folder or "/", name))).parent):
             raise Unclear("changed_before", name)
@@ -128,7 +145,7 @@ class Files:
         if re.search(r"[^/.][^/]*/+\.\.(?:/|$)", name):  # Above such a link is another folder than the name says.
             raise Unclear("changed_before", name)
         for _ in range(8):
-            text, link = fold(str(path)), None
+            text, link = fold(path.as_posix()), None
             while text and link is None:
                 link, text = self.links.get(text), text.rpartition("/")[0]
             if link is None:
@@ -161,11 +178,16 @@ class Files:
         """The files that a pattern stands for right now. None when there are too many, or not all of it is known."""
         if not arg.known:
             return None
-        base = Path("/") if arg.startswith("/") else folder
+        lead, pattern_text = "/" if arg.startswith("/") else "./" if arg.startswith("./") else "", arg.glob
+        if os.name == "nt" and is_whole(arg.glob):
+            pattern_text = on_disk(arg.glob).replace("\\", "/")
+            lead = Path(pattern_text).anchor.replace("\\", "/")
+            pattern_text = pattern_text[len(lead) :]
+        base = Path(lead) if lead not in ("", "./") else folder
         if base is None:
             return None
         found, budget = [""], [4000]
-        for part in [p for p in arg.glob.split("/") if p]:
+        for part in [p for p in pattern_text.split("/") if p]:
             following: list[str] = []
             for start in found:
                 here = os.path.join(base, start) if start else str(base)
@@ -183,7 +205,6 @@ class Files:
             found = following
             if budget[0] <= 0 or len(found) > _MOST:
                 return None
-        lead = "/" if arg.startswith("/") else "./" if arg.startswith("./") else ""
         return [Arg(lead + name) for name in found if name]
 
     def each(self, arg: Arg, folder: Path | None) -> list[Arg]:
@@ -206,12 +227,12 @@ class Files:
         """Reading is harmless, except for keys and what else is private."""
         if arg.known and arg == "-":
             return
-        if folder is None and not arg.startswith("/"):
+        if folder is None and not is_whole(arg):
             return self.effects.add("reads", arg, where)
         path = self.at(arg, folder)
         away = not self.is_inside(path)
         self.effects.add("reads", arg or ".", where, is_outside=away)
-        if (is_secret(arg) or is_secret(str(path) if away else str(path.relative_to(self.project)))) and not self.git.has(path):
+        if (is_secret(arg) or is_secret(path.as_posix() if away else path.relative_to(self.project).as_posix())) and not self.git.has(path):
             self.effects.add("gives_access", arg, where, "secret")
         return None
 
@@ -265,7 +286,7 @@ class Files:
 
     def _rule(self, name: str, path: Path) -> str:
         inside = self.is_inside(path)
-        return rule_of(name) or rule_of("/".join(path.parts[len(self.project.parts) :]) if inside else str(path))
+        return rule_of(name) or rule_of("/".join(path.parts[len(self.project.parts) :]) if inside else path.as_posix())
 
     def _target(self, arg: Arg, folder: Path | None, where: str) -> Path | None:
         """Says where something is written. None for places where it is gone at once."""
@@ -277,7 +298,7 @@ class Files:
         if arg.made:
             self.effects.add("writes", arg, where, "temp", is_outside=True)
             return None
-        if not arg.known and not (arg.safe == "name" and not arg.startswith(("/", "~", "..")) and "/../" not in arg):
+        if not arg.known and not (arg.safe == "name" and not is_whole(arg) and not arg.startswith(("~", "..")) and "/../" not in arg):
             raise Unclear("unknown_value", arg or where)
         if arg.known and not arg:
             return None  # An error, nothing is written.
@@ -358,7 +379,7 @@ def _folders(folder: str, budget: list[int]) -> Iterator[str]:
         if budget[0] <= 0:
             return
         folders[:] = [name for name in folders if not name.startswith(".")]
-        yield from (os.path.relpath(os.path.join(here, name), folder) for name in folders)
+        yield from (os.path.relpath(os.path.join(here, name), folder).replace(os.sep, "/") for name in folders)
 
 
 class Index:
@@ -395,7 +416,7 @@ class Index:
     def has(self, path: Path) -> bool:
         """Whether Git has exactly what is in this file now."""
         try:
-            name = os.fsencode(path.relative_to(self.project))
+            name = os.fsencode(path.relative_to(self.project).as_posix())
             info = path.lstat()
         except (OSError, ValueError):
             return False
@@ -413,7 +434,9 @@ class Index:
             body = path.read_bytes()
         except OSError:
             return False
-        return hashlib.sha1(b"blob %d\0" % len(body) + body, usedforsecurity=False).digest() == data[head + 40 : head + 60]
+        # Git for Windows writes each line end into the folder as two characters and keeps it as one.
+        same = [body, body.replace(b"\r\n", b"\n")] if sys.platform == "win32" else [body]
+        return any(hashlib.sha1(b"blob %d\0" % len(text) + text, usedforsecurity=False).digest() == data[head + 40 : head + 60] for text in same)
 
     def has_all(self, folder: Path) -> bool:
         """Whether nothing that Git knows in this folder was changed since."""

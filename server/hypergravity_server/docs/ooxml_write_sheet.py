@@ -19,6 +19,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import BinaryIO
 
+from ..platform import at
 from .ooxml_safe import DEFAULT_LIMITS, Limits, OOXMLSafeError
 
 _CT_NS = "http://schemas.openxmlformats.org/package/2006/content-types"
@@ -566,7 +567,7 @@ def write_xlsx(
             _write_zip(fh, sheets, limits=limits)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp_name, target)
+        at.replace(tmp_name, target)
     except BaseException:
         try:
             os.unlink(tmp_name)

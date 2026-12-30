@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from hypergravity_server.localmodels import downloads as d
 from hypergravity_server.localmodels import fit, getting, words
 from hypergravity_server.localmodels.downloads import Download, NoRoom
@@ -18,6 +17,7 @@ from hypergravity_server.localmodels.hub import HubError
 from hypergravity_server.localmodels.library import Engines, Library
 from slow_drive import Drive, hold  # noqa: F401
 from support.fake_hub import Site
+from support.rights import not_writable
 from test_local_models import make_gguf, make_mlx
 
 GB = 10**9
@@ -252,11 +252,12 @@ async def test_a_disk_that_refuses(
             await here.downloads.resume(download)
     settings = here.library.settings
     here.library.change_settings({"folder": str(tmp_path / "closed")})
-    (tmp_path / "closed").mkdir(mode=0o500)
+    (tmp_path / "closed").mkdir()
     site.add("maker/other", {"other-Q4_K_M.gguf": model(tmp_path, "other-Q4_K_M")})
-    download = await here.get("maker/other")
-    await until(download, "failed")
-    assert download.why == words.WHY_NOT_WRITABLE
+    with not_writable(tmp_path / "closed"):
+        download = await here.get("maker/other")
+        await until(download, "failed")
+        assert download.why == words.WHY_NOT_WRITABLE
     here.library.change_settings(settings)
 
 
@@ -271,8 +272,10 @@ async def test_a_drive_that_hangs(
     here.library.change_settings({"folder": str(folder)})
     drive, real = hold(folder), d._Part.add
     monkeypatch.setattr(d, "_WRITING", 0.3)
+    parts: list[d._Part] = []
 
     def add(self: Any, piece: bytes) -> None:
+        parts.append(self)
         d.drives.at(self.path, d._WRITING)
         drive.wait()
         real(self, piece)
@@ -292,6 +295,9 @@ async def test_a_drive_that_hangs(
             await asyncio.wait_for(change(download), 5)
         assert download in here.downloads.all and download.state == "failed"
     drive.answer()
+    # Windows cannot replace an open file. Recovery must not depend on when
+    # the garbage collector happens to release the previous writer.
+    assert parts and all(part.file.closed for part in parts)
     await here.downloads.resume(download)
     await until(download, "done")
     assert Path(download.files[0].place).read_bytes() == file

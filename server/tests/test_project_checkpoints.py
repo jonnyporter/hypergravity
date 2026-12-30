@@ -120,7 +120,7 @@ def test_init_guards_default_branch_and_refresh_project(
     gitconfig.write_text("[user]\nname = Test\nemail = test@localhost\n")
 
     with _mac_client(tmp_path) as client:
-        for forbidden in (fake_home, fake_home.parent, Path("/")):
+        for forbidden in (fake_home, fake_home.parent, Path(tmp_path.anchor)):
             reply = client.post("/api/project/init", params={"path": str(forbidden)}, json={})
             assert reply.status_code == 403
             assert reply.json()["detail"] == words.CANNOT_INIT_HERE

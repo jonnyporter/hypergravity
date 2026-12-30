@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import shlex
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -21,6 +20,7 @@ if str(SUPPORT_DIR) not in sys.path:
     sys.path.insert(0, str(SUPPORT_DIR))
 
 from fake_lmstudio import FakeLMStudio
+from programs import python_program
 
 
 @pytest.fixture
@@ -30,13 +30,7 @@ def fake_lmstudio(
 ) -> Iterator[tuple[FakeLMStudio, LMStudioClient, Path, Path]]:
     state_path = tmp_path / "state.json"
     fake_lms_script = SUPPORT_DIR / "fake_lms.py"
-    lms_wrapper = tmp_path / "lms"
-    lms_wrapper.write_text(
-        "#!/bin/sh\n"
-        f"exec {shlex.quote(sys.executable)} {shlex.quote(str(fake_lms_script))} \"$@\"\n",
-        encoding="utf-8",
-    )
-    lms_wrapper.chmod(0o755)
+    lms_wrapper = python_program(tmp_path / "lms", fake_lms_script)
 
     monkeypatch.setenv("HYPERGRAVITY_LMS_BIN", str(lms_wrapper))
     monkeypatch.setenv("FAKE_LMS_STATE", str(state_path))

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -195,3 +196,23 @@ async def test_edits_during_checks_are_never_committed(
     after = await office.work(session)
     assert after.main and after.main.taken_back == work.main.solved
     assert git(folder, "rev-parse", "HEAD") == work.main.solved[0].before
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Only Git for Windows writes other line ends than it keeps")
+async def test_files_as_git_for_windows_writes_them(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "repo")
+    commit(repo, test_a_py=FILE)
+    git(repo, "update-index", "--chmod=+x", "test_a.py")
+    git(repo, "commit", "-qm", "Can be started")
+    git(repo, "branch", "other")
+    git(repo, "config", "core.autocrlf", "true")
+    commit(repo, test_a_py=(FILE + added("one")).replace("\n", "\r\n"))
+    ours = await git_merge.solves(str(repo), repo, repo, ["test_a.py"])
+    git(repo, "switch", "-q", "other")
+    theirs = commit(repo, test_a_py=(FILE + added("two")).replace("\n", "\r\n"))
+    git(repo, "switch", "-q", "main")
+    assert b"\r\n" in (repo / "test_a.py").read_bytes()
+    found = await git_merge.solves(str(repo), repo, theirs, ["test_a.py"])
+    mode, solution = found["test_a.py"]
+    assert mode == "100755" and solution.text == FILE + added("one") + added("two")
+    assert not ours or ours["test_a.py"][0] == "100755"

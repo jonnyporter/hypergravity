@@ -13,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from office import client  # noqa: F401
 
+from support.rights import is_private
 from hypergravity_server.diagnostics import Diagnostics
 from hypergravity_server.engine import EngineProblem
 
@@ -48,4 +49,4 @@ async def test_memory_day_survives_restart(tmp_path: Path, monkeypatch: pytest.M
     await history.sample()
     assert [point.used_gib for point in history.memory] == [10, 3]
     assert "secret" not in history.history.read_text()
-    assert history.history.stat().st_mode & 0o077 == 0
+    assert is_private(history.history)

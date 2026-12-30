@@ -19,6 +19,7 @@ from typing import Any, Literal, TypeVar
 
 import httpx
 
+from .platform.tls import trusted
 from . import words as app_words
 from .config import get_total_memory_bytes, is_local_lm_studio_url
 from .hardware import get_discrete_gpu_memory_bytes
@@ -751,7 +752,7 @@ class LMStudioClient:
 
     async def is_online(self) -> bool:
         try:
-            async with httpx.AsyncClient(timeout=2.5) as client:
+            async with httpx.AsyncClient(verify=trusted(), timeout=2.5) as client:
                 resp = await client.get(f"{self.base_url}/v1/models")
                 return resp.status_code == 200
         except httpx.HTTPError:
@@ -811,7 +812,7 @@ class LMStudioClient:
             ]
 
         try:
-            async with httpx.AsyncClient(timeout=3.0) as client:
+            async with httpx.AsyncClient(verify=trusted(), timeout=3.0) as client:
                 resp = await client.get(f"{self.base_url}/api/v0/models")
                 if resp.status_code == 200:
                     payload = resp.json()
@@ -843,7 +844,7 @@ class LMStudioClient:
     async def _fetch_rest_items(self) -> list[dict[str, Any]] | None:
         """The list over HTTP, with names and sizes. `None` where LM Studio is too old for it."""
         try:
-            async with httpx.AsyncClient(timeout=4.0) as client:
+            async with httpx.AsyncClient(verify=trusted(), timeout=4.0) as client:
                 resp = await client.get(f"{self.base_url}/api/v1/models")
                 if resp.status_code != 200:
                     return None
@@ -855,7 +856,7 @@ class LMStudioClient:
         """The oldest lists. They have no sizes and no names, so what is known fills them in."""
         items: list[dict[str, Any]] = []
         try:
-            async with httpx.AsyncClient(timeout=4.0) as client:
+            async with httpx.AsyncClient(verify=trusted(), timeout=4.0) as client:
                 resp = await client.get(f"{self.base_url}/api/v0/models")
                 if resp.status_code != 200:
                     resp = await client.get(f"{self.base_url}/v1/models")
@@ -1177,7 +1178,7 @@ class LMStudioClient:
         timeout = httpx.Timeout(connect=10.0, read=None, write=60.0, pool=10.0)
         reader = AnswerReader()
         async with self.inference_lease():
-            async with httpx.AsyncClient(timeout=timeout) as client:
+            async with httpx.AsyncClient(verify=trusted(), timeout=timeout) as client:
                 async with self._answer_to(
                     client,
                     client.build_request(

@@ -6,10 +6,14 @@ files are ever at stake, since `rmdir` can't take a folder with anything in it, 
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
+import sqlite3
+import sys
 import unicodedata
 from collections.abc import Callable
+from contextlib import suppress
 from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -27,7 +31,7 @@ if TYPE_CHECKING:
 QUESTION = "hypergravity://question"
 WORK = "hypergravity://work"
 
-_LONGEST_NAME, _MOST_WORDS, _MOST_TRIES = 48, 7, 200
+_LONGEST_NAME, _MOST_WORDS, _MOST_TRIES, _MOST_LOOKS = 48, 7, 200, 100
 # The Finder leaves this where somebody has looked.
 _NOTHING = {".DS_Store"}
 
@@ -52,7 +56,7 @@ def name_for(said: str, day: date) -> str:
 def shown(folder: str) -> str:
     """As a person writes it."""
     home = os.path.realpath(Path.home())
-    return "~" + folder[len(home):] if folder.startswith(home + "/") else folder
+    return "~" + folder[len(home):] if folder.startswith(home + os.sep) else folder
 
 
 def is_question(database: Path, folder: str) -> bool:
@@ -74,7 +78,7 @@ def has_files(folder: str) -> bool:
 def leave_nothing(folder: str) -> bool:
     """Takes an empty folder away. Anything that is in it, whoever put it there, keeps it."""
     try:
-        if os.path.islink(folder):
+        if os.path.islink(folder) or os.path.isjunction(folder):
             return False
         inside = set(os.listdir(folder))
         if inside and inside <= _NOTHING:
@@ -88,6 +92,14 @@ def leave_nothing(folder: str) -> bool:
     return True
 
 
+def _is_held(folder: str) -> bool:
+    """Windows keeps a folder for as long as a program is at work there, also while it is ending."""
+    try:
+        return sys.platform == "win32" and not os.path.isjunction(folder) and set(os.listdir(folder)) <= _NOTHING
+    except OSError:
+        return False
+
+
 class OwnFolders:
     """The folders we made. One that a person made a project, or whose session is gone, is no longer ours."""
 
@@ -95,6 +107,7 @@ class OwnFolders:
         self._db = database
         # The folder of each run, so that none loses it under its feet.
         self._runs: dict[str, str] = {}
+        self._waiting: dict[str, asyncio.Task[None]] = {}
         # For example a terminal that is open there.
         self.is_open: Callable[[str], bool] = lambda folder: False
 
@@ -164,9 +177,14 @@ class OwnFolders:
     async def tidy(self, folder: str) -> None:
         if self._tidy(folder):
             await self._tidy_above()
+        elif self._is_only_held(folder) and folder not in self._waiting:
+            self._waiting[folder] = task = asyncio.create_task(self._tidy_when_free(folder))
+            task.add_done_callback(lambda _: self._waiting.pop(folder, None))
 
     async def make_project(self, folder: str) -> None:
         """From now on it belongs to the person, also when it is empty."""
+        if (waiting := self._waiting.pop(folder, None)) is not None:
+            waiting.cancel()
         await self.ready(folder)
         await self._db.forget_own_folder(folder)
 
@@ -176,7 +194,8 @@ class OwnFolders:
             return None
         if folder in self._runs.values():
             return None  # Still at work there. The next start looks again.
-        kept = not self._tidy(folder) and os.path.isdir(folder)
+        await self.tidy(folder)
+        kept = folder not in self._waiting and os.path.isdir(folder)
         await self._db.forget_own_folder(folder)
         await self._tidy_above()
         return folder if kept else None
@@ -184,6 +203,20 @@ class OwnFolders:
     def _tidy(self, folder: str) -> bool:
         # Nothing waits between the look and the step, so no run can begin in the middle.
         return folder not in self._runs.values() and not self.is_open(folder) and leave_nothing(folder)
+
+    def _is_only_held(self, folder: str) -> bool:
+        return folder not in self._runs.values() and not self.is_open(folder) and _is_held(folder)
+
+    async def _tidy_when_free(self, folder: str) -> None:
+        """The program of a run ends after the run. What is held for longer waits for the next start."""
+        for _ in range(_MOST_LOOKS):
+            await asyncio.sleep(0.1)
+            if self._tidy(folder):
+                with suppress(sqlite3.Error, ValueError):
+                    await self._tidy_above()
+                return
+            if not self._is_only_held(folder):
+                return
 
     async def _tidy_above(self) -> None:
         for home in await self._db.own_folders(homes=True):

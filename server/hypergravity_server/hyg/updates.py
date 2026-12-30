@@ -17,7 +17,8 @@ except ImportError:  # pragma: no cover - Windows
 from pathlib import Path
 from typing import Any
 
-from .. import __version__
+from .. import __version__, platform
+from ..platform import at
 from ..update_activity import packaged_build
 from . import words
 from .confirm import NotConfirmed, Review
@@ -27,20 +28,24 @@ _LIMIT = 131072
 
 
 def _folder() -> int:
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
-    folder = os.open(Path.home() / ".hypergravity/updates", flags | getattr(os, "O_NOFOLLOW_ANY", os.O_NOFOLLOW))
+    flags = os.O_RDONLY | at.O_DIRECTORY | platform.O_CLOEXEC
+    folder = at.open(Path.home() / ".hypergravity/updates", flags | platform.O_NOFOLLOW_ANY)
     info = os.fstat(folder)
-    if info.st_uid != os.getuid() or info.st_mode & 0o077:
+    if not platform.is_private_to_current_user(info):
         os.close(folder)
         raise PermissionError
     return folder
 
 
 def _read(directory: int, name: str) -> int:
-    file = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=directory)
+    file = at.open(
+        name,
+        os.O_RDONLY | at.O_NOFOLLOW | at.O_NONBLOCK | platform.O_CLOEXEC | platform.O_BINARY,
+        dir_fd=directory,
+    )
     info = os.fstat(file)
-    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_mode & 0o077
-            or info.st_uid != os.getuid() or info.st_size > _LIMIT):
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+            or not platform.is_private_to_current_user(info) or info.st_size > _LIMIT):
         os.close(file)
         raise PermissionError
     return file
@@ -59,7 +64,7 @@ def _version(data: Any) -> str:
 def _report(directory: int) -> tuple[str, dict[str, Any] | None]:
     with os.fdopen(_read(directory, "instance"), "rb") as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            platform.lock_file(lock.fileno(), exclusive=True, nonblocking=True)
         except BlockingIOError:
             pass
         else:
@@ -115,19 +120,19 @@ async def _request(directory: int, keyboard: Keyboard, screen: Screen) -> None:
     }, changed=False, local=True)
     name = str(uuid.uuid4())
     try:
-        file = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
+        file = at.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | at.O_NOFOLLOW, 0o600, dir_fd=directory)
         with os.fdopen(file, "wb") as stream:
             stream.write(json.dumps({"pid": os.getpid(), "build": build}).encode())
-        os.replace(name, "review", src_dir_fd=directory, dst_dir_fd=directory)
+        at.replace(name, "review", src_dir_fd=directory, dst_dir_fd=directory)
     finally:
         try:
-            os.unlink(name, dir_fd=directory)
+            at.unlink(name, dir_fd=directory)
         except FileNotFoundError:
             pass
     for _ in range(100):
         await asyncio.sleep(0.1)
         try:
-            os.stat("review", dir_fd=directory, follow_symlinks=False)
+            at.stat("review", dir_fd=directory, follow_symlinks=False)
         except FileNotFoundError:
             screen.say(words.UPDATE_CONTINUE)
             return

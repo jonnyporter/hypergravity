@@ -69,7 +69,7 @@ async def test_always_here_is_for_one_command_in_one_project(office: Office) -> 
     elsewhere = await office.desk.runner.db.create_session(
         title="Elsewhere", workspace_path=str(other_repo), agent_id="claude", agent_mode="agent", model_id="default"
     )
-    command = "/usr/bin/touch made.txt"
+    command = "/usr/bin/touch made.txt"  # Git Bash has it there as well.
     for session in (here, copy, elsewhere):
         await office.desk.runner.handle_user_message(session.id, f"run {command}")
     works = [await asks(office, session) for session in (here, copy, elsewhere)]

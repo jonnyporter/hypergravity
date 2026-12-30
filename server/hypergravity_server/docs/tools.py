@@ -17,12 +17,14 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import tools_web, words
+from .. import platform, tools_web, words
 from ..config import get_config_path, is_config_file
 from ..files import disk
 from ..files.hiding import looks_secret
 from ..files.spots import Refused
+from ..platform.names import here
 from . import create, diff, extract
+from ..platform import at
 
 if TYPE_CHECKING:
     from ..agent import AgentRunner
@@ -251,10 +253,10 @@ def _open_dir_nofollow(part: str, parent_fd: int, target_path: str) -> int:
     """Open one child directory without following symlinks, handling macOS `ENOTDIR`."""
     from ..tools import WorkspaceSecurityError
 
-    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    dir_flags = os.O_RDONLY | at.O_DIRECTORY
+    nofollow = at.O_NOFOLLOW
     try:
-        return os.open(part, dir_flags | nofollow, dir_fd=parent_fd)
+        return at.open(part, dir_flags | nofollow, dir_fd=parent_fd)
     except OSError as exc:
         if exc.errno == errno.ELOOP:
             raise WorkspaceSecurityError(
@@ -263,7 +265,7 @@ def _open_dir_nofollow(part: str, parent_fd: int, target_path: str) -> int:
         if exc.errno == errno.ENOTDIR:
             # macOS returns ENOTDIR instead of ELOOP for O_DIRECTORY | O_NOFOLLOW on a symlink.
             try:
-                is_link = stat.S_ISLNK(os.lstat(part, dir_fd=parent_fd).st_mode)
+                is_link = stat.S_ISLNK(at.lstat(part, dir_fd=parent_fd).st_mode)
             except OSError:
                 is_link = False
             if is_link:
@@ -332,9 +334,9 @@ def _open_doc_readonly(
     if not clean_parts or target_path.endswith("/"):
         raise IsADirectoryError(f"Not a file: {target_path}")
 
-    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-    nofollow = getattr(os, "O_NOFOLLOW", 0)
-    fd_stack = [os.open(str(root), dir_flags)]
+    dir_flags = os.O_RDONLY | at.O_DIRECTORY
+    nofollow = at.O_NOFOLLOW
+    fd_stack = [at.open(str(root), dir_flags)]
     name_stack: list[str] = []
     file_fd = -1
     try:
@@ -360,8 +362,8 @@ def _open_doc_readonly(
             raise IsADirectoryError(f"Not a file: {target_path}")
         try:
             # O_NONBLOCK prevents a named pipe from stalling the call.
-            file_fd = os.open(
-                leaf, os.O_RDONLY | os.O_NONBLOCK | nofollow, dir_fd=fd_stack[-1]
+            file_fd = at.open(
+                leaf, os.O_RDONLY | at.O_NONBLOCK | nofollow, dir_fd=fd_stack[-1]
             )
         except OSError as exc:
             if exc.errno == errno.ELOOP:
@@ -380,7 +382,7 @@ def _open_doc_readonly(
     try:
         st = os.fstat(file_fd)
         if is_config_file(file_fd):
-            raise WorkspaceSecurityError("This file contains your Mac’s pairing key.")
+            raise WorkspaceSecurityError(here("This file contains your Mac’s pairing key."))
         if stat.S_ISDIR(st.st_mode):
             raise IsADirectoryError(f"Not a file: {target_path}")
         if not stat.S_ISREG(st.st_mode):
@@ -417,9 +419,9 @@ def _inspect_write_target(
     if not clean_parts or path.endswith("/"):
         raise IsADirectoryError(f"Cannot overwrite directory: {path}")
 
-    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-    nofollow = getattr(os, "O_NOFOLLOW", 0)
-    fd_stack = [os.open(str(root), dir_flags)]
+    dir_flags = os.O_RDONLY | at.O_DIRECTORY
+    nofollow = at.O_NOFOLLOW
+    fd_stack = [at.open(str(root), dir_flags)]
     name_stack: list[str] = []
     missing_parts: list[str] = []
     exists = False
@@ -455,7 +457,7 @@ def _inspect_write_target(
         if _has_git_component(rel):
             raise WorkspaceSecurityError(words.FILE_IN_GIT)
         if (root / rel) == get_config_path().resolve():
-            raise WorkspaceSecurityError("This file contains your Mac’s pairing key.")
+            raise WorkspaceSecurityError(here("This file contains your Mac’s pairing key."))
         if _holding_keys(rel) or _has_secret_path(rel):
             raise WorkspaceSecurityError(words.FILE_NOT_ALLOWED)
         if Path(leaf).suffix.lower() != f".{norm_kind}":
@@ -464,8 +466,8 @@ def _inspect_write_target(
         if not missing_parts:
             file_fd = -1
             try:
-                file_fd = os.open(
-                    leaf, os.O_RDONLY | os.O_NONBLOCK | nofollow, dir_fd=fd_stack[-1]
+                file_fd = at.open(
+                    leaf, os.O_RDONLY | at.O_NONBLOCK | nofollow, dir_fd=fd_stack[-1]
                 )
             except OSError as exc:
                 if exc.errno == errno.ELOOP:
@@ -478,7 +480,7 @@ def _inspect_write_target(
                 try:
                     st = os.fstat(file_fd)
                     if is_config_file(file_fd):
-                        raise WorkspaceSecurityError("This file contains your Mac’s pairing key.")
+                        raise WorkspaceSecurityError(here("This file contains your Mac’s pairing key."))
                     if stat.S_ISDIR(st.st_mode):
                         raise IsADirectoryError(f"Cannot overwrite directory: {path}")
                     if not stat.S_ISREG(st.st_mode):
@@ -499,9 +501,9 @@ def _copy_fd_to_private_file(fd: int, dest_path: Path) -> None:
     st = os.fstat(fd)
     if st.st_size > _MAX_DOC_SNAPSHOT_BYTES:
         raise ValueError("Document is too large to read.")
-    out_fd = os.open(
+    out_fd = at.open(
         dest_path,
-        os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL | at.O_NOFOLLOW,
         0o600,
     )
     total = 0
@@ -621,14 +623,20 @@ def preview_write_document(
     )
 
 
+def _may_write(name: str, parent_fd: int) -> bool:
+    if platform.IS_WINDOWS:
+        return os.access(os.path.join(at.path_of(parent_fd), "" if name == "." else name), os.W_OK)
+    return os.access(name, os.W_OK, dir_fd=parent_fd, follow_symlinks=False)
+
+
 def _open_write_parent_fd(root: Path, rel_path: str, *, create_missing: bool) -> tuple[int, str]:
     from ..tools import FilePreimageMismatchError, WorkspaceSecurityError
 
     parts = [part for part in Path(rel_path).parts if part not in ("", ".")]
     if not parts or any(part == ".." for part in parts):
         raise WorkspaceSecurityError(f"Invalid write path: {rel_path}")
-    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-    cur_fd = os.open(str(root), dir_flags)
+    dir_flags = os.O_RDONLY | at.O_DIRECTORY
+    cur_fd = at.open(str(root), dir_flags)
     try:
         for part in parts[:-1]:
             try:
@@ -639,7 +647,7 @@ def _open_write_parent_fd(root: Path, rel_path: str, *, create_missing: bool) ->
                         f"File '{rel_path}' was removed after preview; aborting write."
                     ) from exc
                 try:
-                    os.mkdir(part, dir_fd=cur_fd)
+                    at.mkdir(part, dir_fd=cur_fd)
                 except FileExistsError:
                     pass
                 next_fd = _open_dir_nofollow(part, cur_fd, rel_path)
@@ -674,9 +682,9 @@ def commit_write_document(
     if _holding_keys(plan.rel_path) or _has_secret_path(plan.rel_path):
         raise WorkspaceSecurityError(words.FILE_NOT_ALLOWED)
     if (root / plan.rel_path) == get_config_path().resolve():
-        raise WorkspaceSecurityError("This file contains your Mac’s pairing key.")
+        raise WorkspaceSecurityError(here("This file contains your Mac’s pairing key."))
 
-    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    nofollow = at.O_NOFOLLOW
     changed = FilePreimageMismatchError(
         f"File '{plan.rel_path}' changed on disk since preview; aborting write."
     )
@@ -689,7 +697,7 @@ def commit_write_document(
         try:
             if plan.expected_existed:
                 try:
-                    old_fd = os.open(leaf, os.O_RDONLY | os.O_NONBLOCK | nofollow, dir_fd=parent_fd)
+                    old_fd = at.open(leaf, os.O_RDONLY | at.O_NONBLOCK | nofollow, dir_fd=parent_fd)
                 except OSError as exc:
                     if exc.errno == errno.ELOOP:
                         raise WorkspaceSecurityError(
@@ -707,7 +715,7 @@ def commit_write_document(
                 try:
                     old_st = os.fstat(old_fd)
                     if is_config_file(old_fd):
-                        raise WorkspaceSecurityError("This file contains your Mac’s pairing key.")
+                        raise WorkspaceSecurityError(here("This file contains your Mac’s pairing key."))
                     if stat.S_ISDIR(old_st.st_mode):
                         raise IsADirectoryError(f"Cannot overwrite directory: {plan.rel_path}")
                     if not stat.S_ISREG(old_st.st_mode):
@@ -715,10 +723,7 @@ def commit_write_document(
                     if _sha256_fd(old_fd) != plan.expected_sha256:
                         raise changed
                     locked = getattr(old_st, "st_flags", 0) & disk._LOCKED
-                    writable = not locked and all(
-                        os.access(name, os.W_OK, dir_fd=parent_fd, follow_symlinks=False)
-                        for name in (leaf, ".")
-                    )
+                    writable = not locked and all(_may_write(name, parent_fd) for name in (leaf, "."))
                     if not writable:
                         raise PermissionError(f"File '{plan.rel_path}' is read-only.")
                     expected_stamp = disk.stamp(old_st)
@@ -726,12 +731,12 @@ def commit_write_document(
                     os.close(old_fd)
 
                 go_on()
-                new_fd = os.open(
+                new_fd = at.open(
                     tmp_name, os.O_RDWR | os.O_CREAT | os.O_EXCL | nofollow, 0o600, dir_fd=parent_fd
                 )
                 try:
                     disk._fill(new_fd, plan.proposed_bytes)
-                    os.fchmod(new_fd, stat.S_IMODE(old_st.st_mode))
+                    platform.fchmod(new_fd, stat.S_IMODE(old_st.st_mode))
                     made_stamp = disk.stamp(os.fstat(new_fd))
                 finally:
                     os.close(new_fd)
@@ -741,7 +746,7 @@ def commit_write_document(
                     raise changed from exc
             else:
                 try:
-                    os.lstat(leaf, dir_fd=parent_fd)
+                    at.lstat(leaf, dir_fd=parent_fd)
                 except FileNotFoundError:
                     pass
                 else:
@@ -749,7 +754,7 @@ def commit_write_document(
                         f"File '{plan.rel_path}' was created on disk since preview; aborting write."
                     )
                 go_on()
-                new_fd = os.open(
+                new_fd = at.open(
                     tmp_name, os.O_RDWR | os.O_CREAT | os.O_EXCL | nofollow, 0o666, dir_fd=parent_fd
                 )
                 try:
@@ -773,7 +778,7 @@ def commit_write_document(
                         ) from exists_exc
         finally:
             try:
-                os.unlink(tmp_name, dir_fd=parent_fd)
+                at.unlink(tmp_name, dir_fd=parent_fd)
             except OSError:
                 pass
             os.close(parent_fd)

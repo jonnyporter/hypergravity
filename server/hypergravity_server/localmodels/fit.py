@@ -15,6 +15,7 @@ from typing import Literal
 from ..config import GIB, get_memory_telemetry, get_total_memory_bytes
 from ..hardware import get_hardware_telemetry
 from .find import Found
+from .mac import windows_gpu_memory, windows_is_plugged_in, windows_memory_status
 
 MIB = 1024 * 1024
 # Lengths a model gets by itself. Longer ones cost memory that is seldom used.
@@ -233,6 +234,15 @@ def graphics_limit() -> int:
     """How much memory the system lets the graphics chip keep (Metal working set, discrete GPU VRAM, or RAM share)."""
     global _limit
     if _limit is None:
+        if sys.platform == "win32":
+            vram_total, _ = windows_gpu_memory()
+            if vram_total >= 2 * GIB:
+                _limit = vram_total
+            else:
+                ram_total, _, _ = windows_memory_status()
+                total = ram_total or get_total_memory_bytes()
+                _limit = int(total * (0.66 if total < 36 * GIB else 0.75))
+            return _limit
         total = get_total_memory_bytes()
         if sys.platform == "darwin":
             try:
@@ -275,23 +285,7 @@ def is_plugged_in() -> bool:
         except (OSError, AttributeError):
             return False
     if sys.platform == "win32":
-        try:
-            class _SystemPowerStatus(ctypes.Structure):
-                _fields_ = [
-                    ("ACLineStatus", ctypes.c_byte),
-                    ("BatteryFlag", ctypes.c_byte),
-                    ("BatteryLifePercent", ctypes.c_byte),
-                    ("SystemStatusFlag", ctypes.c_byte),
-                    ("BatteryLifeTime", ctypes.c_ulong),
-                    ("BatteryFullLifeTime", ctypes.c_ulong),
-                ]
-
-            status = _SystemPowerStatus()
-            if ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(status)):  # type: ignore[attr-defined]
-                return status.ACLineStatus == 1 or (status.BatteryFlag & 128) != 0
-        except (AttributeError, OSError):
-            return True
-        return True
+        return windows_is_plugged_in()
     if sys.platform.startswith("linux"):
         from pathlib import Path
 
@@ -325,6 +319,9 @@ def is_memory_critical() -> bool:
             b"kern.memorystatus_vm_pressure_level", ctypes.byref(level), ctypes.byref(size), None, 0
         )
         return asked == 0 and level.value >= 4
+    if sys.platform == "win32":
+        total, avail, load_pct = windows_memory_status()
+        return total > 0 and (load_pct >= 95 or avail < GIB)
     seen = get_memory_telemetry()
     total = seen.get("memory_total_gb") or 0.0
     avail = seen.get("memory_available_gb") or 0.0
@@ -340,6 +337,18 @@ def room_usual() -> Room:
 def room_now(given_back: int = 0) -> Room:
     """`given_back` is what a loaded model of ours takes, which goes before the next one comes."""
     limit = graphics_limit()
+    if sys.platform == "win32":
+        vram_total, vram_budget = windows_gpu_memory()
+        if vram_total >= 2 * GIB:
+            free_vram = vram_budget if vram_budget is not None else max(0, limit - GIB)
+            free = max(0, min(limit, free_vram + given_back))
+            others = max(0, limit - free)
+            return Room(limit, free, max(0, int(others * _GIVEN_BACK)))
+        ram_total, ram_avail, _ = windows_memory_status()
+        if ram_total > 0:
+            free = max(0, min(limit, ram_avail - _RESERVE + given_back))
+            others = max(0, ram_total - ram_avail - given_back)
+            return Room(limit, free, max(0, int(others * _GIVEN_BACK)))
     seen = get_memory_telemetry()
     if sys.platform != "darwin":
         hw = get_hardware_telemetry(mem=seen)

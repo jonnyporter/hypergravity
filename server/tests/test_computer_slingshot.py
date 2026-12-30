@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -12,7 +13,7 @@ from typing import Any
 import pytest
 from support.fake_hands import MAIL, SLEEPING, TEST_APP, Stage
 from support.scripted_model import ScriptedModel, Told
-from test_computer_session import LOOK, SEND, begin, stage  # noqa: F401
+from test_computer_session import LOOK, SEND, as_the_app_waits, begin, stage  # noqa: F401
 
 from hypergravity_server.computer.tools import definitions
 
@@ -73,14 +74,15 @@ async def test_no_fuzzy_match_or_launch(begin: Any, stage: Stage, front: str) ->
 
 
 @pytest.mark.parametrize("play", [{"error": "no_permission"}, {"error": "no_window"}, {"silent": True}])
-async def test_the_first_look_never_holds_up_the_task(begin: Any, stage: Stage, play: dict[str, Any]) -> None:
-    session = await begin(ScriptedModel("Done."))
+async def test_the_first_look_never_holds_up_the_task(as_the_app_waits: Any, stage: Stage, play: dict[str, Any]) -> None:
+    session = await as_the_app_waits(ScriptedModel("Done."))
     session.computer.take_over(session.id, TEST_APP)
     stage.play("look", **play)
     began = time.monotonic()
     await session.says("Look here")
     assert await session.done() == "completed"
-    assert time.monotonic() - began < 2
+    # Hands that stay silent would be waited for 30 seconds.
+    assert time.monotonic() - began < (15 if sys.platform == "win32" else 2)
     assert len(stage.asked("look")) == 1 and not stage.asked("permissions", "open")
     assert not session.of("question_required") and "First app_look" not in str(session.model.requests)
     if "silent" in play:
@@ -88,8 +90,10 @@ async def test_the_first_look_never_holds_up_the_task(begin: Any, stage: Stage, 
 
 
 @pytest.mark.parametrize("plan", [False, True])
-async def test_a_cold_start_does_not_lose_the_shortcut_grant(begin: Any, stage: Stage, monkeypatch: pytest.MonkeyPatch, plan: bool) -> None:
-    session = await begin(ScriptedModel(fill(name="Name", value="Jane") if plan else LOOK, "Done."))
+async def test_a_cold_start_does_not_lose_the_shortcut_grant(
+    as_the_app_waits: Any, stage: Stage, monkeypatch: pytest.MonkeyPatch, plan: bool
+) -> None:
+    session = await as_the_app_waits(ScriptedModel(fill(name="Name", value="Jane") if plan else LOOK, "Done."))
     apps = session.computer.apps
     cold = True
 
@@ -124,8 +128,8 @@ async def test_a_message_from_elsewhere_cannot_inherit_the_shortcut(begin: Any, 
     assert await session.done() == "completed" and not stage.asked("press")
 
 
-async def test_revoking_the_app_during_the_read_withholds_it(begin: Any, stage: Stage) -> None:
-    session = await begin(ScriptedModel("Done."))
+async def test_revoking_the_app_during_the_read_withholds_it(as_the_app_waits: Any, stage: Stage) -> None:
+    session = await as_the_app_waits(ScriptedModel("Done."))
     session.computer.take_over(session.id, TEST_APP)
     stage.play("look", silent=True)
     await session.says("Fill it in")

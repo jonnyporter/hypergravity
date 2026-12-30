@@ -18,7 +18,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from hypergravity_server import copy_setup, git_work, words
+from hypergravity_server import copy_setup, git_work, platform, words
 from hypergravity_server.actions_api import register_actions_routes
 from hypergravity_server.config import load_or_create_config
 from hypergravity_server.db import Database
@@ -118,7 +118,13 @@ async def _pair(mac: httpx.AsyncClient, port: int, *, rights: str) -> tuple[Keys
     return keys, phone
 
 
+# Git Bash runs these lines on Windows, and would take a backslash for a sign of its own.
+PYTHON = Path(sys.executable).as_posix()
+
+
 def _kill_pid(pid: int) -> None:
+    if sys.platform == "win32":
+        return platform.kill_process_tree(pid)
     with suppress(ProcessLookupError, PermissionError):
         os.killpg(pid, signal.SIGKILL)
     with suppress(ProcessLookupError, PermissionError):
@@ -132,12 +138,15 @@ async def test_session_reports_only_prepared_folders(env_setup: tuple[Path, Path
     for name in ("node_modules", "objects", "untracked"):
         (project / name).mkdir()
         (project / name / "item").write_text("installed")
+    (project / "node_modules/deep").mkdir()
     (project / "untracked/link").symlink_to(project)
     async with _running_helper(project, db_path, cfg_path) as (_, mac, _port):
         params = {"path": str(project)}
         for forbidden in ("untracked", "untracked/link", "../objects", "node_modules/.env"):
             response = await mac.patch("/api/project", params=params, json={"copy_folders": [forbidden]})
             assert response.is_error
+        deep = await mac.patch("/api/project", params=params, json={"copy_folders": ["node_modules/deep"]})
+        assert deep.status_code == 200 and deep.json()["copy_folders"] == ["node_modules/deep"], deep.text
         changed = await mac.patch("/api/project", params=params, json={"copy_folders": ["objects"]})
         assert changed.status_code == 200, changed.text
         assert changed.json()["copy_folders"] == ["objects"]
@@ -388,7 +397,7 @@ async def test_detached_action_survives_restart_and_reconciles(
     env_setup: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project, db_path, cfg_path = env_setup
-    cmd = f"{sys.executable} -c 'import time; time.sleep(60)'"
+    cmd = f"{PYTHON} -c 'import time; time.sleep(60)'"
     (project / "t3.json").write_text(
         json.dumps(
             {
@@ -422,7 +431,7 @@ async def test_detached_action_survives_restart_and_reconciles(
             assert fallback_started_at.startswith(UNVERIFIED_STARTED_PREFIX)
 
         # Process stays alive across helper restart.
-        os.kill(spawned_pid, 0)
+        assert platform.is_process_alive(spawned_pid)
 
         engine_started_at = fallback_started_at.removeprefix(UNVERIFIED_STARTED_PREFIX)
         async with _running_helper(project, db_path, cfg_path) as (app2, mac2, _port2):
@@ -532,9 +541,7 @@ async def test_detached_action_survives_restart_and_reconciles(
             deadline = time.monotonic() + 3.0
             reaped = False
             while time.monotonic() < deadline:
-                try:
-                    os.kill(reaped_pid, 0)
-                except ProcessLookupError:
+                if not platform.is_process_alive(reaped_pid):
                     reaped = True
                     break
                 await asyncio.sleep(0.02)
@@ -822,12 +829,12 @@ async def test_remove_copy_layout_hook_and_on_settled_wiring(
     layout_marker = project.parent / "layout-removed.txt"
     settle_marker = project.parent / "settled.txt"
     remove_cmd = (
-        f"{sys.executable} -c \"from pathlib import Path; import os; "
-        f"Path({str(layout_marker)!r}).write_text(os.environ['T3CODE_WORKTREE_PATH'])\""
+        f"{PYTHON} -c \"from pathlib import Path; import os; "
+        f"Path({layout_marker.as_posix()!r}).write_text(os.environ['T3CODE_WORKTREE_PATH'])\""
     )
     settle_cmd = (
-        f"{sys.executable} -c \"from pathlib import Path; import os; "
-        f"Path({str(settle_marker)!r}).open('a').write(os.environ['T3CODE_WORKTREE_PATH'] + '\\n')\""
+        f"{PYTHON} -c \"from pathlib import Path; import os; "
+        f"Path({settle_marker.as_posix()!r}).open('a').write(os.environ['T3CODE_WORKTREE_PATH'] + '\\n')\""
     )
     (project / "t3.json").write_text(
         json.dumps(
@@ -1017,10 +1024,10 @@ async def test_remove_copy_preserves_ignored_files_and_rejects_failed_delete_hoo
     project, db_path, cfg_path = env_setup
     trash = Path(os.environ["HYPERGRAVITY_TRASH"])
     rm_hook = (
-        f"{sys.executable} -c \"import os, shutil; shutil.rmtree(os.environ['T3CODE_WORKTREE_PATH'])\""
+        f"{PYTHON} -c \"import os, shutil; shutil.rmtree(os.environ['T3CODE_WORKTREE_PATH'])\""
     )
     fail_rm_hook = (
-        f"{sys.executable} -c \"import os, shutil, sys; "
+        f"{PYTHON} -c \"import os, shutil, sys; "
         f"shutil.rmtree(os.environ['T3CODE_WORKTREE_PATH']); sys.exit(1)\""
     )
 
@@ -1093,8 +1100,8 @@ async def test_subdirectory_session_setup_and_stop_on_settle(
     (project / ".worktreeinclude").write_text("notes.local\n", encoding="utf-8")
     marker = project.parent / "sub-setup-cwd.txt"
     setup_cmd = (
-        f"{sys.executable} -c \"from pathlib import Path; import os; "
-        f"Path({str(marker)!r}).write_text(os.environ['T3CODE_PROJECT_ROOT'] + '|' + os.environ['T3CODE_WORKTREE_PATH'])\""
+        f"{PYTHON} -c \"from pathlib import Path; import os; "
+        f"Path({marker.as_posix()!r}).write_text(os.environ['T3CODE_PROJECT_ROOT'] + '|' + os.environ['T3CODE_WORKTREE_PATH'])\""
     )
     (project / "t3.json").write_text(
         json.dumps(
@@ -1176,7 +1183,7 @@ async def test_foreground_action_scrubs_copy_and_new_env_and_reports_error(
     copy_secret = "copy_only_bare_token_991122"
     new_secret = "written_during_run_445566"
     write_and_print = (
-        f"{sys.executable} -c \"import pathlib; "
+        f"{PYTHON} -c \"import pathlib; "
         f"pathlib.Path('.env').write_text('NEW_KEY={new_secret}\\n'); "
         f"print('{copy_secret} {new_secret}')\""
     )
@@ -1255,8 +1262,8 @@ async def test_on_settled_malformed_and_stop_failure_semantics(
     project, db_path, cfg_path = env_setup
     settle_marker = project.parent / "settle-count.txt"
     settle_cmd = (
-        f"{sys.executable} -c \"from pathlib import Path; "
-        f"Path({str(settle_marker)!r}).open('a').write('ran\\n')\""
+        f"{PYTHON} -c \"from pathlib import Path; "
+        f"Path({settle_marker.as_posix()!r}).open('a').write('ran\\n')\""
     )
     settle_hash = action_trust_hash(settle_cmd, str(project))
     async with _running_helper(project, db_path, cfg_path) as (app, mac, _port):
@@ -1339,8 +1346,8 @@ async def test_delete_session_cancels_async_setup_and_cleans_rows(
     project, db_path, cfg_path = env_setup
     started_flag = project.parent / "async-setup-started.txt"
     async_cmd = (
-        f"{sys.executable} -c \"from pathlib import Path; import time; "
-        f"Path({str(started_flag)!r}).write_text('started'); time.sleep(30)\""
+        f"{PYTHON} -c \"from pathlib import Path; import time; "
+        f"Path({started_flag.as_posix()!r}).write_text('started'); time.sleep(30)\""
     )
     (project / "t3.json").write_text(
         json.dumps(

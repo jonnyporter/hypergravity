@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
-from .. import words
+from .. import platform, words
 from ..callers import Callers
 from ..config import _write_private_file, get_config_path
 from ..engine import Engine, EngineProblem
@@ -29,6 +29,7 @@ from ..files.net import Nets
 from ..git_run import GitProblem
 from ..git_work import _main_branch, current_branch, project_of
 from ..glance import MAX_WIDGET_BYTES, WidgetError, WidgetScrubber, save_widget
+from ..platform.names import here
 from ..tools import WorkspaceSecurityError, _quoted, _write_only_here, command_profile
 from ..work_agreed import _fresh_values, _merge_net_values
 from ..work_checkpoints import CheckpointConflict, CheckpointNotFound
@@ -79,8 +80,12 @@ def mcp_json_path() -> Path:
 
 
 def config_snippet() -> str:
+    start: dict[str, Any] = {"command": "hyg", "args": ["mcp"]}
+    if platform.IS_WINDOWS:
+        # It is a command file there, which not every agent can start by its name alone.
+        start = {"command": "cmd", "args": ["/c", "hyg", "mcp"]}
     return json.dumps(
-        {"mcpServers": {"hypergravity": {"command": "hyg", "args": ["mcp"]}}},
+        {"mcpServers": {"hypergravity": start}},
         indent=2,
     )
 
@@ -103,9 +108,9 @@ def _check_mcp_links() -> None:
         except FileNotFoundError:
             continue
         except OSError as exc:
-            raise ExternalMcpError(409, "This Mac can’t check the permissions of its pairing key, so the command didn’t run.") from exc
+            raise ExternalMcpError(409, here("This Mac can’t check the permissions of its pairing key, so the command didn’t run.")) from exc
         if st.st_nlink > 1:
-            raise ExternalMcpError(409, "This Mac can’t protect its pairing key, so the command didn’t run.")
+            raise ExternalMcpError(409, here("This Mac can’t protect its pairing key, so the command didn’t run."))
 
 
 def _check_sandbox(policy: str) -> str | None:
@@ -119,6 +124,11 @@ def _check_sandbox(policy: str) -> str | None:
     if policy == "read_only":
         profile = _write_only_here([])
     return profile + _mcp_deny_rules()
+
+
+def _is_place(text: str) -> bool:
+    """A folder, not the name of a branch."""
+    return text.startswith(("/", "~", ".")) or os.path.isabs(text)
 
 
 def _valid_token(text: str) -> bool:
@@ -555,7 +565,7 @@ class ExternalMcpServer:
             folder, root, sessions = await self._resolve_project(args.get("path"))
             folders = [folder, root]
             other = args.get("other")
-            if isinstance(other, str) and other.strip().startswith(("/", "~", ".")):
+            if isinstance(other, str) and _is_place(other.strip()):
                 with suppress(ExternalMcpError):
                     other_folder, other_root, _ = await self._resolve_project(other.strip())
                     folders.extend([other_folder, other_root])
@@ -669,7 +679,7 @@ class ExternalMcpServer:
             raise ExternalMcpError(400, "Invalid comparison target.")  # words: draft
         else:
             candidate = raw_other.strip()
-            if candidate.startswith(("/", "~", ".")):
+            if _is_place(candidate):
                 other, other_root, _ = await self._resolve_project(candidate)
             elif candidate.startswith("-"):
                 raise ExternalMcpError(400, "Invalid comparison target.")  # words: draft

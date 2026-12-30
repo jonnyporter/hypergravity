@@ -10,13 +10,14 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import quote
 
+from ..platform.names import here
 from . import words as hyg_words
 from .commands import DONE, FAILED, Desk, _until_text
 from .mac import HygProblem
 from .screen import Screen
 from .words import one_line, plain
 
-_OLD_HELPER = "Update Hypergravity on your Mac to use this command."
+_OLD_HELPER = here("Update Hypergravity on your Mac to use this command.")
 _MAX_DIFF_LINES = 12
 _RULE_KEYS = ("rule_id", "step_run_id", "payload_sha256", "effect", "is_uncertain")
 _RULE_WHYS = frozenset({"rule_step", "external_once", "change_rule", "uncertain"})

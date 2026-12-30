@@ -6,8 +6,6 @@ import asyncio
 import io
 import json
 import os
-import shutil
-import signal
 import socket
 import subprocess
 import sys
@@ -23,7 +21,9 @@ from urllib.parse import urlsplit
 import httpx
 import pytest
 
+from hypergravity_server import platform
 from hypergravity_server import words as texts
+from hypergravity_server.config import read_saved_config
 from hypergravity_server.docs.ooxml_write_sheet import Sheet, write_xlsx
 from hypergravity_server.docs.ooxml_write_slides import write_pptx
 from hypergravity_server.hyg import docs
@@ -32,9 +32,11 @@ from hypergravity_server.hyg.__main__ import read
 from hypergravity_server.hyg.commands import Desk
 from hypergravity_server.hyg.mac import HygProblem
 from hypergravity_server.hyg.screen import Screen
+from support.programs import script_program
+from support.shell import HELPER, IS_WINDOWS, interruptible, needed, path_with, press_ctrl_c
 
 SERVER_DIR = Path(__file__).resolve().parents[1]
-TEST_PATH = f"{Path(shutil.which('git') or '/usr/bin/git').parent}:/usr/bin:/bin:/usr/sbin:/sbin"
+TEST_PATH = path_with()
 _OFFICE_DOC_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"
 _RELS_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
 
@@ -50,7 +52,8 @@ def _write_fake_docs_helper(
 ) -> Path:
     log_lit = repr(str(log_path)) if log_path is not None else "None"
     pid_lit = repr(str(pid_path)) if pid_path is not None else "None"
-    path.write_text(
+    return script_program(
+        path,
         f"#!{sys.executable}\n"
         "import json, os, sys, time\n"
         f"log_file = {log_lit}\n"
@@ -90,10 +93,7 @@ def _write_fake_docs_helper(
         "        reply = {'id': rid, 'error': 'unsupported'}\n"
         "    sys.stdout.write(json.dumps(reply) + '\\n')\n"
         "    sys.stdout.flush()\n",
-        encoding="utf-8",
     )
-    path.chmod(0o755)
-    return path
 
 
 class DocsHome:
@@ -104,6 +104,7 @@ class DocsHome:
         pythonpath = os.environ.get("PYTHONPATH")
         paths = [str(SERVER_DIR), *(pythonpath.split(os.pathsep) if pythonpath else [])]
         self.env = {
+            **needed(root),
             "PATH": TEST_PATH,
             "SHELL": "/bin/false",
             "HOME": str(root),
@@ -123,7 +124,7 @@ class DocsHome:
         helper_log = root / "helper.log"
         with helper_log.open("wb") as out:
             self._proc = subprocess.Popen(
-                [sys.executable, "-m", "hypergravity_server.cli", "--app-owned", "--no-lms-autostart", "--port", str(self.port)],
+                [*HELPER, "--port", str(self.port)],
                 env=self.env, cwd=root, stdin=subprocess.PIPE, stdout=out, stderr=subprocess.STDOUT,
             )
         end = time.monotonic() + 30
@@ -149,7 +150,7 @@ class DocsHome:
                 self._proc.wait(5)
 
     def api(self, method: str, path: str, **more: Any) -> Any:
-        token = json.loads((self.root / "config.json").read_text(encoding="utf-8"))["token"]
+        token = read_saved_config(self.root / "config.json")["token"]
         return httpx.request(
             method, f"http://127.0.0.1:{self.port}{path}",
             headers={"Authorization": f"Bearer {token}"}, timeout=20, trust_env=False, **more,
@@ -432,7 +433,7 @@ def test_pdf_skips_extra_info_and_sigint_stops_helper(home: DocsHome, tmp_path: 
         [sys.executable, "-m", "hypergravity_server.hyg", "doc", "read", "slow_pages.pdf", "--page", "1"],
         env={**home.env, "HYPERGRAVITY_DOCS": str(slow_bin)}, cwd=proj,
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-        start_new_session=True,
+        **(interruptible() if IS_WINDOWS else {"start_new_session": True}),
     )
     child_pid: int | None = None
     try:
@@ -443,16 +444,14 @@ def test_pdf_skips_extra_info_and_sigint_stops_helper(home: DocsHome, tmp_path: 
         assert pid_path.exists(), "fake docs helper did not start"
         child_pid = int(pid_path.read_text(encoding="utf-8").strip())
         t0 = time.monotonic()
-        proc.send_signal(signal.SIGINT)
+        press_ctrl_c(proc)
         _, err = proc.communicate(timeout=5)
         elapsed = time.monotonic() - t0
         assert proc.returncode == 130, (proc.returncode, err)
         assert elapsed < 5, elapsed
         end = time.monotonic() + 3
         while time.monotonic() < end:
-            try:
-                os.kill(child_pid, 0)
-            except ProcessLookupError:
+            if not platform.is_process_alive(child_pid):
                 child_pid = None
                 break
             time.sleep(0.05)
@@ -462,10 +461,7 @@ def test_pdf_skips_extra_info_and_sigint_stops_helper(home: DocsHome, tmp_path: 
             proc.kill()
             proc.wait(5)
         if child_pid is not None:
-            try:
-                os.killpg(child_pid, signal.SIGKILL)
-            except OSError:
-                pass
+            platform.signal_process_group(child_pid, force=True)
 
 
 def test_older_helper_404_and_missing_doc_meta(home: DocsHome, tmp_path: Path) -> None:
@@ -603,9 +599,7 @@ async def test_unit_older_helper_responses_and_missing_fields(tmp_path: Path, mo
     assert logged == ["pdf_info"], logged
     end = time.monotonic() + 3
     while time.monotonic() < end:
-        try:
-            os.kill(slow_pid, 0)
-        except ProcessLookupError:
+        if not platform.is_process_alive(slow_pid):
             break
         await asyncio.sleep(0.05)
     else:

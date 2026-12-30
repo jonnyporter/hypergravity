@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import ctypes
 import errno
+import io
 import json
 import subprocess
 import sys
 import threading
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -582,7 +584,8 @@ async def test_space_scan_and_clear_enforce_all_safety_checks(tmp_path: Path, re
     assert (copy / "tracked_cache" / "file.txt").exists()
     assert (copy / "secret_cache" / "deep" / ".env").exists()
     assert (copy / "local_cache" / "deep" / "app.local").exists()
-    assert (copy / "linked_cache").is_symlink()
+    # The link itself stays as well. On Windows it is a junction.
+    assert (copy / "linked_cache").is_symlink() or (copy / "linked_cache").is_junction()
     assert (copy / "target" / "data.bin").exists()
     assert (outside / "keep.txt").read_text(encoding="utf-8") == "SAFE OUTSIDE\n"
 
@@ -887,9 +890,60 @@ async def test_only_verified_plain_install_can_be_skipped(repo: Path, monkeypatc
         assert not (Path(copy) / "node_modules").exists()
 
 
+async def _starters_use_the_copy(repo: Path) -> None:
+    """What pip puts there on Windows is a program with the path of its Python and the script in it."""
+    import ensurepip
+
+    wheel = next((Path(ensurepip.__file__).parent / "_bundled").glob("pip-*.whl"))
+    starter = zipfile.ZipFile(wheel).read("pip/_vendor/distlib/t64.exe")
+    script = io.BytesIO()
+    with zipfile.ZipFile(script, "w") as packed:
+        packed.writestr("__main__.py", "import sys, demo_path\nprint(sys.prefix)\n")
+    python = str(repo / ".venv/Scripts/python.exe")
+    demo = repo / ".venv/Scripts/demo.exe"
+    demo.write_bytes(starter + f"#!{python[0].lower()}{python[1:]}\r\n".encode() + script.getvalue())
+    packages = repo / ".venv/Lib/site-packages"
+    write(packages / "demo.pth", f"{repo}\\src\n{repo}-other\n")
+    write(packages / "__editable__demo.py", f"AT = {str(repo / 'src')!r}\n")
+    write(repo / ".venv/Lib/site-packages/demo_path.py", "")
+    copy = Path(await git_work.make_copy(str(repo), "python"))
+    assert await copy_packages.prepare(str(repo), str(copy), []) == [".venv"]
+    told = subprocess.check_output([copy / ".venv/Scripts/demo.exe"], text=True).strip()
+    assert Path(told) == copy / ".venv"
+    assert (copy / ".venv/Lib/site-packages/demo.pth").read_text() == f"{copy}\\src\n{repo}-other\n"
+    assert (copy / ".venv/Lib/site-packages/__editable__demo.py").read_text() == f"AT = {str(copy / 'src')!r}\n"
+    assert str(repo) in (repo / ".venv/Lib/site-packages/demo.pth").read_text()
+
+    # A starter that nobody here knows would still run the Python of the project, so setup makes that one.
+    demo.write_bytes(b"MZ\0" + python.encode() + b"\0UVUV")
+    again = Path(await git_work.make_copy(str(repo), "unknown"))
+    assert await copy_packages.prepare(str(repo), str(again), []) == []
+    assert not (again / ".venv").exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Only Windows has junctions")
+async def test_links_between_packages_lead_into_the_copy(repo: Path) -> None:
+    import _winapi
+
+    _with_packages(repo, "node_modules")
+    real = write(repo / "node_modules/.pnpm/tool@1/node_modules/tool/index.js", "source").parent
+    _winapi.CreateJunction(str(real), str(repo / "node_modules/tool"))
+    copy = Path(await git_work.make_copy(str(repo), "pnpm"))
+    assert await copy_packages.prepare(str(repo), str(copy), []) == ["node_modules"]
+    (copy / "node_modules/tool/index.js").write_text("changed")
+    assert (copy / "node_modules/.pnpm/tool@1/node_modules/tool/index.js").read_text() == "changed"
+    assert (repo / "node_modules/tool/index.js").read_text() == "source"
+
+    _winapi.CreateJunction(str(repo.parent), str(repo / "node_modules/outside"))
+    other = Path(await git_work.make_copy(str(repo), "outside"))
+    assert await copy_packages.prepare(str(repo), str(other), []) == []
+
+
 async def test_python_entry_points_use_the_copy(repo: Path) -> None:
     _with_packages(repo, ".venv")
     subprocess.run([sys.executable, "-m", "venv", "--without-pip", "--copies", ".venv"], cwd=repo, check=True)
+    if sys.platform == "win32":
+        return await _starters_use_the_copy(repo)
     first = f"#!{repo}/.venv/bin/python\n"
     script = write(repo / ".venv/bin/demo", first + "import sys\nprint(sys.prefix)\n")
     script.chmod(0o755)

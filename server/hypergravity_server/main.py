@@ -144,6 +144,8 @@ from .rights import (
     allow,
     caller_rights,
     extract_bearer,
+    is_known_key,
+    problem_with_peer,
     has_rights,
     require_rights,
     token_matches,
@@ -1125,6 +1127,7 @@ def create_app(
     network: socket.socket | Sequence[socket.socket] | None = None,
     callers: Callers | None = None,
     mac_app_secret: str | None = None,
+    app_key: str | None = None,
     update_committed: threading.Event | None = None,
     simulators: SimulatorService | None = None,
     warm_routes: bool = False,
@@ -1646,6 +1649,7 @@ def create_app(
 
     app.state.devices, app.state.before, app.state.callers = devices, before, callers
     app.state.mac_app_secret = mac_app_secret
+    app.state.app_key = app_key
     if simulators is not None:
         app.state.simulators = simulators
 
@@ -1675,10 +1679,9 @@ def create_app(
             if sid:
                 connection.scope["widget_session"] = sid
                 return
-        if not token_matches(token, connection.app.state.config.token):
+        if not is_known_key(token, connection.app.state):
             raise HTTPException(status_code=401, detail="Unauthorized")
-        peer = connection.app.state.callers
-        if peer and (problem := await peer.problem(*(connection.client or ("", 0)))):
+        if problem := await problem_with_peer(connection, token):
             raise HTTPException(status_code=403, detail=problem)
         connection.scope[MAC_VERIFIED_SCOPE_KEY] = True
 

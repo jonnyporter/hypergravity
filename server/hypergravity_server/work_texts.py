@@ -843,7 +843,7 @@ def _read_pr_template(root: Path) -> str | None:
             candidates.extend(sorted(p for p in folder.iterdir() if p.suffix.lower() == ".md"))
     for candidate in candidates:
         try:
-            rel = str(candidate.relative_to(root))
+            rel = candidate.relative_to(root).as_posix()
             if looks_secret(rel) or not candidate.resolve().is_relative_to(resolved_root):
                 continue
             if not candidate.is_file():

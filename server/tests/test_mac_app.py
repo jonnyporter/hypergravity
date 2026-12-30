@@ -11,7 +11,6 @@ import shutil
 import signal
 import socket
 import sqlite3
-import stat
 import subprocess
 import sys
 import time
@@ -23,6 +22,9 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from support.programs import script_program
+from support.rights import has_rights
+from support.shell import needed, path_with, python_itself
 from hypergravity_server import lmstudio
 from hypergravity_server.callers import FROM_AN_AGENT
 from hypergravity_server.clients import is_this_mac, route_of
@@ -49,6 +51,7 @@ from hypergravity_server.lifecycle import (
 )
 from hypergravity_server.main import create_app
 from hypergravity_server.models import ApprovalRequest, UserQuestion
+from hypergravity_server.platform import is_process_alive
 from hypergravity_server.relay import Relay
 from hypergravity_server.tools import find_git_binary, run_command
 
@@ -74,11 +77,7 @@ def _wait_for(check, timeout: float = 15.0) -> Any:
 
 
 def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    return True
+    return is_process_alive(pid)
 
 
 # ---------------------------------------------------------------------------
@@ -261,7 +260,7 @@ def test_new_pairing_code_ends_the_old_one(helper: Any) -> None:
         assert getattr(helper.cfg, key) == after[key]
     for key in ("server_id", "port", "default_workspace", "wormhole_url"):
         assert after[key] == before[key]
-    assert stat.S_IMODE(os.stat(helper.path).st_mode) == 0o600
+    assert has_rights(helper.path, 0o600)
     # The new secrets are not sent back.
     assert after["token"] not in answer.text
 
@@ -460,8 +459,9 @@ async def test_running_commands_are_remembered_until_they_end(
 
 
 def test_commands_left_by_a_crash_are_ended(tmp_path: Path) -> None:
-    left = subprocess.Popen(["/bin/sleep", "300"], start_new_session=True)
-    other = subprocess.Popen(["/bin/sleep", "300"], start_new_session=True)
+    sleep = [sys.executable, "-c", "import time; time.sleep(300)"] if sys.platform == "win32" else ["/bin/sleep", "300"]
+    left = subprocess.Popen(sleep, start_new_session=True)
+    other = subprocess.Popen(sleep, start_new_session=True)
     try:
         path = tmp_path / "commands"
         crashed = CommandRegistry(path)
@@ -481,6 +481,7 @@ def test_commands_left_by_a_crash_are_ended(tmp_path: Path) -> None:
             proc.wait()
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="Only macOS has a git that stands in for the developer tools")
 def test_git_is_not_used_without_developer_tools(monkeypatch) -> None:
     from hypergravity_server import tools
 
@@ -502,9 +503,14 @@ def test_git_is_not_used_without_developer_tools(monkeypatch) -> None:
 class Started:
     def __init__(self, folder: Path, *args: str, port: int | None = None, trial: bool = False) -> None:
         self.port = port or _free_port()
+        program, told = python_itself()
         env = {
+            **needed(folder),
+            **told,
+            "HYPERGRAVITY_CONFIG_PLAINTEXT": "1",  # Only Windows locks the settings.
+            "PYTHONUTF8": "1",
             "HOME": str(folder),
-            "PATH": "/usr/bin:/bin",
+            "PATH": "/usr/bin:/bin" if sys.platform != "win32" else path_with(),
             "TMPDIR": str(folder),
             "PYTHONPATH": str(SERVER_DIR),
             "PYTHONDONTWRITEBYTECODE": "1",
@@ -521,10 +527,10 @@ class Started:
             env["HYPERGRAVITY_APP_PIPE"] = "trial"
             # Session creation needs the same Git as the test runner.
             env["SHELL"] = "/usr/bin/false"
-            env["PATH"] = str(Path(shutil.which("git") or "/usr/bin/git").parent) + ":/usr/bin:/bin"
+            env["PATH"] = str(Path(shutil.which("git") or "/usr/bin/git").parent) + ":/usr/bin:/bin" if sys.platform != "win32" else path_with()
         self.process = subprocess.Popen(
             [
-                sys.executable,
+                program,
                 "-m",
                 "hypergravity_server.cli",
                 "--port",
@@ -548,10 +554,10 @@ class Started:
             except httpx.HTTPError:
                 return False
 
-        _wait_for(_healthy)
+        _wait_for(_healthy, 15.0 if sys.platform != "win32" else 60.0)
 
     def result(self) -> tuple[int, str]:
-        output, _ = self.process.communicate(timeout=20)
+        output, _ = self.process.communicate(timeout=20 if sys.platform != "win32" else 60)
         return self.process.returncode, output.decode()
 
     def close(self) -> None:
@@ -587,7 +593,8 @@ def test_helper_stops_when_the_app_is_gone(start: Any, tmp_path: Path) -> None:
     code, output = helper.result()
     assert code == 0
     assert token not in output
-    assert lock_path_for(tmp_path / "helper.db").read_text() == ""
+    lock = lock_path_for(tmp_path / "helper.db")
+    assert not lock.exists() if sys.platform == "win32" else lock.read_text() == ""
 
 
 def test_an_agent_cannot_use_the_key_from_the_file(start: Any, tmp_path: Path) -> None:
@@ -597,10 +604,21 @@ def test_an_agent_cannot_use_the_key_from_the_file(start: Any, tmp_path: Path) -
     token = json.loads((tmp_path / "config.json").read_text())["token"]
     programs.mkdir()
     # What the helper starts to ask an agent for its version.
-    ask = f"/usr/bin/curl -s -m 5 -H 'Authorization: Bearer {token}' http://127.0.0.1:{helper.port}/api/settings"
-    agent = programs / "claude"
-    agent.write_text(f"#!/bin/sh\n{ask} > '{tmp_path}/said'\necho '9.0.0 (Claude Code)'\n")
-    agent.chmod(0o700)
+    if sys.platform == "win32":
+        script_program(programs / "claude", f"""import urllib.error, urllib.request
+ask = urllib.request.Request("http://127.0.0.1:{helper.port}/api/settings", headers={{"Authorization": "Bearer {token}"}})
+try:
+    said = urllib.request.urlopen(ask, timeout=5).read()
+except urllib.error.HTTPError as refused:
+    said = refused.read()
+open({str(tmp_path / "said")!r}, "wb").write(said)
+print("9.0.0 (Claude Code)")
+""")
+    else:
+        ask = f"/usr/bin/curl -s -m 5 -H 'Authorization: Bearer {token}' http://127.0.0.1:{helper.port}/api/settings"
+        agent = programs / "claude"
+        agent.write_text(f"#!/bin/sh\n{ask} > '{tmp_path}/said'\necho '9.0.0 (Claude Code)'\n")
+        agent.chmod(0o700)
     key = {"Authorization": f"Bearer {token}"}
     with httpx.Client(base_url=f"http://127.0.0.1:{helper.port}", headers=key, timeout=20) as mac:
         assert mac.get("/api/settings").status_code == 200
@@ -617,28 +635,25 @@ def test_an_agent_cannot_use_hyg(start: Any, tmp_path: Path) -> None:
     programs.mkdir()
     note = tmp_path / "note.txt"
     note.write_text("test")
-    opener = tmp_path / "open"
-    opener.write_text(f"#!/bin/sh\ntouch '{tmp_path}/opened'\n")
-    opener.chmod(0o700)
-    agent = programs / "claude"
+    opener = script_program(tmp_path / "open", f"#!{sys.executable}\nopen({str(tmp_path / 'opened')!r}, 'w')\n")
     # The helper strips its own environment. Point this stand-in at the same test helper as the person.
-    agent.write_text(
+    script_program(
+        programs / "claude",
         f"""#!{sys.executable}
 import json, os, subprocess, sys
 from pathlib import Path
 root = Path({str(tmp_path)!r})
 env = dict(os.environ, HYPERGRAVITY_CONFIG=str(root / "config.json"), HYPERGRAVITY_DB=str(root / "helper.db"),
-           HYPERGRAVITY_OPEN=str(root / "open"), PYTHONPATH={str(SERVER_DIR)!r})
+           HYPERGRAVITY_OPEN={str(opener)!r}, PYTHONPATH={str(SERVER_DIR)!r}, **{python_itself()[1]!r})
 results = []
 for args in (["env"], ["edit", "note.txt"], ["load", "coder-small-8b", "--context", "64K"]):
-    done = subprocess.run([sys.executable, "-m", "hypergravity_server.hyg", *args], cwd=root,
-                          env=env, text=True, capture_output=True, timeout=5)
+    done = subprocess.run([{python_itself()[0]!r}, "-X", "utf8", "-m", "hypergravity_server.hyg", *args], cwd=root,
+                          env=env, text=True, encoding="utf-8", capture_output=True, timeout={5 if sys.platform != "win32" else 30})
     results.append([done.returncode, done.stderr])
 (root / "said").write_text(json.dumps(results))
 print("9.0.0 (Claude Code)")
-"""
+""",
     )
-    agent.chmod(0o700)
     token = json.loads((tmp_path / "config.json").read_text())["token"]
     with httpx.Client(base_url=f"http://127.0.0.1:{helper.port}", headers={"Authorization": f"Bearer {token}"}) as mac:
         assert mac.get("/api/agents").status_code == 200

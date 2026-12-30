@@ -1,0 +1,13 @@
+/* PlanLimitsTable in Rows.swift: the columns of numbers are as wide as what stands in them. */
+.hg-limits { width: 100%; border-collapse: collapse; color: var(--hg-ink); font-size: 14px; line-height: 1.35; }
+.hg-limits th, .hg-limits td { padding: 0; font-weight: 400; text-align: start; vertical-align: baseline; }
+.hg-limits thead th { padding-bottom: 6px; color: var(--hg-dim); font-size: 13px; white-space: nowrap; }
+.hg-limits :is(td, thead th):not(:first-child) { width: 1px; padding-inline-start: 10px; white-space: nowrap; }
+.hg-limits tbody { border-top: 1px solid var(--hg-rule); }
+.hg-limits tbody tr:first-child > * { padding-top: 8px; }
+.hg-limits tbody tr:last-child > * { padding-bottom: 8px; }
+.hg-limits tbody tr:not(:first-child) > * { padding-top: 2px; }
+.hg-limits .is-number { font-variant-numeric: tabular-nums; text-align: end; }
+.hg-limits .is-time { font-size: 13px; font-variant-numeric: tabular-nums; }
+.hg-limits .is-bad { color: var(--hg-bad); }
+.hg-limits .is-note td { width: auto; color: var(--hg-muted); font-size: 13px; }

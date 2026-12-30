@@ -325,7 +325,7 @@
   "NOT_OFFERED": "Session state changed, so nothing was done. Review the updated state.",
   "NOT_RUN_YET": "not run yet",
   "NOT_SSH_PLACE": "That action is only for SSH computers.",
-  "WINDOWS_MOVE": "Sessions can’t move to Windows yet. You can use the PC’s models here.",
+  "WINDOWS_MOVE": "Sessions can’t move to Windows yet. You can use that computer’s models here.",
   "WINDOWS_SSH": "For Windows, use a pairing link. SSH setup works on macOS and Linux.",
   "NO_CHANGES_TO_REVIEW": "No changes to review yet.",
   "NO_CHECKS_CHOSEN": "No checks are chosen for this project yet.",

@@ -2,24 +2,21 @@
 
 from contextlib import suppress
 import os
-import signal
 import sys
 
 from .history import Index, Reader
 from .journal import Journal
+from .patience import expect_to_be_stopped
 
 # Seconds of work for one commit. Thousands of changed files take one or two.
 _LONGEST = 20
 
 
-def _stop(*_: object) -> None:
-    raise TimeoutError
-
-
 if __name__ == "__main__":
     # Some sandboxes disallow even lowering our own priority.
     with suppress(PermissionError):
-        os.nice(10)
-    signal.signal(signal.SIGPROF, _stop)
+        if hasattr(os, "nice"):  # On Windows whoever starts us says it.
+            os.nice(10)
+    expect_to_be_stopped()
     journal = Journal(sys.argv[1])
     Reader(journal, sys.argv[2], Index(journal), {}).read(_LONGEST)

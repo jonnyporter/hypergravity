@@ -421,6 +421,7 @@ def test_keychain_rejects_surrogates_without_leaking_secret(
 
 def test_keychain_macos_code_path(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("HYPERGRAVITY_KEYCHAIN", raising=False)
+    monkeypatch.setattr(keychain.sys, "platform", "darwin")
     fake = _FakeSecurityFramework()
     monkeypatch.setattr(keychain, "_get_security_framework", lambda: fake)
     store = KeychainStore()

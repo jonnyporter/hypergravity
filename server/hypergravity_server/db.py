@@ -21,7 +21,7 @@ from typing import Any, Literal, TypeVar
 import aiosqlite
 from pydantic import ValidationError
 
-from . import disk_space, git_run, packing, project_icons
+from . import disk_space, git_run, packing, platform, project_icons
 from . import i18n
 from .config import get_db_path, is_config_file
 from .delivery import Delivery
@@ -54,6 +54,7 @@ from .models import (
     clamp_utf8_bytes,
     within_limits,
 )
+from .platform import is_elsewhere
 from .preview.store import decode_pins, encode_pins, merge_pins_json
 
 T = TypeVar("T")
@@ -774,7 +775,6 @@ _COPY_SETUP_MIGRATIONS: tuple[tuple[str, str], ...] = (
 
 _UNSET: Any = object()
 
-_IS_ELSEWHERE = 0x40000000
 _MAX_SECRET_FOLDERS = 40
 _MAX_SECRET_FILES = 60
 
@@ -831,7 +831,9 @@ def _learn_folder_secrets(
             real = os.path.realpath(path)
             if real in seen:
                 continue
-            fd = os.open(real, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+            if platform.IS_WINDOWS and platform.is_reparse_point(real):
+                continue
+            fd = os.open(real, os.O_RDONLY | platform.O_NONBLOCK | platform.O_NOFOLLOW | platform.O_BINARY)
         except OSError:
             continue
         try:
@@ -839,7 +841,7 @@ def _learn_folder_secrets(
             if (
                 not stat.S_ISREG(st.st_mode)
                 or st.st_size > LARGEST
-                or (getattr(st, "st_flags", 0) & _IS_ELSEWHERE)
+                or is_elsewhere(st)
                 or is_config_file(fd)
             ):
                 continue
@@ -1456,6 +1458,11 @@ def drop_old_kept_before(data_folder: Path, now: float | None = None) -> None:
                 folder.rmdir()
         except OSError:
             continue  # Looked at again at the next start.
+
+
+def _given_part(session_id: str) -> str:
+    """The part of a path that names the folder of a session, as it stands in the JSON of a message."""
+    return json.dumps(os.path.join(os.sep, "given", session_id, ""))[1:-1]
 
 
 class Database:
@@ -2368,7 +2375,7 @@ class Database:
             async with conn.execute(
                 "SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ?) OR EXISTS("
                 "SELECT 1 FROM messages WHERE attachments_json IS NOT NULL AND instr(attachments_json, ?) > 0)",
-                (session_id, f"/given/{session_id}/"),
+                (session_id, _given_part(session_id)),
             ) as cur:
                 row = await cur.fetchone()
         return bool(row and row[0])
@@ -2377,7 +2384,7 @@ class Database:
         """The messages of the other session name its own copies."""
         await self._save_pair(
             "UPDATE messages SET attachments_json = replace(attachments_json, ?, ?) WHERE session_id = ? AND attachments_json IS NOT NULL",
-            (f"/given/{session_id}/", f"/given/{other}/", other),
+            (_given_part(session_id), _given_part(other), other),
         )
 
     async def load_typed(self) -> dict[str, bytes]:

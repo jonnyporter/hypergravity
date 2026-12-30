@@ -6,7 +6,6 @@ import json
 import logging
 import os
 import secrets
-import stat
 import subprocess
 import threading
 import time
@@ -28,6 +27,7 @@ from hypergravity_server.mcp_secrets import (
     origin_of,
     same_origin,
 )
+from tests.support.programs import private
 
 KEY = bytes(range(32))
 TOKEN = "lin_api_MARKED0123456789abcdef"
@@ -57,8 +57,8 @@ def test_secrets_are_encrypted_with_private_modes_and_no_prune(tmp_path: Path) -
     assert not hasattr(store, "prune")
     files = [path for path in store.folder.iterdir() if path.is_file() and not path.name.startswith(".")]
     assert len(files) == 2
-    assert {stat.S_IMODE(file.stat().st_mode) for file in store.folder.iterdir() if file.is_file()} == {0o600}
-    assert stat.S_IMODE(store.folder.stat().st_mode) == 0o700
+    assert all(private(file, 0o600) for file in store.folder.iterdir() if file.is_file())
+    assert private(store.folder)
     raw = b"".join(file.name.encode() + file.read_bytes() for file in files)
     for leaked in (b"srv_linear", b"Authorization", b"MARKED", TOKEN.encode(), ACCESS.encode(), KEY, KEY.hex().encode()):
         assert leaked not in raw
@@ -117,7 +117,7 @@ def test_keychain_isolation_refuses_writes_without_spawning_security(
         raise AssertionError("No program may be started")
 
     monkeypatch.setattr(subprocess, "Popen", never)
-    monkeypatch.setattr(os, "posix_spawn", never)
+    monkeypatch.setattr(os, "posix_spawn", never, raising=False)
     monkeypatch.setenv("HYPERGRAVITY_DB", str(tmp_path / "isolated" / "test.db"))
     monkeypatch.delenv("HYPERGRAVITY_CONFIG", raising=False)
     monkeypatch.delenv("HYPERGRAVITY_KEEP_KEY", raising=False)

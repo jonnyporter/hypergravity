@@ -21,6 +21,8 @@ from .. import words
 from ..files import text as texts
 from ..files.hiding import looks_secret, names_only
 from ..files.spots import Refused, refused
+from ..platform import at
+from .ooxml_safe import member_name
 
 DEFAULT_ARCHIVE_LIMIT = 200
 MAX_ARCHIVE_LIMIT = 500
@@ -183,7 +185,7 @@ def read_archive_entry(path: str | os.PathLike[str], member: str) -> ArchiveEntr
 
 def _open_regular(path: str) -> tuple[io.BufferedReader, os.stat_result]:
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        fd = at.open(path, os.O_RDONLY | at.O_NONBLOCK | at.O_NOFOLLOW)
     except OSError as exc:
         raise refused(exc) from exc
     try:
@@ -227,7 +229,7 @@ def _zip_item(info: zipfile.ZipInfo, archive_size: int) -> ArchiveItem:
     # Clamp against archive_size so a patched central-directory compress_size cannot hide a ratio > 100:1.
     is_bomb = _is_bomb(info.file_size, min(info.compress_size, archive_size))
     reason: str | None = None
-    if not _is_safe_member_path(info.filename):
+    if not _is_safe_member_path(member_name(info)):
         reason = "path"
     elif is_symlink:
         reason = "symlink"
@@ -238,7 +240,7 @@ def _zip_item(info: zipfile.ZipInfo, archive_size: int) -> ArchiveItem:
     elif is_bomb:
         reason = "bomb"
     return ArchiveItem(
-        path=info.filename,
+        path=member_name(info),
         size=max(0, info.file_size),
         compressed_size=max(0, info.compress_size),
         modified_at=_zip_time(info.date_time),
@@ -461,7 +463,7 @@ def _read_zip_payload(fh: io.BufferedReader, archive_size: int, target: zipfile.
 def _read_zip_entry(fh: io.BufferedReader, archive_size: int, member: str) -> ArchiveEntry:
     try:
         with zipfile.ZipFile(fh, mode="r") as zf:
-            matches = [info for info in zf.infolist() if info.filename == member]
+            matches = [info for info in zf.infolist() if member_name(info) == member]
         if not matches:
             raise Refused(404, words.ARCHIVE_ENTRY_NOT_FOUND)
         for info in matches:
@@ -470,7 +472,7 @@ def _read_zip_entry(fh: io.BufferedReader, archive_size: int, member: str) -> Ar
                 raise Refused(413, words.ARCHIVE_ENTRY_TOO_LARGE)
         target = matches[0]
         data, compressed_consumed = _read_zip_payload(fh, archive_size, target)
-        return _decode_entry(target.filename, data, compressed_consumed)
+        return _decode_entry(member_name(target), data, compressed_consumed)
     except Refused:
         raise
     except NotImplementedError as exc:

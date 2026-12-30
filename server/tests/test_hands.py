@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sys
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 from support.fake_hands import PAGES, TEST_APP, Stage
+from support.programs import script_program
 
 from hypergravity_server.computer import hands as hands_module
 from hypergravity_server.computer import words
@@ -295,9 +297,11 @@ async def test_without_hands_and_after_the_end(stage: Stage, monkeypatch: pytest
 async def test_they_get_nothing_they_do_not_need(stage: Stage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SOME_SECRET", "secret")
     seen = tmp_path / "seen"
-    program = tmp_path / "program"
-    program.write_text(f"#!/bin/sh\n/usr/bin/env > '{seen}'\npwd >> '{seen}'\n")
-    program.chmod(0o755)
+    program = script_program(
+        tmp_path / "program",
+        f"#!{sys.executable}\nimport os\n"
+        f"open({str(seen)!r}, 'w', encoding='utf-8').write('\\n'.join([*(f'{{name}}=' for name in os.environ), os.getcwd()]))\n",
+    )
     hands = Hands(program)
     with pytest.raises(HandsGone):
         await hands.ask("apps")
@@ -305,9 +309,10 @@ async def test_they_get_nothing_they_do_not_need(stage: Stage, tmp_path: Path, m
     said = seen.read_text().splitlines()
     names = {line.split("=")[0] for line in said if "=" in line}
     assert "SOME_SECRET" not in names and names <= {
-        "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "PATH", "PWD", "SHLVL", "_", "OLDPWD", "__CF_USER_TEXT_ENCODING",
+        "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "PATH", "PWD", "SHLVL", "_", "OLDPWD", "__CF_USER_TEXT_ENCODING", "LC_CTYPE",
+        *hands_module._SURROUNDINGS,
     }  # fmt: skip
-    assert said[-1] == "/" and os.getcwd() != "/"
+    assert Path(said[-1]) == Path(program.anchor) != Path.cwd()
 
 
 def test_find_hands_uses_only_sibling_bundle_or_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

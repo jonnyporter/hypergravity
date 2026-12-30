@@ -11,8 +11,11 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import sys
 import time
+from pathlib import Path
 
+from . import platform
 from .config import GIB, _run_short_cmd, is_local_lm_studio_url, parse_vm_stat
 
 # LM Studio runs each model in a program of its own from this folder.
@@ -78,7 +81,55 @@ def certainly_on_disk(squeezed: int, vm_stat_output: str) -> int:
     return max(0, squeezed - in_memory * page_size)
 
 
+def _measure_on_windows() -> tuple[int, int] | None:
+    """What the engines of LM Studio hold in memory. Windows does not say of a program how much of it is on the disk."""
+    import ctypes
+
+    from .platform.win_callers import query_pid_image_path
+
+    class About(ctypes.Structure):
+        _fields_ = [("size", ctypes.c_ulong), ("faults", ctypes.c_ulong), *((f"n{i}", ctypes.c_size_t) for i in range(8))]
+
+    kernel = ctypes.WinDLL("kernel32")  # type: ignore[attr-defined]
+    kernel.OpenProcess.restype = ctypes.c_void_p
+    kernel.K32GetProcessMemoryInfo.argtypes = (ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong)
+    kernel.CloseHandle.argtypes = (ctypes.c_void_p,)
+    total = 0
+    for pid in platform.snapshot_processes():
+        program = (query_pid_image_path(pid) or "").replace("\\", "/").lower()
+        if _ENGINE_FOLDER not in program or program.endswith("/lms.exe"):
+            continue
+        may_look = 0x1000
+        if handle := kernel.OpenProcess(may_look, False, pid):
+            about = About(size=ctypes.sizeof(About))
+            if kernel.K32GetProcessMemoryInfo(handle, ctypes.byref(about), about.size) and about.n1 >= _LEAST_MODEL_BYTES:
+                total += about.n1  # The working set.
+            kernel.CloseHandle(handle)
+    return (total, 0) if total else None
+
+
+def _measure_on_linux(proc: Path = Path("/proc")) -> tuple[int, int] | None:
+    """Linux says for each program what is in memory and what went to the disk."""
+    total = moved = 0
+    for folder in proc.glob("[0-9]*"):
+        try:
+            program = os.readlink(folder / "exe")
+            if _ENGINE_FOLDER not in program or os.path.basename(program) == "lms":
+                continue
+            said = dict(line.split(":", 1) for line in (folder / "status").read_text(encoding="utf-8").splitlines() if ":" in line)
+            here, away = (int(said.get(name, "0").split()[0]) * 1024 for name in ("VmRSS", "VmSwap"))
+        except (OSError, ValueError, IndexError):
+            continue
+        if here + away >= _LEAST_MODEL_BYTES:
+            total, moved = total + here + away, moved + away
+    return (total, moved) if total else None
+
+
 def measure() -> tuple[int, int] | None:
+    if sys.platform == "win32":
+        return _measure_on_windows()
+    if sys.platform != "darwin":
+        return _measure_on_linux()
     ps_output = _run_short_cmd(["/bin/ps", "-axo", "pid=,command="])
     pids = parse_engine_pids(ps_output or "")[:16]
     if not pids:

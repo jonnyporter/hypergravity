@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import sys
 import time
 from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
@@ -12,14 +13,14 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from support.fake_hands import MAIL, TEST_APP, Stage
+from support.fake_hands import MAIL, TEST_APP, Stage, give_hands_time
 from support.scripted_model import MODEL, ScriptedModel
 from support.stakes_project import git as run_git
 
 from hypergravity_server import agent as agent_module
 from hypergravity_server.agent import AgentRunner, ApprovalManager, QuestionManager, SessionBroadcaster, parse_atem_fallback_tool_calls
 from hypergravity_server.computer import computer as computer_module
-from hypergravity_server.computer import words
+from hypergravity_server.computer import local, words
 from hypergravity_server.computer.computer import Computer
 from hypergravity_server.computer.hands import Hands
 from hypergravity_server.computer.tools import COMPUTER_TOOLS, PROMPT
@@ -35,6 +36,7 @@ LOOK = ("app_look", {"app": "Hands Test"})
 PAID = ("app_press", {"thing": "e11"})
 SEND = ("app_press", {"thing": "e19"})
 PLAN = Path(__file__).resolve().parents[2] / "docs" / "plan" / "computer.md"
+LONGEST = {name: getattr(local, name) for name in ("_LONGEST_LOOK", "_LONGEST_LIVE_LOOK")}
 
 
 class Session:
@@ -86,9 +88,10 @@ def stage(tmp_path: Path) -> Stage:
 
 
 @pytest.fixture
-async def begin(tmp_path: Path, stage: Stage) -> AsyncIterator[Callable[..., Any]]:
+async def begin(tmp_path: Path, stage: Stage, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Callable[..., Any]]:
     """Makes a session for a model. `begin(model, is_on=False)` is one that may not use apps, and with `None` nobody has
     said anything about it."""
+    give_hands_time(monkeypatch)
     made: list[Session] = []
     db = Database(tmp_path / "test.db")
     await db.init()
@@ -111,6 +114,20 @@ async def begin(tmp_path: Path, stage: Stage) -> AsyncIterator[Callable[..., Any
     for session in made:
         await session.runner.shutdown()
         await session.computer.close()
+
+
+@pytest.fixture
+async def as_the_app_waits(begin: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """`begin`, with the time that the app itself gives a look. The hands run already, because only their look counts here."""
+
+    async def start(*given: Any, **more: Any) -> Any:
+        session = await begin(*given, **more)
+        await session.computer.apps()
+        for name, seconds in LONGEST.items():
+            monkeypatch.setattr(local, name, seconds)
+        return session
+
+    return start
 
 
 # ---------------------------------------------------------------- the conversation
@@ -803,7 +820,7 @@ class Helper:
         return self.asks("GET", self.place + path)
 
     def until(self, true: Callable[[], Any]) -> Any:
-        for _ in range(600):
+        for _ in range(600 if sys.platform != "win32" else 3000):  # The hands start slowly there.
             if found := true():
                 return found
             time.sleep(0.01)

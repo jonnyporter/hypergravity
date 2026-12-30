@@ -22,7 +22,8 @@ import httpx
 
 from .. import words as texts
 from ..plan_limits import reading
-from .. import i18n, model_wire
+from .. import i18n, model_wire, platform
+from ..platform.names import here
 from . import words as hyg_words
 from .confirm import NotConfirmed, Review
 from .follow import DONE, FAILED, Follower, mark_of, proof_of
@@ -549,6 +550,9 @@ def piped_in() -> str:
     if not (stat.S_ISFIFO(kind) or stat.S_ISREG(kind)):
         return ""
     text = sys.stdin.buffer.read(_MOST_PIPED + 1).decode("utf-8", "replace")
+    if platform.IS_WINDOWS:
+        # PowerShell ends its lines in its own way, and can begin with a mark.
+        text = text.removeprefix("\ufeff").replace("\r\n", "\n")
     if len(text) > _MOST_PIPED:
         raise HygProblem(i18n.t("hyg.commands.piped_in", "Piped input is too large. Name the file instead so the agent can read what it needs."))
     return text.strip("\n")
@@ -1030,7 +1034,7 @@ def _sort_later(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _project_path(session: dict[str, Any]) -> str:
     raw = str(session.get("project_path") or session.get("copy_of") or session.get("workspace_path") or "")
-    while len(raw) > 1 and raw.endswith("/"):
+    while len(raw) > 1 and raw.endswith(("/", "\\") if platform.IS_WINDOWS else "/"):
         raw = raw[:-1]
     return raw or "/"
 
@@ -1903,7 +1907,7 @@ async def fork(desk: Desk) -> int:
     path = f"/api/sessions/{session['id']}"
     detail = await desk.mac.get(path)
     if "forks" not in detail:
-        raise HygProblem("Update Hypergravity on your Mac to use conversation forks.")  # words: draft
+        raise HygProblem(here("Update Hypergravity on your Mac to use conversation forks."))  # words: draft
     messages, links = detail["messages"], detail["forks"]
     before = getattr(desk.args, "before", None)
     chosen = before or getattr(desk.args, "at", None)
@@ -2000,7 +2004,7 @@ async def status(desk: Desk) -> int:
     run_with = settings.get("run_with") or ("own" if has_own else "lmstudio")
     info = state.get("model") if isinstance(state.get("model"), dict) else None
     if run_with == "own" and has_own:
-        tell("Models on this Mac run in Hypergravity.")  # words: draft
+        tell(here("Models on this Mac run in Hypergravity."))  # words: draft
     else:
         lm_online = bool(state.get("lm_studio_responding", state["lm_studio_online"]))
         if (
@@ -2318,7 +2322,7 @@ async def get(desk: Desk) -> int:
         for model in answer["models"]:
             says = [gigabytes(model["size_bytes"] / 1024**3), model["note"], model["room_line"]]
             says += [model.get("helper_line")]
-            says += ["on this Mac"] if model["have"] == "yes" else []
+            says += [here("on this Mac")] if model["have"] == "yes" else []
             screen.tell(f"{model['display_name']}  {screen.dim(', '.join(s.rstrip('.') for s in says if s))}")
             screen.tell(screen.dim(i18n.t("hyg.commands.get", "  hyg get {value1}", value1=model['repo'])))
         return DONE

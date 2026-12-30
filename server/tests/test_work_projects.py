@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import shutil
 import subprocess
 import sys
 import time
@@ -14,6 +13,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from office import Desk, Office, client, desk, git, make_repo, needs_engine, office, own_surroundings, put  # noqa: F401
+from support.programs import path_with, shell_program
 
 from hypergravity_server import words
 from hypergravity_server.engine import EngineProblem
@@ -433,13 +433,10 @@ async def test_host_discovers_signed_in_accounts_for_all_hosts(  # noqa: F811
 
     programs = tmp_path / "bin"
     programs.mkdir()
-    tool = programs / cli
-    tool.write_text(f"#!/bin/sh\n{script_body}\n")
-    tool.chmod(0o755)
+    shell_program(programs / cli, script_body)
 
     async def fake_path() -> str:
-        git_bin = Path(shutil.which("git") or "/usr/bin/git").parent
-        return f"{programs}:{git_bin}:/usr/bin:/bin"
+        return path_with(programs)
 
     monkeypatch.setattr(work_projects, "search_path", fake_path)
     monkeypatch.setattr(git_run, "search_path", fake_path)

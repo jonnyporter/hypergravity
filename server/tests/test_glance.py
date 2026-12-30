@@ -1084,7 +1084,7 @@ async def test_agent_child_widget_key_only_updates_during_its_run(tmp_path: Path
         proc = await asyncio.create_subprocess_exec(
             sys.executable, "-m", "hypergravity_server.hyg", "widget", "set", "progress",
             "--form", "metric", "--title", "Checks", "--value", "42", "--by", "Someone", "--json",
-            env={**os.environ, **env, "HOME": str(tmp_path)}, cwd=tmp_path,
+            env={**os.environ, **env, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path), "PYTHONPATH": str(Path(__file__).parents[1])}, cwd=tmp_path,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )
         out, err = await asyncio.wait_for(proc.communicate(), 20)

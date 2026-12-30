@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sys
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,7 @@ from .clients import is_this_mac
 from .rights import allow, writable_session
 from .git_api import Session
 from .models import Work
+from .platform import desktop
 from .projects import Project
 from .tools_store import AuthKind, Scope, ToolMode, ToolsError, ToolsStore, Transport, WebProvider
 from .work_api import as_it_is_now
@@ -389,6 +391,9 @@ def register_tools_routes(app: FastAPI, require_auth: Guard, require_this_mac: G
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
         if not await asyncio.to_thread(os.path.isdir, skill.path):
             raise HTTPException(status_code=404, detail="Skill folder not found.")  # words: draft
+        if sys.platform != "darwin":
+            await asyncio.to_thread(desktop.show_in_folder, skill.path)
+            return {"status": "shown"}
         shown = await asyncio.create_subprocess_exec("/usr/bin/open", "-R", skill.path)
         await shown.wait()
         return {"status": "shown"}

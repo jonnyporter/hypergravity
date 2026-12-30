@@ -9,6 +9,7 @@ import json
 import os
 import re
 import stat
+import sys
 import threading
 import time
 import unicodedata
@@ -369,7 +370,8 @@ def test_page_escapes_script_markers_unicode_separators_and_special_filenames(
     client: TestClient, tmp_path: Path
 ) -> None:
     repo = make_repo(tmp_path / "escape")
-    tricky_name = 'weird"file<tag>.py'
+    # Windows has no names with a quote or angle brackets in them.
+    tricky_name = "weird'file&lt;tag.py" if sys.platform == "win32" else 'weird"file<tag>.py'
     tricky_lines = [
         'payload = "</script><script>alert(1)</script>"',
         'marker = "__FACTS__"',

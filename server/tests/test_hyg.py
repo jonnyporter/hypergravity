@@ -3,30 +3,31 @@
 from __future__ import annotations
 
 import argparse
-import fcntl
 import io
 import json
 import os
-import pty
 import re
 import select
 import shlex
-import shutil
 import signal
 import socket
 import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlsplit
 
 import httpx
 import pytest
+from support.programs import python_program, script_program
+from support.shell import HELPER, ConsoleTerminal, needed, path_with, with_somebody
 from test_agents import put_stand_in
 
-from hypergravity_server import tools, words as texts
+from hypergravity_server import platform, tools, words as texts
+from hypergravity_server.config import read_saved_config
 from hypergravity_server.engine import find_engine
 from hypergravity_server.hyg import words, work
 from hypergravity_server.hyg.__main__ import read
@@ -41,11 +42,16 @@ from hypergravity_server.hyg.commands import (
 )
 from hypergravity_server.hyg.mac import APP_ID, HygProblem, Mac
 from hypergravity_server.hyg.screen import Screen
+from hypergravity_server.lifecycle import lock_guard_path_for
+
+if sys.platform != "win32":
+    import pty
 
 SUPPORT = Path(__file__).parent / "support"
 ENGINE = find_engine()
 # Use the test interpreter for fake_lms.py and the same Git as the test repositories.
-TEST_PATH = f"{Path(sys.executable).parent}:{Path(shutil.which('git') or '/usr/bin/git').parent}:/usr/bin:/bin:/usr/sbin:/sbin"
+TEST_PATH = path_with(Path(sys.executable).parent)
+IS_WINDOWS = sys.platform == "win32"
 _CODES = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
@@ -86,6 +92,7 @@ class Home:
         self.port, self.model_port = free_port(), free_port()
         self.state = root / "models.json"
         self.env = {
+            **needed(root),
             "PATH": TEST_PATH,
             "SHELL": "/bin/false",
             "HOME": str(root),
@@ -97,7 +104,7 @@ class Home:
             "HYPERGRAVITY_DB": str(root / "helper.db"),
             "HYPERGRAVITY_AGENTS_IN": str(root / "programs"),
             "HYPERGRAVITY_ENGINES": str(root / "no-engines"),
-            "HYPERGRAVITY_LMS_BIN": str(SUPPORT / "fake_lms.py"),
+            "HYPERGRAVITY_LMS_BIN": str(python_program(root / "fake_lms", SUPPORT / "fake_lms.py") if IS_WINDOWS else SUPPORT / "fake_lms.py"),
             "FAKE_LMS_STATE": str(self.state),
             "HYPERGRAVITY_HOST": "127.0.0.1",
             "HYPERGRAVITY_DISABLE_WORMHOLE": "1",
@@ -119,12 +126,12 @@ class Home:
                 [sys.executable, "-c", ENDS_WITH_THE_TEST, *fake], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
             ),
             subprocess.Popen(
-                [sys.executable, "-m", "hypergravity_server.cli", "--app-owned", "--no-lms-autostart", "--port", str(self.port)],
+                [*HELPER, "--port", str(self.port)],
                 env=self.env, cwd=root, stdin=subprocess.PIPE, stdout=(root / "helper.log").open("wb"), stderr=subprocess.STDOUT,
             ),
         ]
         until(lambda: self._answers(self.port, "/health") and self._answers(self.model_port, "/v1/models"))
-        self.token = json.loads((root / "config.json").read_text())["token"]
+        self.token = read_saved_config(root / "config.json")["token"]
 
     @staticmethod
     def _answers(port: int, path: str) -> bool:
@@ -149,7 +156,7 @@ class Home:
 
     def api(self, method: str, path: str, **more: Any) -> Any:
         headers = {"Authorization": f"Bearer {self.token}"}
-        return httpx.request(method, f"http://127.0.0.1:{self.port}{path}", headers=headers, timeout=20, **more).json()
+        return httpx.request(method, f"http://127.0.0.1:{self.port}{path}", headers=headers, timeout=60, **more).json()
 
     def last(self) -> dict[str, Any]:
         return max(self.api("GET", "/api/sessions")["sessions"], key=lambda s: s["created_at"])
@@ -226,6 +233,10 @@ class Terminal:
         os.close(self._handle)  # Its end waits until what it wrote is read, or cannot be any more.
         os.waitpid(self.pid, 0)
         raise AssertionError(f"Still running:\n{self.text}")
+
+
+if IS_WINDOWS:
+    Terminal = ConsoleTerminal  # type: ignore[misc,assignment]
 
 
 @pytest.fixture(scope="module")
@@ -554,18 +565,20 @@ def test_ctrl_c_ends_the_work(home: Home) -> None:
 
 def test_watching_only_looks_on(home: Home) -> None:
     folder = home.folder("watch")
-    left = home.hyg(folder, "-d", "--mode", "auto", "[run sleep 2]")
+    # The next `hyg` has to start while it still runs, which takes longer on Windows.
+    seconds = 30 if IS_WINDOWS else 2
+    left = home.hyg(folder, "-d", "--mode", "auto", f"[run sleep {seconds}]")
     assert left.returncode == 0, left.stderr
     session = home.last()
     assert left.stdout.strip() == session["id"][:4]
     there = home.terminal(folder, "watch")
-    there.sees("sleep 2")
+    there.sees(f"sleep {seconds}")
     there.type("\x03")
     there.sees("Session keeps running")
     assert there.ends() == 0
     assert home.api("GET", f"/api/sessions/{session['id']}")["is_active"]
     again = home.terminal(folder, "watch", session["id"][:4])
-    again.sees("Ran sleep 2")
+    again.sees(f"Ran sleep {seconds}")
     again.sees("The command finished with exit code 0.")
     assert again.ends() == 0
 
@@ -631,7 +644,9 @@ def test_one_task_needs_a_yes_before_landing(home: Home) -> None:
     assert tty.ends() == 1 and not (folder / "new.txt").exists()
     landed = home.hyg(folder, "land", "--yes")
     assert landed.returncode == 0, landed.stdout + landed.stderr
-    assert (folder / "new.txt").read_bytes() == (copy / "new.txt").read_bytes()
+    # Git for Windows gives the lines of what it checks out the ends that are usual there.
+    read = Path.read_text if IS_WINDOWS else Path.read_bytes
+    assert read(folder / "new.txt") == read(copy / "new.txt")
     assert home.hyg(folder, "land").returncode == 0
     assert home.hyg(folder, "clean-up").returncode == 3 and copy.is_dir()
     assert home.hyg(folder, "clean-up", "--yes").returncode == 0 and not copy.exists()
@@ -672,11 +687,16 @@ def test_watch_all_json_leaves_the_conversation_private(home: Home) -> None:
     )
 
     def event() -> dict[str, Any]:
-        assert watcher.stdout and select.select([watcher.stdout], [], [], 15)[0]
-        line = watcher.stdout.readline()
+        assert watcher.stdout
+        if IS_WINDOWS:  # Only sockets can be waited for there.
+            line = reading.submit(watcher.stdout.readline).result(120)
+        else:
+            assert select.select([watcher.stdout], [], [], 15)[0]
+            line = watcher.stdout.readline()
         assert line, watcher.communicate(timeout=3)[1]
         return json.loads(line)
 
+    reading = ThreadPoolExecutor(1)
     try:
         start = event()
         assert start["missed"]
@@ -690,6 +710,7 @@ def test_watch_all_json_leaves_the_conversation_private(home: Home) -> None:
     finally:
         watcher.terminate()
         watcher.wait(timeout=10)
+        reading.shutdown()
 
 
 def test_only_the_selected_reference_sends_to_a_worker(home: Home) -> None:
@@ -819,6 +840,8 @@ def test_a_conversation(home: Home) -> None:
     said = home.api("GET", f"/api/sessions/{home.last()['id']}")["messages"]
     assert [m["content"] for m in said if m["role"] == "user"] == ["hello", "and again"]
     there.type("one\ntwo\nthree")
+    if IS_WINDOWS:  # Beside other work half a second is too short there, and the return would belong to the paste.
+        there.sees("three")
     there.look(0.5)
     there.type("\n")
     there.sees("You wrote: one")
@@ -968,7 +991,7 @@ def test_the_project_and_what_runs(home: Home) -> None:
     assert json.loads(home.hyg(folder, "project", "--json").stdout)["name"] == "whole"
 
     code = f"import socket, time; s = socket.create_server(('127.0.0.1', {(port := free_port())})); time.sleep(120)"
-    server = subprocess.Popen(["/usr/bin/python3", "-c", code], cwd=copy)
+    server = subprocess.Popen([sys.executable if IS_WINDOWS else "/usr/bin/python3", "-c", code], cwd=copy)
     try:
         until(lambda: f"port {port}" in home.hyg(folder, "running").stdout)
         assert home.hyg(folder, "running", "--stop", "1").returncode == 1
@@ -1433,10 +1456,10 @@ async def test_choose_worker_ready_local_model_fallback_order() -> None:
 
 # ------------------------------------------------------------------ project CLI
 
-_CAPTURE_STDOUT = """\
+_CAPTURE_STDOUT = f"""\
 import pathlib, subprocess, sys
 out = pathlib.Path(sys.argv[1])
-done = subprocess.run([sys.executable, "-m", "hypergravity_server.hyg", *sys.argv[2:]], stdout=subprocess.PIPE, text=True)
+done = subprocess.run([*{with_somebody([sys.executable, "-m", "hypergravity_server.hyg"])!r}, *sys.argv[2:]], stdout=subprocess.PIPE, text=True)
 out.write_text(done.stdout, encoding="utf-8")
 sys.exit(done.returncode)
 """
@@ -1444,14 +1467,13 @@ sys.exit(done.returncode)
 
 def _make_fake_open(folder: Path) -> tuple[Path, Path]:
     log = folder / "opened.jsonl"
-    script = folder / "fake_open"
-    script.write_text(
+    script = script_program(
+        folder / "fake_open",
         f"#!{sys.executable}\n"
         "import json, sys\n"
         f"with open({str(log)!r}, 'a', encoding='utf-8') as f:\n"
         "    f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
     )
-    script.chmod(0o755)
     return script, log
 
 
@@ -1535,10 +1557,10 @@ def test_project_open_opens_encoded_url(home: Home, tmp_path: Path) -> None:
     # A live flock still triggers the caller check and refuses to open when unreachable.
     count_before = len(log.read_text().splitlines())
     live_db = tmp_path / "live.db"
-    live_lock = live_db.with_name(live_db.name + ".lock")
+    live_lock = lock_guard_path_for(live_db)
     lock_fd = os.open(live_lock, os.O_RDWR | os.O_CREAT, 0o600)
     try:
-        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        platform.lock_file(lock_fd, exclusive=True, nonblocking=True)
         os.write(lock_fd, json.dumps({"pid": os.getpid(), "port": free_port()}).encode("utf-8"))
         live_env = {"HYPERGRAVITY_CONFIG": str(stale_config), "HYPERGRAVITY_DB": str(live_db)}
         blocked = run_open(site, "--open", extra=live_env)
@@ -1900,9 +1922,10 @@ def test_project_argument_parsing(home: Home) -> None:
     assert (parsed.where, parsed.undo, parsed.file, parsed.folder, parsed.json) == (
         ["restore", "8F2A"], True, ["a.py", "b.py"], "/tmp/a", True,
     )
-    assert work.project_url(Path("/tmp/my app/a+b&c=d#e")) == "hypergravity://project?path=%2Ftmp%2Fmy%20app%2Fa%2Bb%26c%3Dd%23e"
+    drive, shown = ("C:", "C%3A%5Ctmp%5Cmy%20app%5C") if IS_WINDOWS else ("", "%2Ftmp%2Fmy%20app%2F")
+    assert work.project_url(Path(f"{drive}/tmp/my app/a+b&c=d#e")) == f"hypergravity://project?path={shown}a%2Bb%26c%3Dd%23e"
     with pytest.raises(HygProblem):
-        work.project_url(Path("/tmp/bad\nname"))
+        work.project_url(Path(f"{drive}/tmp/bad\nname"))
 
     for bad in (
         ["project", "--file", "a.py"],

@@ -118,9 +118,9 @@ def swift() -> Calls:
                 continue
             try:
                 for line, call in swift_sites(source, builders):
-                    result[call].append(f"{file.relative_to(ROOT)}:{line}")
+                    result[call].append(f"{file.relative_to(ROOT).as_posix()}:{line}")
             except AssertionError as error:
-                raise AssertionError(f"{file.relative_to(ROOT)}: {error}") from error
+                raise AssertionError(f"{file.relative_to(ROOT).as_posix()}: {error}") from error
     return result
 
 

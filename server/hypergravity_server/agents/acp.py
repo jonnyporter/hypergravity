@@ -14,6 +14,7 @@ from ..efforts import nearest
 from ..files.rules import for_agent
 from ..models import PlanStep, SessionSummary
 from ..outcomes import record_ending
+from ..starting import as_agent_runs_it
 from ..tools import _make_unified_diff
 from ..words import UPDATE_PRIVATE, clean_error, program_failed
 from ..work_details import Guard, limit_of
@@ -1005,7 +1006,7 @@ class AcpAgent:
             )
             try:
                 allowed = await self._turn.may(
-                    id, command=command, why=reason, folder=place, always_ask=outside,
+                    id, command=command and as_agent_runs_it(command), why=reason, folder=place, always_ask=outside,
                     review="person" if native else "helper",
                 )
             except asyncio.CancelledError:

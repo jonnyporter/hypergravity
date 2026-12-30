@@ -10,7 +10,7 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-from .kinds import App, kind_of
+from .kinds import App, kind_of, program_of
 from .looks import Look, Thing
 
 # Sites that an app uses for its own windows, so allowing the app already covers them.
@@ -58,6 +58,69 @@ _OWN_SITES: dict[str, tuple[str, ...]] = {
     "com.postmanlabs.mac": ("postman.com",),
     "com.github.githubclient": ("github.com",),
 }
+# The same by the names of programs and packages on Windows and Linux.
+_OWN_SITES_ELSEWHERE: dict[str, tuple[str, ...]] = {
+    "slack": ("slack.com",),
+    "91750d7e.slack": ("slack.com",),
+    "discord": ("discord.com", "discordapp.com"),
+    "discordptb": ("discord.com", "discordapp.com"),
+    "discordcanary": ("discord.com", "discordapp.com"),
+    "teams": ("teams.microsoft.com", "teams.live.com"),
+    "ms-teams": ("teams.microsoft.com", "teams.live.com", "teams.cloud.microsoft"),
+    "msteams": ("teams.microsoft.com", "teams.live.com", "teams.cloud.microsoft"),
+    "microsoftteams": ("teams.microsoft.com", "teams.live.com", "teams.cloud.microsoft"),
+    "whatsapp": ("whatsapp.com", "whatsapp.net"),
+    "whatsapp.root": ("whatsapp.com", "whatsapp.net"),
+    "5319275a.whatsappdesktop": ("whatsapp.com", "whatsapp.net"),
+    "telegram": ("telegram.org",),
+    "telegram-desktop": ("telegram.org",),
+    "telegrammessengerllp.telegramdesktop": ("telegram.org",),
+    "signal": ("signal.org",),
+    "signal-desktop": ("signal.org",),
+    "zoom": ("zoom.us", "zoom.com"),
+    "zoomcommunications.zoom": ("zoom.us", "zoom.com"),
+    "messenger": ("messenger.com",),
+    "facebook.317180b0bb486": ("messenger.com",),
+    "wire": ("wire.com",),
+    "element": ("element.io",),
+    "element-desktop": ("element.io",),
+    "skype": ("skype.com",),
+    "microsoft.skypeapp": ("skype.com",),
+    "line": ("line.me",),
+    "naver.linewin8": ("line.me",),
+    "wechat": ("wechat.com", "weixin.qq.com"),
+    "weixin": ("wechat.com", "weixin.qq.com"),
+    "proton mail": ("proton.me", "protonmail.com"),
+    "superhuman": ("superhuman.com",),
+    "outlook": ("outlook.office.com", "outlook.live.com", "outlook.office365.com", "outlook.cloud.microsoft"),
+    "olk": ("outlook.office.com", "outlook.live.com", "outlook.office365.com", "outlook.cloud.microsoft"),
+    "microsoft.outlookforwindows": ("outlook.office.com", "outlook.live.com", "outlook.office365.com", "outlook.cloud.microsoft"),
+    "spark desktop": ("sparkmailapp.com",),
+    "zulip": ("zulipchat.com", "zulip.com"),
+    "notion": ("notion.so",),
+    "figma": ("figma.com",),
+    "linear": ("linear.app",),
+    "spotify": ("spotify.com",),
+    "spotifyab.spotifymusic": ("spotify.com",),
+    "todoist": ("todoist.com",),
+    "88449bc3.todoistto-dolisttaskmanager": ("todoist.com",),
+    "trello": ("trello.com",),
+    "45273liamforsyth.pawsfortrello": ("trello.com",),
+    "asana": ("asana.com",),
+    "miro": ("miro.com",),
+    "loom": ("loom.com",),
+    "clickup": ("clickup.com",),
+    "airtable": ("airtable.com",),
+    "monday.com": ("monday.com",),
+    "basecamp": ("basecamp.com",),
+    "basecamp 3": ("basecamp.com",),
+    "basecamp 4": ("basecamp.com",),
+    "claude": ("claude.ai",),
+    "chatgpt": ("chatgpt.com",),
+    "openai.chatgpt-desktop": ("chatgpt.com",),
+    "postman": ("postman.com",),
+    "githubdesktop": ("github.com",),
+}
 
 # The hands format http and https sites as a host with an optional port, never with a scheme.
 _HTTP = re.compile(r"^(?:\[[0-9a-f:.]+\]|[^.:/\s][^:/\s]*)(?::\d+)?$")
@@ -95,7 +158,7 @@ def _is_own(site: str, app_id: str) -> bool:
         if app_id == prefix or app_id.startswith(prefix if prefix.endswith(".") else prefix + "."):
             if any(host == domain or host.endswith("." + domain) for domain in domains):
                 return True
-    return False
+    return any(host == domain or host.endswith("." + domain) for domain in _OWN_SITES_ELSEWHERE.get(program_of(app_id), ()))
 
 
 def _is_native_sheet(window: Look, thing: Thing | None) -> bool:

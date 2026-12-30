@@ -81,7 +81,8 @@ def _run_cmd(args: list[str], timeout: float = 2.0) -> str | None:
     try:
         kwargs: dict[str, Any] = {
             "capture_output": True,
-            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
             "timeout": timeout,
             "check": False,
         }

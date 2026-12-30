@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 from typing import Any, Literal
 
+from .. import platform
 from ..stakes import Outside
 from .looks import Look
 
@@ -21,8 +22,8 @@ _KEPT_NAME = re.compile(r"(?:looks/\d+\.json|pictures/\d+-(?:before|after|asked)
 
 
 def _write(path: Path, data: bytes, *, more: bool = False) -> None:
-    """Only the person may read it."""
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    """Only the person may read it. On Windows a file takes that from its folder."""
+    platform.create_private_dir(path.parent)
     number = os.open(path, os.O_WRONLY | os.O_CREAT | (os.O_APPEND if more else os.O_TRUNC), 0o600)
     with os.fdopen(number, "wb") as file:
         file.write(data)

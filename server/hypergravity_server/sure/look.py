@@ -14,6 +14,7 @@ from fastapi import HTTPException, Request
 from .. import branches, git_run, git_work, no_project, words
 from ..computer import words as computer_words
 from ..config import get_hostname
+from ..last_change import last_change
 from ..models import NEW_SESSION_TITLE, CreateSessionRequest, UpdateSessionRequest
 from ..files.api import place_for
 from ..files.spots import Refused, find
@@ -88,7 +89,7 @@ def _version(path: Path) -> tuple[Any, ...]:
         info = path.lstat()
     except FileNotFoundError:
         return ("missing",)
-    return (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, last_change(path, info))
 
 
 def _files(path: Path) -> str:

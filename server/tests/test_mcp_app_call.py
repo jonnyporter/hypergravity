@@ -1,6 +1,7 @@
 """An app in an answer can only request its own tools, through the usual approvals."""
 
 import asyncio
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -41,7 +42,7 @@ async def test_app_call(tmp_path: Path, decision: str) -> None:
     app = _make_app(tmp_path)
     transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 50000))
     async with (
-        asyncio.timeout(15), app.router.lifespan_context(app),
+        asyncio.timeout(15 if sys.platform != "win32" else 60), app.router.lifespan_context(app),
         httpx.AsyncClient(transport=transport, base_url="http://mac", headers={"Authorization": f"Bearer {KEY}"}) as mac,
     ):
         (tmp_path / ".env").write_text(f"API_TOKEN={SECRET}\n")

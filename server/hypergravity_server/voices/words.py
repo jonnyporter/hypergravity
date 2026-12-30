@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+
 # The page for voices, instead of the button that gets them. The Mac runs an older macOS. 78 characters.
 NEEDS_MACOS = "These voices need macOS 15 or later."  # words: draft
 # The same place. This copy of the helper was built without the part that runs models. 78 characters.

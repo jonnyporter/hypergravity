@@ -14,9 +14,11 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Literal
 
+from .. import platform
 from ..git_run import ask, end, start
 from ..git_work import TOOL_FOLDERS
 from .env import is_risky
+from ..platform import at
 
 # On a Mac with a lot of other work. Otherwise a project with 50,000 files takes less than two.
 _SECONDS = 15.0
@@ -185,7 +187,10 @@ def _look(root: str, paths: Iterable[str], until: float) -> tuple[Reads, set[str
         if time.monotonic() > until:
             break
         try:
-            file = os.open(os.path.join(root, path), os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+            target = os.path.join(root, path)
+            if platform.IS_WINDOWS and platform.is_reparse_point(target):
+                continue
+            file = at.open(target, os.O_RDONLY | at.O_NONBLOCK | at.O_NOFOLLOW | platform.O_BINARY)
         except OSError:
             continue
         with open(file, "rb") as opened:

@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import os
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -11,8 +12,11 @@ from fastapi import Depends, FastAPI
 from pydantic import BaseModel, StrictBool
 
 from .localmodels import drives
+from .platform import at
+from .own_folders import personal
 from .rights import allow
 
+_NOT_READY = 21
 Name = Literal["desktop", "documents", "downloads", "drives", "accessibility", "screen",
                "network", "login", "awake", "notifications", "microphone", "speech"]
 
@@ -31,18 +35,21 @@ class Folders(Protocol):
 
 
 class MacFolders:
+    """Windows and Linux let every program of a person read their files. So there a folder only counts as closed when it
+    really turns us away, and not when it is missing or a card reader has no card."""
+
     def targets(self) -> dict[str, Path]:
-        result = {name.lower(): Path.home() / name for name in ("Desktop", "Documents", "Downloads")}
+        result = {name.lower(): personal(name) for name in ("Desktop", "Documents", "Downloads")}
         for name, identity in drives.connected(exact=True).items():
             key = hashlib.sha256(os.fsencode(name) + b"\0" + identity).hexdigest()
-            result[key] = Path("/Volumes") / name
+            result[key] = Path(drives.folder_of(name))
         return result
 
     def readable(self, path: Path) -> bool:
         def look() -> None:
-            fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            fd = at.open(path, os.O_RDONLY | at.O_DIRECTORY | at.O_NOFOLLOW)
             try:
-                with os.scandir(fd) as entries:
+                with at.scandir(fd) as entries:
                     next(entries, None)
             finally:
                 os.close(fd)
@@ -50,8 +57,10 @@ class MacFolders:
         try:
             drives.ask(path, look)
             return True
+        except PermissionError as exc:
+            return sys.platform != "darwin" and getattr(exc, "winerror", None) == _NOT_READY
         except OSError:
-            return False
+            return sys.platform != "darwin"
 
 
 def register_permissions(app: FastAPI, auth: Callable[..., Any], folders: Folders) -> None:

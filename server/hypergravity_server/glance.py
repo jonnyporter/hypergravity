@@ -19,6 +19,7 @@ from . import plan_limits
 from . import words
 from .files import text as texts
 from .files.hiding import Values, without_secrets
+from .platform import is_elsewhere
 
 if TYPE_CHECKING:
     from .agent import AgentRunner
@@ -62,7 +63,6 @@ _FORM_KEYS: dict[str, frozenset[str]] = {
 _ITEM_KEYS = frozenset({"label", "value"})
 
 # Cloud-only placeholder files would trigger downloads if opened.
-_IS_ELSEWHERE = 0x40000000
 _MOST_DIR_MARKS = 512
 
 
@@ -85,9 +85,10 @@ class _CachedValues:
 
 
 def _is_under(path: str, root: str) -> bool:
+    path, root = os.path.normcase(path), os.path.normcase(root)
     if path == root:
         return True
-    prefix = root if root.endswith("/") else root + "/"
+    prefix = root if root.endswith(os.sep) else root + os.sep
     return path.startswith(prefix)
 
 
@@ -155,7 +156,7 @@ def _load_changed_files(
             info = os.stat(full)
             if not stat.S_ISREG(info.st_mode) or info.st_size > LARGEST:
                 continue
-            if getattr(info, "st_flags", 0) & _IS_ELSEWHERE:
+            if is_elsewhere(info):
                 continue
             mark = (info.st_mtime_ns, info.st_size, info.st_ino)
         except OSError:

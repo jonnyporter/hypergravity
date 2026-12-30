@@ -29,6 +29,7 @@ from .git_run import GitProblem, ask
 from .git_work import current_branch
 from .hyg.words import given
 from .models import ApprovalRequest, SessionSummary, UserQuestion, Work
+from .platform import is_elsewhere
 from .rights import allow
 from .work import active_guard_findings, order_of
 from .work_agreed import _fresh_values, _merge_net_values, _merge_values
@@ -42,7 +43,6 @@ _MAX_READ_FILES = 40
 _MAX_FILE_BYTES = 128 * 1024
 _MAX_REPO_PATHS = 2000
 _MAX_PROOF_CHARS = 4000
-_IS_ELSEWHERE = 0x40000000
 _SAFE_ESTIMATE_SECONDS = 15
 _REVIEW_ESTIMATE_SECONDS = 25
 
@@ -241,7 +241,7 @@ def _read_text_safe(real_root: str, rel_path: str) -> str | None:
         info = os.stat(real_file)
         if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_FILE_BYTES:
             return None
-        if getattr(info, "st_flags", 0) & _IS_ELSEWHERE:
+        if is_elsewhere(info):
             return None
         with open(real_file, "rb") as handle:
             data = handle.read(_MAX_FILE_BYTES)

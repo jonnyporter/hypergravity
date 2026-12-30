@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import sys
 import unicodedata
 
 # Whoever writes these decides what a program does later, when nobody looks.
@@ -44,6 +45,16 @@ _SECRET_PAIRS = {(".config", "gh"), (".config", "gcloud"), (".config", "op"), ("
                  ("library", "group containers"), ("application support", "google"), ("application support", "firefox"),
                  ("application support", "1password"), ("application support", "bitwarden"), ("application support", "arc"),
                  ("application support", "bravesoftware"), ("application support", "com.apple.tcc")}  # fmt: skip
+if sys.platform == "win32":
+    _KIND |= {"profile.ps1": "shell", "microsoft.powershell_profile.ps1": "shell"}
+    _PAIRS |= {("programs", "startup"): "start", ("system32", "tasks"): "start"}
+    _SECRETS |= {"consolehost_history.txt"}
+    _SECRET_PAIRS |= {("microsoft", "protect"), ("microsoft", "vault"), ("microsoft", "edge"), ("google", "chrome"), ("mozilla", "firefox"),
+                      ("bravesoftware", "brave-browser"), ("microsoft", "outlook")}  # fmt: skip
+elif sys.platform != "darwin":
+    _PAIRS |= {(".config", "autostart"): "start", (".config", "systemd"): "start", ("etc", "systemd"): "start"}
+    _SECRET_PAIRS |= {(".config", "google-chrome"), (".config", "chromium"), (".config", "bravesoftware"), (".mozilla", "firefox"),
+                      ("share", "keyrings"), (".thunderbird", "profiles.ini")}  # fmt: skip
 _SECRET_NAME = re.compile(
     r"\.env(?!\.?(?:example|sample|template|dist|defaults?|test|schema)$)(?:\..+|rc)?|.*\.(?:pem|p12|pfx|p8|keystore|jks|kdbx?|ppk|"
     r"keychain|keychain-db|ovpn|asc)|(?!.*\.pub$)id_(?:rsa|dsa|ecdsa|ed25519).*|.*service[-_]?account.*\.json|.*(?<!public)\.key"
@@ -78,6 +89,8 @@ def fold(text: str) -> str:
 
 
 def _parts(path: str) -> list[str]:
+    if sys.platform == "win32":  # It also takes AGENTS.md. and AGENTS.md::$DATA for AGENTS.md.
+        path = "/".join(part.partition(":")[0].rstrip(". ") or part for part in path.replace("\\", "/").split("/"))
     return [part for part in fold(path).split("/") if part not in ("", ".")]
 
 

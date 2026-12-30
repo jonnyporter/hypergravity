@@ -185,7 +185,8 @@ class Answers(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
 
-class Server(socketserver.ThreadingUnixStreamServer):
+# Windows has no sockets in the file system for Python, so there the helper asks for a port of this computer.
+class Server(getattr(socketserver, "ThreadingUnixStreamServer", socketserver.ThreadingTCPServer)):  # type: ignore[misc]
     daemon_threads = True
 
 
@@ -207,6 +208,6 @@ if acts.get("damaged"):
 if acts.get("memory"):
     print("ggml_metal: failed to allocate buffer", file=sys.stderr)
     sys.exit(1)
-server = Server(given["--host"], Answers)
+server = Server((given["--host"], int(given["--port"])) if "--port" in given else given["--host"], Answers)
 say("ready")
 server.serve_forever()

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from . import code, texts
-from .files import NAMES, NUMBER, UNKNOWN, Arg
+from .files import NAMES, NUMBER, UNKNOWN, Arg, is_whole
 from .options import spec, split
 from .shell import Unclear
 
@@ -177,7 +177,7 @@ def check(call: Call, args: list[Arg]) -> None:
             call.write(value)
         if re.fullmatch(r"/dev/(?:null|std(?:in|out|err))|/[^/]+/i?", value) and not os.path.isdir(value):  # nothing, or a pattern such as /name/
             continue
-        if re.match(r"(?:\w+=)?(?:/|~|\.\.(?:/|$)|file:)", value) or "/../" in value:
+        if re.match(r"(?:\w+=)?(?:/|~|\.\.(?:/|$)|file:)", value) or "/../" in value or is_whole(value):
             path = files.at(re.sub(r"^\w+=|^file:(?://)?", "", value), folder)
             option = name or before
             is_code = bool(_CODE_OPTIONS.fullmatch(option)) or path.suffix in (".js", ".mjs", ".cjs", ".ts", ".py", ".rb", ".php", ".gradle", ".cmake", ".so", ".dylib", ".jar")
@@ -189,6 +189,8 @@ def check(call: Call, args: list[Arg]) -> None:
 
 
 def _is_system(path: Path) -> bool:
+    if os.name == "nt":
+        return bool(re.match(r"[a-z]:/(?:windows|program files(?: \(x86\))?)/", path.as_posix(), re.I))
     return bool(re.match(r"/(?:usr/(?:lib|include|share)|System/Library|Applications/Xcode[^/]*\.app|Library/Developer|opt/homebrew|usr/local/(?:opt|include|lib|Cellar))/", str(path)))
 
 
@@ -338,8 +340,8 @@ def _pip_install(call: Call, action: str, args: list[Arg]) -> None:
     commands = call.walk.effects.commands
     if names == ["pytest"] and call.name == "pip" and call.state.folder and len(commands) >= 2:
         program = commands[-1][0]
-        if program in (".venv/bin/pip", "./.venv/bin/pip") and not os.path.lexists(call.state.folder / ".venv"):
-            if commands[-2] in (["python3", "-m", "venv", ".venv"], ["uv", "venv"], ["uv", "venv", ".venv"]):
+        if program and re.fullmatch(r"(?:\./)?\.venv/bin/pip" if os.name != "nt" else r"(?:\./)?\.venv/(?:bin|scripts)/pip(?:\.exe)?", program, re.I if os.name == "nt" else 0) and not os.path.lexists(call.state.folder / ".venv"):
+            if commands[-2] in (["python3", "-m", "venv", ".venv"], *([["python", "-m", "venv", ".venv"]] if os.name == "nt" else []), ["uv", "venv"], ["uv", "venv", ".venv"]):
                 names = []
     if names and not given.has("--dry-run") and not all(re.fullmatch(r"(?:pip|setuptools|wheel|build)(?:[<>=~!][\w.<>=,]*)?", one) for one in names):
         call.fact("runs_unknown", " ".join(names), "package")

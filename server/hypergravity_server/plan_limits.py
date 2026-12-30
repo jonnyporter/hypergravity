@@ -15,8 +15,17 @@ from . import i18n
 @functools.lru_cache(maxsize=1)
 def _mac_uses_24_hour() -> bool:
     """Whether macOS is set to a 24-hour clock."""
+    if sys.platform == "win32":
+        import ctypes
+
+        form = ctypes.create_unicode_buffer(80)
+        short_time = 0x79
+        ctypes.windll.kernel32.GetLocaleInfoEx(None, short_time, form, len(form))
+        return "H" in re.sub(r"'[^']*'", "", form.value)
     if sys.platform != "darwin":
-        return False
+        from . import on_linux
+
+        return on_linux.uses_24_hour_clock()
     try:
         import ctypes
         from ctypes import c_char_p, c_size_t, c_void_p

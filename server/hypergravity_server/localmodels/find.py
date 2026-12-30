@@ -10,7 +10,9 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
+import sys
 import unicodedata
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator
@@ -29,6 +31,7 @@ from .families import (
     quant_of,
     shown,
 )
+from ..own_folders import is_own_home, personal
 from . import drives, thinking
 from .gguf import NotGguf, read_header
 
@@ -39,9 +42,11 @@ _SMALL_FILE = 8 * 1024 * 1024
 _NOT_LOOKED_INTO = frozenset({".git", "blobs", ".locks", "node_modules", ".cache", ".Trash"})
 _NO_PLACE_FOR_MODELS_RE = re.compile(
     r"/(?:\.Trash(?:es)?|Backups\.backupdb|\.MobileBackups|node_modules|site-packages|Trash)/|"
-    r"\.app/Contents/|^/System/|^/Library/|^/private/var/"
+    r"\.app/Contents/|^/System/|^/Library/|^/private/var/|"
+    r"/\$Recycle\.Bin/|^[A-Z]:/Windows/|/AppData/Local/Temp/"
 )
-_TCC_FOLDERS = ("Desktop", "Documents", "Downloads")
+# macOS asks the person before anybody may look into these. Windows and Linux do not.
+_TCC_FOLDERS = ("Desktop", "Documents", "Downloads") if sys.platform == "darwin" else ()
 # Files that other apps write while they download.
 _PART_RE = re.compile(r"^(?:downloading_)?(.+\.gguf)\.(?:part|partial|incomplete|download|crdownload)$", re.IGNORECASE)
 # Models that find texts are often made from chat models and keep their family and template.
@@ -147,6 +152,9 @@ def _part(value: Any) -> dict[str, Any]:
 # --- Places ---------------------------------------------------------------------------------
 
 
+_NOT_READY = 21
+
+
 def state_of(folder: Path) -> str:
     """Whether a folder can be read, and if not, why."""
 
@@ -159,8 +167,9 @@ def state_of(folder: Path) -> str:
         return THERE
     except drives.DriveSilent:
         return DRIVE_SILENT
-    except PermissionError:
-        return NO_ACCESS
+    except PermissionError as exc:
+        # A card reader without a card, for example. Its letter is still there.
+        return DRIVE_MISSING if getattr(exc, "winerror", None) == _NOT_READY else NO_ACCESS
     except (FileNotFoundError, NotADirectoryError):
         return DRIVE_MISSING if drive_of(folder) else GONE
     except OSError:
@@ -169,40 +178,91 @@ def state_of(folder: Path) -> str:
 
 def drive_of(path: Path | str) -> str:
     """The name of the drive a path belongs to, where that drive is not connected."""
+    if sys.platform != "darwin":
+        name = drives.outside(os.path.abspath(path))
+        return "" if not name or drives.is_connected(name) else name
     parts = Path(path).parts
     if len(parts) < 3 or parts[1] != "Volumes":
         return ""
     return "" if drives.is_connected(parts[2]) else parts[2]
 
 
+_WINDOWS_RUNTIME_MODELS = Path(r"C:\Developer\hypergravity-runtime\models")
+
+
 def known_places(home: Path | None = None, env: dict[str, str] | None = None) -> list[Place]:
     """Where the usual apps keep their models. Folders that were never there are not listed."""
+    using_real_home = home is None or home == Path.home()
     home = home or Path.home()
     env = dict(os.environ) if env is None else env
-    support = home / "Library/Application Support"
     chosen = read_json(home / ".lmstudio/settings.json").get("downloadsFolder")
     hub = env.get("HF_HUB_CACHE") or (
         f"{env['HF_HOME']}/hub" if env.get("HF_HOME") else home / ".cache/huggingface/hub"
     )
-    listed: list[tuple[str, str | Path]] = [
-        ("LM Studio", chosen if isinstance(chosen, str) else ""),
-        ("LM Studio", home / ".lmstudio/models"),
-        ("LM Studio", home / ".cache/lm-studio/models"),
-        ("Hugging Face", hub),
-        ("Ollama", env.get("OLLAMA_MODELS") or home / ".ollama/models"),
-        ("llama.cpp", env.get("LLAMA_CACHE") or home / "Library/Caches/llama.cpp"),
-        ("Jan", support / "Jan/data/llamacpp/models"),
-        ("GPT4All", support / "nomic.ai/GPT4All"),
-        ("Msty", support / "Msty/models"),
-    ]
+    listed: list[tuple[str, str | Path, str]] = []
+    if models_dir := env.get("HYPERGRAVITY_MODELS_DIR", "").strip():
+        for piece in models_dir.split(os.pathsep):
+            if piece.strip():
+                listed.append(("Hypergravity", piece.strip(), "own"))
+    if sys.platform == "win32":
+        if runtime_env := env.get("HYPERGRAVITY_RUNTIME", "").strip():
+            # A runtime that was named takes the place of the usual one, as it does for the engine.
+            listed.append(("Hypergravity Runtime", Path(runtime_env) / "models", "own"))
+        elif using_real_home:
+            listed.append(("Hypergravity Runtime", _WINDOWS_RUNTIME_MODELS, "own"))
+        appdata = Path(env["APPDATA"]) if env.get("APPDATA") else home / "AppData/Roaming"
+        local_appdata = Path(env["LOCALAPPDATA"]) if env.get("LOCALAPPDATA") else home / "AppData/Local"
+        listed += [
+            ("LM Studio", chosen if isinstance(chosen, str) else "", "app"),
+            ("LM Studio", home / ".lmstudio/models", "app"),
+            ("LM Studio", home / ".cache/lm-studio/models", "app"),
+            ("Hugging Face", hub, "app"),
+            ("Ollama", env.get("OLLAMA_MODELS") or home / ".ollama/models", "app"),
+            ("llama.cpp", env.get("LLAMA_CACHE") or local_appdata / "llama.cpp", "app"),
+            ("Jan", appdata / "Jan/data/llamacpp/models", "app"),
+            ("GPT4All", local_appdata / "nomic.ai/GPT4All", "app"),
+            ("Msty", appdata / "Msty/models", "app"),
+        ]
+    elif sys.platform != "darwin":
+        data = Path(env.get("XDG_DATA_HOME") or home / ".local/share")
+        config = Path(env.get("XDG_CONFIG_HOME") or home / ".config")
+        cache = Path(env.get("XDG_CACHE_HOME") or home / ".cache")
+        listed += [
+            ("LM Studio", chosen if isinstance(chosen, str) else "", "app"),
+            ("LM Studio", home / ".lmstudio/models", "app"),
+            ("LM Studio", home / ".cache/lm-studio/models", "app"),
+            ("Hugging Face", hub, "app"),
+            ("Ollama", env.get("OLLAMA_MODELS") or home / ".ollama/models", "app"),
+            ("llama.cpp", env.get("LLAMA_CACHE") or cache / "llama.cpp", "app"),
+            ("Jan", data / "Jan/data/llamacpp/models", "app"),
+            ("Jan", config / "Jan/data/llamacpp/models", "app"),
+            ("GPT4All", data / "nomic.ai/GPT4All", "app"),
+            ("Msty", config / "Msty/models", "app"),
+        ]
+        if is_own_home(home):
+            # Where the service keeps them that its installer sets up.
+            listed.append(("Ollama", "/usr/share/ollama/.ollama/models", "app"))
+    else:
+        support = home / "Library/Application Support"
+        listed += [
+            ("LM Studio", chosen if isinstance(chosen, str) else "", "app"),
+            ("LM Studio", home / ".lmstudio/models", "app"),
+            ("LM Studio", home / ".cache/lm-studio/models", "app"),
+            ("Hugging Face", hub, "app"),
+            ("Ollama", env.get("OLLAMA_MODELS") or home / ".ollama/models", "app"),
+            ("llama.cpp", env.get("LLAMA_CACHE") or home / "Library/Caches/llama.cpp", "app"),
+            ("Jan", support / "Jan/data/llamacpp/models", "app"),
+            ("GPT4All", support / "nomic.ai/GPT4All", "app"),
+            ("Msty", support / "Msty/models", "app"),
+        ]
     places: list[Place] = []
-    for name, folder in listed:
+    for name, folder, kind in listed:
         if not str(folder):
             continue
         path = Path(folder).expanduser()
         state = state_of(path)
         if state != GONE and all(path != p.folder for p in places):
-            places.append(Place(name, path, state=state))
+            places.append(Place(name, path, kind=kind, state=state))
     return places
 
 
@@ -211,6 +271,9 @@ _MAX_SYMLINK_STEPS = 40
 
 def collapse_leading_slashes(path: str) -> str:
     """POSIX normpath keeps two leading slashes; collapse them before prefix checks."""
+    if sys.platform == "win32":
+        # There they lead to another computer.
+        return path
     return "/" + path.lstrip("/") if path.startswith("//") else path
 
 
@@ -228,11 +291,66 @@ def strip_data_prefix(parts: tuple[str, ...]) -> tuple[str, ...]:
 
 def _is_volumes_parts(parts: list[str]) -> bool:
     folded = strip_data_prefix(tuple(fold_path_part(p) for p in parts))
+    if sys.platform != "darwin" and drives.outside("/" + "/".join(parts)):
+        return True
     return bool(folded) and folded[0] == "volumes"
 
 
 def _split_parts(path: str) -> list[str]:
+    if sys.platform == "win32":
+        top, parts = split_windows(path)
+        return [top, *parts]
     return [part for part in path.split("/") if part]
+
+
+def split_windows(path: str) -> tuple[str, list[str]]:
+    """The drive or the folder of another computer that a whole path of Windows starts with, and what follows."""
+    place = path.replace("/", "\\")
+    if place.startswith("\\\\?\\"):
+        place = "\\\\" + place[8:] if place[4:8].upper() == "UNC\\" else place[4:]
+    top, rest = os.path.splitdrive(place)
+    return top, [part for part in rest.split("\\") if part]
+
+
+def _walk_windows(
+    path: str, stop_at: Callable[[list[str]], bool] | None
+) -> tuple[str, bool, bool]:
+    """The same as `walk_links_no_volumes`, where a path starts with a drive."""
+    top, parts = split_windows(os.path.join(os.getcwd(), path))
+    resolved: list[str] = []
+    pending = deque(parts)
+    steps = 0
+
+    def whole(*parts: str) -> str:
+        return top + "\\" + "\\".join(parts)
+
+    if drives.outside(top):
+        return whole(*pending), True, False
+    while pending:
+        part = pending.popleft()
+        if part == ".":
+            continue
+        if part == "..":
+            if resolved:
+                resolved.pop()
+            continue
+        if stop_at is not None and stop_at([top, *resolved, part]):
+            return whole(*resolved, part, *pending), True, False
+        if not (target := drives.link_target(whole(*resolved, part))):
+            resolved.append(part)
+            continue
+        steps += 1
+        if steps > _MAX_SYMLINK_STEPS:
+            return whole(*resolved, part, *pending), True, True
+        if os.path.isabs(target):
+            resolved.clear()
+            top, target_parts = split_windows(target)
+        else:
+            target_parts = split_windows(target)[1]
+        pending.extendleft(reversed(target_parts))
+        if drives.outside(top):
+            return whole(*pending), True, False
+    return whole(*resolved), False, False
 
 
 def walk_links_no_volumes(
@@ -244,6 +362,8 @@ def walk_links_no_volumes(
 
     Returns `(resolved_path, stopped_early, hit_limit)`.
     """
+    if sys.platform == "win32":
+        return _walk_windows(path, stop_at)
     raw = collapse_leading_slashes(path)
     if not raw.startswith("/"):
         raw = collapse_leading_slashes(os.path.join(os.getcwd(), raw))
@@ -293,7 +413,7 @@ def tcc_roots_for(home: Path) -> set[tuple[str, ...]]:
     home_forms = {base, resolve_links_no_volumes(base)}
     roots: set[tuple[str, ...]] = set()
     for form in home_forms:
-        parts = strip_data_prefix(tuple(fold_path_part(p) for p in form.split("/") if p))
+        parts = strip_data_prefix(tuple(fold_path_part(p) for p in _split_parts(form)))
         for name in _TCC_FOLDERS:
             roots.add(parts + (fold_path_part(name),))
     return roots
@@ -313,6 +433,8 @@ def is_guarded_path(path: Path | str, home: Path | None = None) -> bool:
 
 def ask_spotlight(pattern: str, limit: float = 8) -> list[Path]:
     """Files by name, from the index that macOS keeps anyway."""
+    if sys.platform != "darwin":
+        return [*_ask_index(pattern, limit), *_in_downloads(pattern)]
     try:
         out = subprocess.run(
             ["/usr/bin/mdfind", "-0", f'kMDItemFSName == "{pattern}"cd'],
@@ -321,6 +443,48 @@ def ask_spotlight(pattern: str, limit: float = 8) -> list[Path]:
     except (OSError, subprocess.SubprocessError):
         return []
     return [Path(os.fsdecode(p)) for p in out.split(b"\0") if p]
+
+
+# Asks the index of Windows Search. It answers in its own words, so the paths come one on a line and in UTF-8.
+_WINDOWS_SEARCH = """
+# Without this a computer whose index is off would go through nothing for ever.
+$ErrorActionPreference = "Stop"
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+$index = New-Object -ComObject ADODB.Connection
+$index.Open("Provider=Search.CollatorDSO;Extended Properties='Application=Windows';")
+$found = $index.Execute("SELECT System.ItemPathDisplay FROM SystemIndex WHERE System.FileExtension = '.EXTENSION'")
+while (-not $found.EOF) { $found.Fields.Item(0).Value; $found.MoveNext() }
+"""
+
+
+def _ask_index(pattern: str, limit: float) -> list[Path]:
+    """What Spotlight is on the Mac: Windows Search, or the index of `locate` where a Linux has it."""
+    if sys.platform == "win32":
+        root = os.environ.get("SystemRoot", r"C:\Windows")
+        command = [
+            rf"{root}\System32\WindowsPowerShell\v1.0\powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive",
+            "-Command", _WINDOWS_SEARCH.replace("EXTENSION", pattern.removeprefix("*.")),
+        ]  # fmt: skip
+        end = b"\n"
+    elif program := shutil.which("plocate") or shutil.which("locate"):
+        command, end = [program, "-0", "-i", "--", pattern], b"\0"
+    else:
+        return []
+    try:
+        out = subprocess.run(
+            command, capture_output=True, stdin=subprocess.DEVNULL, timeout=limit, check=False,
+            **({"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}),
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    paths = [Path(os.fsdecode(line.strip(b"\r\n"))) for line in out.split(end)]
+    return [path for path in paths if path.is_absolute() and path.suffix.lower() == pattern[1:]]
+
+
+def _in_downloads(pattern: str) -> list[Path]:
+    """Where a browser puts a model. That index can be switched off, or old."""
+    found = _files_below(personal("Downloads"), 2)
+    return [file for file in found if file.suffix.lower() == pattern[1:]]
 
 
 # A person may add a folder with everything in it. Models are not that deep in, and not that many.
@@ -816,7 +980,7 @@ def find_models(
         for pattern in ("*.gguf", "*.safetensors"):
             for file in ask_spotlight(pattern):
                 # What lies in a known place was seen there, or left out there on purpose.
-                if _NO_PLACE_FOR_MODELS_RE.search(str(file)):
+                if _NO_PLACE_FOR_MODELS_RE.search(file.as_posix()):
                     continue
                 if any(file.is_relative_to(folder) for folder in read):
                     continue

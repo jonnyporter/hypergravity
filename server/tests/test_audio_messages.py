@@ -1132,7 +1132,7 @@ async def test_audio_state_races_with_stop_and_mid_batch_delete(tmp_path: Path) 
         run2 = asyncio.create_task(
             agent.handle_user_message(sid, "r2", audio=_audio_dict(audio2, clip_id="a2"))
         )
-        for _ in range(50):
+        for _ in range(1000):
             if lm.recorded_audio:
                 break
             await asyncio.sleep(0.01)

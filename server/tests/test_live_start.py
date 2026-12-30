@@ -68,7 +68,7 @@ async def test_the_program_waits_without_access_between_messages(panel: Panel, a
     await waiting.task
     assert waiting.driver and waiting.ref
     first, second = desk.notes("launch")
-    gone(first)
+    gone(desk, first)
     new_key = waiting.driver._env[_TOKEN]
     assert new_key != key and not runner.widget_session(new_key)
     assert len(desk.notes("first_look")) == 1
@@ -83,7 +83,7 @@ async def test_the_program_waits_without_access_between_messages(panel: Panel, a
     assert sid not in runner.computer.live and not runner.is_running(sid)
     assert not runner.widget_session(new_key)
     await runner.closed()
-    gone(second)
+    gone(desk, second)
 
 
 async def test_releasing_an_idle_session_closes_the_waiter_and_its_empty_folder(panel: Panel) -> None:
@@ -100,7 +100,7 @@ async def test_releasing_an_idle_session_closes_the_waiter_and_its_empty_folder(
     assert folder.is_dir()
     assert (await client.post(f"/api/sessions/{session.id}/computer/front", json={"app": None})).is_success
     await desk.until(lambda: not folder.exists())
-    gone(pid)
+    gone(desk, pid)
     assert not runner.early.pending(session.id) and len(desk.notes("first_look")) == 1
 
 

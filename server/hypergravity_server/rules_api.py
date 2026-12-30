@@ -20,7 +20,7 @@ import aiosqlite
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, StrictBool
 
-from . import words
+from . import platform, words
 from .clients import is_this_mac
 from .config import ServerConfig
 from .db import utc_now
@@ -510,7 +510,11 @@ def _save_approved_snapshot(store: RulesStore, rule_id: str, digest: str, text: 
     with suppress(OSError):
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         tmp = path.parent / f".{path.name}.{secrets.token_hex(4)}.tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        fd = os.open(
+            tmp,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | platform.O_NOFOLLOW | platform.O_BINARY,
+            0o600,
+        )
         try:
             view = memoryview(text.encode("utf-8"))
             while view:

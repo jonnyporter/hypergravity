@@ -1,0 +1,20 @@
+/* What is said to the message box: dictated words and recorded clips */
+
+.voice-control { display: inline-flex; align-items: center; }
+.voice-mode { display: grid; place-items: center; width: 18px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--hg-dim); cursor: default; }
+.voice-mode:hover:enabled, .voice-mode[aria-expanded="true"] { color: var(--hg-ink); }
+.voice-mode:disabled { opacity: 0.45; }
+
+.voice-line { display: flex; align-items: center; gap: 10px; margin-top: 8px; color: var(--hg-muted); font-size: 13px; line-height: 1.4; }
+.voice-line > span[role="status"] { min-width: 0; }
+.voice-line > time { margin-left: -6px; font-variant-numeric: tabular-nums; }
+.voice-line > button:first-of-type { margin-left: auto; }
+.voice-line > button + button { margin-left: -6px; }
+.voice-heard { display: flex; align-items: flex-end; max-height: 36px; margin: 4px 0 0; overflow: hidden; color: var(--hg-dim); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+.voice-problem { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 8px; }
+.voice-problem > :first-child { align-self: stretch; }
+
+.voice-clip { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-bottom: 12px; padding-bottom: 4px; border-bottom: 1px solid var(--hg-rule); color: var(--hg-muted); font-size: 13px; line-height: 1.4; }
+.voice-clip > span { flex: 1; min-width: 0; }
+.voice-clip > p { flex-basis: 100%; margin: 0; }
+.voice-clip.is-unheard > span, .voice-clip > p { color: var(--hg-bad); }

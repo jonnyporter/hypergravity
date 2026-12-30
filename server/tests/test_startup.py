@@ -1,10 +1,12 @@
 """The first four reads need neither optional routes nor a local model scan."""
 
 import asyncio
+import os
 import subprocess
 import sys
 import threading
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -29,9 +31,11 @@ sys.addaudithook(audit)
 import hypergravity_server.cli
 assert not events, events
 '''
+    # Without these nothing with a network starts on Windows.
+    more = {"SYSTEMROOT": os.environ["SYSTEMROOT"], "USERPROFILE": str(tmp_path)} if sys.platform == "win32" else {}
     subprocess.run(
         [sys.executable, "-I", "-B", "-c", program, str(Path(__file__).resolve().parents[1])],
-        cwd=tmp_path, check=True, env={"HOME": str(tmp_path), "TMPDIR": str(tmp_path), "PATH": "/usr/bin:/bin"},
+        cwd=tmp_path, check=True, env={"HOME": str(tmp_path), "TMPDIR": str(tmp_path), "PATH": "/usr/bin:/bin", **more},
     )
     assert not list(tmp_path.iterdir())
 
@@ -60,6 +64,13 @@ async def test_first_reads(monkeypatch: pytest.MonkeyPatch) -> None:
             assert routes.wait(10)
         verify(app)
 
+    schedule = PlaceRegistry._schedule_refresh
+
+    def patient(self: PlaceRegistry, place_id: str, work: Any, *, outer_timeout: float | None = None) -> None:
+        # The first scan is given up after 1.5 seconds, and on a slow computer the reads alone take that long.
+        schedule(self, place_id, work, outer_timeout=outer_timeout and 60)
+
+    monkeypatch.setattr(PlaceRegistry, "_schedule_refresh", patient)
     monkeypatch.setattr(PlaceRegistry, "_refresh_this_mac", refresh)
     monkeypatch.setattr(main, "verify_route_scopes", check)
     config = load_or_create_config()

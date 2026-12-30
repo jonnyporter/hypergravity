@@ -27,7 +27,9 @@ from hypergravity_server.git_run import GitProblem
 from hypergravity_server.lmstudio import LMStudioClient
 from hypergravity_server.models import ChatMessage, SessionSummary, ToolCallItem
 from hypergravity_server.projects import ProjectRepo
+from hypergravity_server.starting import remove_folder
 from hypergravity_server.work import RepoRecord, WorkRecord
+from tests.support.programs import private
 
 
 def _git(folder: Path, *args: str) -> str:
@@ -139,7 +141,7 @@ async def test_make_multi_copy_layout_setup_and_relative_paths(
     made = await git_multi.make_multi_copy(str(wrapper), "session-123456", repos, nets=nets)
     copy_root = Path(made.copy_root)
 
-    assert (copy_root.stat().st_mode & 0o777) == 0o700
+    assert private(copy_root)
     assert set(made.folders) == {"api", "app"}
     assert not (copy_root / "vendor").exists()
     assert not (copy_root / "notes").exists()
@@ -206,10 +208,10 @@ async def test_make_multi_copy_submodule_from_git_modules_and_rollback(tmp_path:
     assert super_copy == Path(made.copy_root).resolve()
     assert sub_copy == super_copy / "libs" / "core"
     pointer = (sub_copy / ".git").read_text().strip()
-    assert pointer.startswith(f"gitdir: {super_repo / '.git' / 'modules' / 'libs' / 'core' / 'worktrees'}/")
+    assert pointer.startswith(f"gitdir: {(super_repo / '.git' / 'modules' / 'libs' / 'core' / 'worktrees').as_posix()}/")
     assert _git(sub_copy, "symbolic-ref", "--short", "HEAD").startswith("hyg/")
     assert (sub_copy / ".env").read_text() == "SUB_KEY=SubSecretToken77\n"
-    assert _git(super_repo / "libs" / "core", "rev-parse", "--show-toplevel") == str((super_repo / "libs" / "core").resolve())
+    assert _git(super_repo / "libs" / "core", "rev-parse", "--show-toplevel") == (super_repo / "libs" / "core").resolve().as_posix()
 
     # Removing uses the real original submodule folder (not .git/modules/libs), so identical .env stays out of Trash.
     records = [
@@ -418,6 +420,7 @@ async def test_revert_moved_without_worktree_and_detached_submodule(tmp_path: Pa
 # ------------------------------------------------------------------ tools.py sandbox, previews, git_status/diff
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="Only macOS has sandbox-exec")
 async def test_tools_sandbox_denies_read_only_and_child_git_paths(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -941,6 +944,7 @@ async def test_remove_multi_copy_refuses_staged_and_deleted_submodule_gitlink(tm
     assert super_copy.exists() and sub_copy.exists()
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="Only for a disk of a Mac are the two spellings of é one name")
 async def test_revert_moved_detects_nfd_recreated_deleted_file(tmp_path: Path) -> None:
     repo = _make_repo(tmp_path / "nfd")
     nfc_name = "caf\u00e9.txt"
@@ -1326,9 +1330,8 @@ async def test_why_keep_and_remove_refuse_gitignored_and_tool_folder_nested_repo
     assert extra.exists()
 
     # Nested repo inside a TOOL_FOLDERS / _BUILT_FROM directory also blocks removal and _is_made_again.
-    import shutil
 
-    shutil.rmtree(api_copy / "scratch")
+    remove_folder(api_copy / "scratch")
     build_extra = _make_repo(api_copy / "build" / "extra")
     assert git_work._is_made_again(api_copy / "build") is False
     assert "another Git repository" in (await git_multi.why_keep_multi_copy(made.copy_root, records) or "")
@@ -1336,7 +1339,7 @@ async def test_why_keep_and_remove_refuse_gitignored_and_tool_folder_nested_repo
     assert build_extra.exists()
 
     # Also catches nested repo when super sits at rel_path == ".".
-    shutil.rmtree(api_copy / "build")
+    remove_folder(api_copy / "build")
     await git_multi.remove_multi_copy(made.copy_root, records, has_landed=True)
 
     super_repo = _make_repo(tmp_path / "super-dot")

@@ -6,13 +6,15 @@ import errno
 import os
 import random
 import subprocess
+import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+from support.rights import without
 from fastapi.testclient import TestClient
 from test_files import Mac, mac, own_surroundings
 
@@ -75,6 +77,19 @@ def test_git_keeps_its_own_files(mac: Mac) -> None:
     assert not (mac.repo / ".git" / "hooks" / "pre-commit").exists()
 
 
+def again(do: Callable[..., Any], *given: Any) -> None:
+    """Windows says no while somebody has a file open that is moved, and every program there tries it again."""
+    for _ in range(2000):
+        try:
+            do(*given)
+            return
+        except PermissionError:
+            if sys.platform != "win32":
+                raise
+            time.sleep(0.0005)
+    raise AssertionError("It was never free")
+
+
 def test_a_link_that_is_put_there_meanwhile_leads_nowhere(mac: Mac, outside: Path) -> None:
     """Another program swaps a folder for a link to one outside, all the time, while we read and write."""
     inside, hidden = mac.repo / "inside", mac.repo / "hidden"
@@ -85,10 +100,13 @@ def test_a_link_that_is_put_there_meanwhile_leads_nowhere(mac: Mac, outside: Pat
 
     def swap() -> None:
         while not stop.is_set():
-            os.rename(inside, hidden)
-            os.symlink(outside, inside)
-            os.unlink(inside)
-            os.rename(hidden, inside)
+            again(os.rename, inside, hidden)
+            os.symlink(outside, inside, target_is_directory=True)
+            again(os.unlink, inside)
+            again(os.rename, hidden, inside)
+            if sys.platform == "win32":
+                # Whoever holds the folder open is waited for there, and has to get a turn.
+                time.sleep(0.005)
 
     program = threading.Thread(target=swap)
     program.start()
@@ -108,17 +126,21 @@ def test_a_link_that_is_put_there_meanwhile_leads_nowhere(mac: Mac, outside: Pat
         stop.set()
         program.join()
     assert (outside / "private.txt").read_text() == "theirs\n" and os.listdir(outside) == ["private.txt"]
-    assert done > 10 and not_done > 10, (done, not_done)
+    # Windows keeps the folder where it is while we work in it, so little fails there.
+    assert done > 10 and (not_done > 10 or sys.platform == "win32"), (done, not_done)
+    assert (inside / "private.txt").read_text().startswith("mine")
 
 
 def test_strange_files_hold_nobody_up(mac: Mac) -> None:
-    os.mkfifo(mac.repo / "pipe")
+    if sys.platform != "win32":  # There pipes have no place among files.
+        os.mkfifo(mac.repo / "pipe")
     (mac.repo / "folder").mkdir()
     with (mac.repo / "huge.bin").open("wb") as huge:
         huge.truncate(3 * 1024**3)
     at = time.monotonic()
-    assert mac.open("pipe", 404)["detail"] == words.NOT_A_FILE
-    assert mac.save("pipe", "x", None, "", status=404)["detail"] == words.NOT_A_FILE
+    if sys.platform != "win32":
+        assert mac.open("pipe", 404)["detail"] == words.NOT_A_FILE
+        assert mac.save("pipe", "x", None, "", status=404)["detail"] == words.NOT_A_FILE
     assert mac.open("folder", 404)["detail"] == words.NOT_A_FILE
     huge_one = mac.open("huge.bin")
     assert (huge_one["kind"], huge_one["size"], huge_one["can_write"]) == ("large", 3 * 1024**3, False)
@@ -137,6 +159,7 @@ def test_strange_files_hold_nobody_up(mac: Mac) -> None:
     assert (mac.repo / "a.txt").is_dir()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows allows no such name")
 def test_a_name_with_a_line_break_is_one_name(mac: Mac) -> None:
     name = "one\nM  two.txt"
     (mac.repo / name).write_text("text\n")
@@ -153,6 +176,22 @@ def test_without_the_right_nothing_changes(mac: Mac) -> None:
     closed.mkdir()
     (closed / "a.txt").write_text("a\n")
     first = mac.open("closed/a.txt")
+    if sys.platform == "win32":
+        with without(closed, "(WD,AD,WEA,WA,DC,DE)"):
+            assert mac.open("closed/a.txt")["why_not"] == "read_only"
+            assert mac.save("closed/a.txt", "x", first["version"], status=403)["detail"] == words.FILE_NOT_ALLOWED
+            mac.post("new", 403, path="closed/b.txt")
+        with without(closed / "a.txt", "(RD,WD,DE)"):
+            assert mac.open("closed/a.txt", 403)["detail"] == words.FILE_NOT_ALLOWED
+        # Marked in File Explorer.
+        (closed / "a.txt").chmod(0o400)
+        try:
+            assert mac.open("closed/a.txt")["why_not"] == "read_only"
+            mac.save("closed/a.txt", "x", first["version"], status=403)
+        finally:
+            (closed / "a.txt").chmod(0o600)
+        assert (closed / "a.txt").read_text() == "a\n"
+        return
     closed.chmod(0o500)
     try:
         assert mac.open("closed/a.txt")["why_not"] == "read_only"
@@ -176,6 +215,8 @@ def test_without_the_right_nothing_changes(mac: Mac) -> None:
 
 @pytest.fixture
 def small_disk(tmp_path: Path) -> Iterator[Path]:
+    if sys.platform != "darwin":
+        pytest.skip("Only macOS makes a disk without an administrator")
     image, place = tmp_path / "small.dmg", tmp_path / "small"
     place.mkdir()
     subprocess.run(["hdiutil", "create", "-quiet", "-size", "3m", "-fs", "HFS+", "-volname", "Small", str(image)], check=True)
@@ -217,7 +258,7 @@ def test_somebody_who_writes_at_the_last_moment_is_not_written_over(mac: Mac, mo
         now = file.read_text()
         if times == 1:
             (mac.repo / "beside").write_text(now.replace("line 1\n", "line one\n"))
-            os.replace(mac.repo / "beside", file)
+            again(os.replace, mac.repo / "beside", file)
         elif times == 2:
             with file.open("a") as more:
                 more.write("last\n")
@@ -331,7 +372,7 @@ def test_two_writers_never_lose_what_was_typed(tmp_path: Path) -> None:
                     now.insert(at, line)
                     if chance.random() < 0.5:
                         (folder / "beside").write_text("\n".join(now))
-                        os.replace(folder / "beside", file)
+                        again(os.replace, folder / "beside", file)
                     else:
                         with file.open("w") as into:
                             into.write("\n".join(now))
@@ -433,7 +474,7 @@ def test_thousands_of_edits_at_the_worst_moment(tmp_path: Path, monkeypatch: pyt
         theirs.extend(put)
         if chance.random() < 0.5:
             (folder / "beside").write_text("\n".join(now))
-            os.replace(folder / "beside", file)
+            again(os.replace, folder / "beside", file)
         else:
             file.write_text("\n".join(now))
 

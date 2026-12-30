@@ -27,6 +27,7 @@ from .files.where import LARGEST, files_with_keys
 from .git_run import GIT_UNAVAILABLE, run
 from .git_work import TOOL_FOLDERS
 from .models import SessionSummary
+from .platform import is_elsewhere
 
 if TYPE_CHECKING:
     from .agent import AgentRunner
@@ -41,8 +42,6 @@ _MOST_SESSION_CACHE = 8192
 _SNIPPET_MAX = 180
 _SNIPPET_BEFORE = 60
 _INLINE_REINDEX_CAP = 100
-# A file that is only in the cloud. Reading it would load it.
-_IS_ELSEWHERE = 0x40000000
 _ALNUM_RUN = re.compile(r"[^\W_]+")
 _BACKFILL_DONE_KEY = "backfill_done"
 
@@ -65,9 +64,10 @@ def _snapshot_values(values: Values) -> Values:
 
 
 def _is_under(path: str, root: str) -> bool:
+    path, root = os.path.normcase(path), os.path.normcase(root)
     if path == root:
         return True
-    prefix = root if root.endswith("/") else root + "/"
+    prefix = root if root.endswith(os.sep) else root + os.sep
     return path.startswith(prefix)
 
 
@@ -130,7 +130,7 @@ def _load_changed_files(
             info = os.stat(full)
             if not stat.S_ISREG(info.st_mode) or info.st_size > LARGEST:
                 continue
-            if info.st_flags & _IS_ELSEWHERE:
+            if is_elsewhere(info):
                 continue
             mark = (info.st_mtime_ns, info.st_size, info.st_ino)
         except OSError:

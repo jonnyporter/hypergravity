@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import tempfile
 from collections import deque
@@ -81,7 +82,7 @@ async def fetch(item: ClonePlan) -> ClonePlan:
                  "clone", "--no-recurse-submodules", "--template=", "--", item.address, "project"],
                 temp, limit=1800,
                 env={"GIT_ALLOW_PROTOCOL": "https:ssh", "GIT_SSH_COMMAND": "ssh -o BatchMode=yes",
-                     "GIT_ASKPASS": "/usr/bin/false", "GCM_INTERACTIVE": "never"},
+                     "GIT_ASKPASS": "/usr/bin/false" if os.path.exists("/usr/bin/false") else "false", "GCM_INTERACTIVE": "never"},
             )
             if code:
                 raise HTTPException(409, words.CLONE_FAILED)

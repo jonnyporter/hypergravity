@@ -22,7 +22,8 @@ from pydantic import BaseModel, Field, field_validator
 
 from . import copy_packages, copy_setup, multi_repos, no_project, words
 from .projects import ProjectRepo, ProjectRepoChoice, SavedView
-from .agents.programs import find_program, search_path
+from .agents.programs import search_path
+from .starting import find_program
 from .db import utc_now
 from .engine import Engine, EngineGone, EngineProblem
 from .files.hiding import has_secret
@@ -493,7 +494,7 @@ class WorkProjects:
         default_branch = await ask(str(resolved), "config", "--get", "init.defaultBranch")
         await do(str(resolved), *(["init", "-q"] if default_branch else ["init", "-q", "-b", "main"]))
         root = str(resolved)
-        prefix = root.rstrip("/") + "/"
+        prefix = root.rstrip(os.sep) + os.sep
         for key in [key for key in self._seen if key == root or key.startswith(prefix)]:
             if key == root or not os.path.isdir(key) or await project_of(key) == root:
                 self._seen.pop(key, None)
@@ -529,8 +530,9 @@ class WorkProjects:
         if wanted.copy_folders is not None:
             secrets = combine_values(await load_project_values(root, path), get_global_values())
             for name in wanted.copy_folders:
+                place = os.path.join(root, *name.split("/"))
                 if (not copy_packages.allowed(name) or (secrets and secrets.out_of(name) != name)
-                        or os.path.realpath(os.path.join(root, name)) != os.path.join(root, name)
+                        or os.path.realpath(place) != place
                         or await ask(root, "check-ignore", "-q", "--", name + "/") != ""):
                     raise CheckProblem(words.NOT_OFFERED)
             values["copy_folders"] = list(dict.fromkeys(wanted.copy_folders))

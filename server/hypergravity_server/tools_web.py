@@ -20,6 +20,7 @@ from urllib.parse import parse_qs, parse_qsl, urlencode, urljoin, urlsplit, urlu
 import httpx
 
 from .config import TAILSCALE_CGNAT
+from .platform.names import here
 
 USER_AGENT = "Hypergravity/2.0"
 DUCKDUCKGO_LITE_URL = "https://lite.duckduckgo.com/lite/"
@@ -162,7 +163,7 @@ def _check_ip(ip_text: str, host: str, *, allow_loopback: bool) -> None:
         # Only explicit loopback literals and localhost may reach loopback, blocking DNS rebinding.
         if allow_loopback and _is_loopback_name(host):
             return
-        raise UnsafeURLError("Requests to this Mac aren’t allowed here.")
+        raise UnsafeURLError(here("Requests to this Mac aren’t allowed here."))
     in_cgnat = isinstance(ip, ipaddress.IPv4Address) and ip in TAILSCALE_CGNAT
     if in_cgnat or not ip.is_global or ip.is_private or ip.is_link_local or ip.is_multicast or ip.is_reserved:
         raise UnsafeURLError("Requests to private or local network addresses aren’t allowed.")
@@ -860,7 +861,7 @@ async def web_search(
                 status = response.status_code
                 if mode == "duckduckgo" and status in _BLOCKED_SEARCH_STATUSES:
                     raise WebError(
-                        "DuckDuckGo blocked or challenged this search. Switch to a custom search endpoint under This Mac, Tools."
+                        here("DuckDuckGo blocked or challenged this search. Switch to a custom search endpoint under This Mac, Tools.")
                     )
                 if status >= 400:
                     raise WebError(f"Search returned HTTP {status}.")
@@ -876,7 +877,7 @@ async def web_search(
         results = parse_duckduckgo_results(text, max_results=None)
         if not results and _DDG_CHALLENGE_RE.search(text):
             raise WebError(
-                "DuckDuckGo blocked or challenged this search. Switch to a custom search endpoint under This Mac, Tools."
+                here("DuckDuckGo blocked or challenged this search. Switch to a custom search endpoint under This Mac, Tools.")
             )
     else:
         try:

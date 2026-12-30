@@ -13,6 +13,7 @@ from typing import Any
 from urllib.parse import quote
 
 from .. import i18n, plan_limits
+from ..platform.names import here
 from . import limits, words as hyg_words
 from .commands import (
     DONE,
@@ -28,7 +29,7 @@ from .mac import HygProblem
 from .screen import Screen
 from .words import ModeChoice, count, one_line, plain, span
 
-_OLD_HELPER = "Update Hypergravity on your Mac to use this command."
+_OLD_HELPER = here("Update Hypergravity on your Mac to use this command.")
 _MAX_DAYS = 365
 _MIN_RACE_AGENTS = 2
 _MAX_RACE_AGENTS = 3

@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import WebSocket
+from support.programs import SHELL
 
 from hypergravity_server import i18n, mcp_client, terminal
 from hypergravity_server.agent import (
@@ -289,14 +290,14 @@ async def test_llama_came_up_awaits_cancelled_watching_before_look(
         nonlocal call_num
         call_num += 1
         order.append(f"look-{call_num}")
-        if call_num == 1:
-            watch_entered.set()
 
     engine.look = fake_look  # type: ignore[method-assign]
+    engine.memory_bytes = lambda: 0  # type: ignore[method-assign]
 
     orig_sleep = asyncio.sleep
 
     async def tracked_sleep(delay: float) -> None:
+        watch_entered.set()
         try:
             await orig_sleep(delay)
         except asyncio.CancelledError:
@@ -385,7 +386,7 @@ async def test_mlx_hint_suppresses_engine_error_stop_gathers_and_throttles_tool_
 async def test_localmodels_process_caches_libc_and_offloads_rmtree(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert lm_process._LIBC is not None
+    assert lm_process._LIBC is not None or sys.platform == "win32"
     cdll_calls = 0
 
     def fail_cdll(*args: Any, **kwargs: Any) -> Any:
@@ -493,7 +494,9 @@ async def test_terminal_cleans_setup_folder_on_spawn_failure_and_uses_deque(
     monkeypatch.setattr(terminal.subprocess, "Popen", MagicMock(side_effect=OSError("spawn failed")))
 
     tracker = terminal._SecretTracker([str(tmp_path)])
-    with pytest.raises(OSError, match="spawn failed"):
+    # On Windows the console starts the shell, and that finds none here.
+    wrong = pytest.raises(terminal.TerminalError) if sys.platform == "win32" else pytest.raises(OSError, match="spawn failed")
+    with wrong:
         terminal.TerminalSession(
             terminal_id="t1",
             session_id="s1",
@@ -522,7 +525,7 @@ async def test_terminal_cleans_setup_folder_on_spawn_failure_and_uses_deque(
         cols=80,
         rows=24,
         log_path=tmp_path / "t2.log",
-        shell_path="/bin/sh",
+        shell_path=SHELL,
         tracker=tracker,
         loop=asyncio.get_running_loop(),
     )
@@ -1006,8 +1009,9 @@ def test_hardware_telemetry_parses_nvidia_linux_drm_and_windows_gpus(tmp_path: P
 def test_fit_uses_discrete_gpu_vram_on_pc(monkeypatch: pytest.MonkeyPatch) -> None:
     from hypergravity_server.localmodels import fit
 
+    # On Windows the driver says itself how much there is (`test_perigee_hip.py`).
     monkeypatch.setattr(fit, "_limit", None)
-    monkeypatch.setattr(fit.sys, "platform", "win32")
+    monkeypatch.setattr(fit.sys, "platform", "linux")
     monkeypatch.setattr(fit, "get_total_memory_bytes", lambda: 64 * fit.GIB)
     monkeypatch.setattr(
         fit,

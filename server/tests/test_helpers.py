@@ -254,7 +254,7 @@ async def test_it_is_fetched_with_its_model(site: Site, desk: Desk, tmp_path: Pa
     entry = here.library.get(download.model_id)
     assert entry and "helper" not in entry.title.lower()
     helper = here.library.helper_for(entry.found)
-    assert helper and helper.path.endswith(f"/models/help/One-DFlash2-GGUF/{NAME}.gguf")
+    assert helper and Path(helper.path).as_posix().endswith(f"/models/help/One-DFlash2-GGUF/{NAME}.gguf")
     assert (await here.search("one-gguf"))["models"][0]["helper_bytes"] is None
     # Both go to the Trash together.
     with pytest.raises(Asks, match="helper model"):

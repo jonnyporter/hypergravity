@@ -16,6 +16,8 @@ import json
 import os
 import re
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +41,8 @@ OPTIONS = {
 }
 SHORTCUTS = {"cmd+s": "Save…", "cmd+c": "Copy", "cmd+v": "Paste", "cmd+z": "Undo"}
 CLIPBOARD = ("Copy", "Paste")
+# The clock of the loop goes in steps of 16 ms on Windows, and a shorter sleep is over at once there.
+MOMENT = 0.02 if sys.platform == "win32" else 0.01
 MOVES = ("up", "down", "left", "right", "tab", "shift+tab", "home", "end", "pageup", "pagedown")
 JPEG = (
     "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////"
@@ -49,21 +53,32 @@ JPEG = (
 # ---------------------------------------------------------------- for the tests
 
 
+def give_hands_time(monkeypatch: Any) -> None:
+    """The real hands are one small program. These are Python behind two launchers on Windows, and their start alone can take
+    longer than the look that goes with a message may."""
+    if sys.platform == "win32":
+        from hypergravity_server.computer import local
+
+        monkeypatch.setattr(local, "_LONGEST_LOOK", 20)
+        monkeypatch.setattr(local, "_LONGEST_LIVE_LOOK", 20)
+
+
 class Stage:
     def __init__(self, folder: Path) -> None:
         self.folder = folder
         self._plays = folder / "plays"
         self._plays.mkdir(parents=True)
         self._numbers = itertools.count(1)
-        self.program = folder / "hypergravity-hands"
-        self.program.write_text(f"#!/bin/sh\nexec '{sys.executable}' -I -S -B '{Path(__file__).resolve()}' '{folder}'\n")
-        self.program.chmod(0o755)
+        # Only the tests need it. The stand-in itself runs without any of it.
+        from support.programs import python_program
+
+        self.program = python_program(folder / "hypergravity-hands", Path(__file__).resolve(), str(folder))
 
     def play(self, on: str = "now", **what: Any) -> None:
         """What happens with the next question `on`, or at once. `serve` lists all of it."""
         path = self._plays / f"{next(self._numbers):04}.json"
         path.with_suffix(".new").write_text(json.dumps({"on": on, **what}))
-        path.with_suffix(".new").rename(path)
+        path.with_suffix(".new").replace(path)
 
     @property
     def is_played(self) -> bool:
@@ -333,7 +348,7 @@ class Theatre:
 
     def save(self) -> None:
         (self.folder / "apps.new").write_text(json.dumps({id: app.data for id, app in self.apps.items()}, ensure_ascii=False))
-        (self.folder / "apps.new").rename(self.folder / "apps.json")
+        (self.folder / "apps.new").replace(self.folder / "apps.json")
 
     def say(self, what: dict[str, Any]) -> None:
         sys.stdout.write(json.dumps(what, ensure_ascii=False) + "\n")
@@ -519,8 +534,9 @@ class Theatre:
         if self.secure:
             self.secure -= 1
             raise Trouble("secure_input", "Somebody types a password.")
-        for _ in range(int(play.get("slow", 0) / 0.01)):
-            await asyncio.sleep(0.01)
+        ends = time.monotonic() + play.get("slow", 0)
+        while time.monotonic() < ends:
+            await asyncio.sleep(MOMENT)
             if question["id"] in self.cancelled:
                 raise Trouble("stopped", "Nobody waits for this any more.")
             self.check(session)
@@ -657,7 +673,23 @@ class Theatre:
                     sys.stdout.flush()
                 if "end" in play:
                     os._exit(1)
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(MOMENT)
+
+
+async def questions() -> asyncio.StreamReader:
+    reader, loop = asyncio.StreamReader(limit=1 << 24), asyncio.get_running_loop()
+    if sys.platform != "win32":
+        await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), sys.stdin)
+        return reader
+
+    # Windows cannot wait for the pipe that a program is started with, so a thread reads it.
+    def read() -> None:
+        while line := sys.stdin.buffer.readline():
+            loop.call_soon_threadsafe(reader.feed_data, line)
+        loop.call_soon_threadsafe(reader.feed_eof)
+
+    threading.Thread(target=read, daemon=True).start()
+    return reader
 
 
 async def serve(folder: Path) -> None:
@@ -667,8 +699,7 @@ async def serve(folder: Path) -> None:
     theatre = Theatre(folder)
     theatre._add("asked.jsonl", {"do": "start"})
     theatre.save()
-    reader = asyncio.StreamReader(limit=1 << 24)
-    await asyncio.get_running_loop().connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), sys.stdin)
+    reader = await questions()
     playing = asyncio.create_task(theatre.play_on())
     work: set[asyncio.Task[None]] = set()
     while line := await reader.readline():

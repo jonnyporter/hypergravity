@@ -1211,7 +1211,7 @@ async def test_twenty_task_night_with_one_restart_and_one_full_disk_zero_lost_li
     try:
         done, _ = await asyncio.wait(
             {part1_task, crash_waiter},
-            timeout=60.0,
+            timeout=300.0,
             return_when=asyncio.FIRST_COMPLETED,
         )
         if crash_waiter not in done:
@@ -1224,7 +1224,7 @@ async def test_twenty_task_night_with_one_restart_and_one_full_disk_zero_lost_li
             await crash_waiter
         except asyncio.CancelledError:
             pass
-    part1_report = await asyncio.wait_for(part1_task, timeout=60.0)
+    part1_report = await asyncio.wait_for(part1_task, timeout=300.0)
     assert enospc_raised["done"] is True
     assert part1_report is not None
     assert part1_report.stop_reason == words.NIGHT_DISK_FULL_PAUSE

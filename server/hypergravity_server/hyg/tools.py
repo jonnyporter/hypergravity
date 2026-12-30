@@ -14,6 +14,7 @@ from typing import Any
 from urllib.parse import quote, urlsplit
 
 from .. import words as texts
+from ..platform.names import here
 from .commands import DONE, FAILED, Desk, reviews
 from .mac import HygProblem
 from .screen import Screen
@@ -27,7 +28,7 @@ Tools
   hyg tools servers      list, add, stop, remove, or retry MCP servers
   hyg tools skills       list discovered skills"""
 
-_OLD_HELPER = "Update Hypergravity on your Mac to use this command."
+_OLD_HELPER = here("Update Hypergravity on your Mac to use this command.")
 _TOOLS_USAGE = "Use hyg tools, hyg tools skills, or hyg tools servers (list, add, stop, remove, or retry)."  # words: draft
 _ADD_NEEDS_TERMINAL = "Run hyg tools servers add in a terminal."  # words: draft
 _REMOVE_NEEDS_TERMINAL = "Needs confirmation in a terminal."
@@ -35,8 +36,8 @@ _NOTHING_CHANGED = "Nothing changed."
 _NO_SERVERS = "No MCP servers added yet"  # words: draft
 _NO_SKILLS = "No skills found. Add a folder or place a SKILL.md in a project."  # words: draft
 _STDIO_WARNING = (  # words: draft
-    "This command runs on your Mac with your account. "
-    "It does not receive your Hypergravity pairing key."
+    here("This command runs on your Mac with your account. "
+    "It does not receive your Hypergravity pairing key.")
 )
 _REMOVE_NOTE = "Stops its connection and deletes saved keys. Existing sessions keep their history."  # words: draft
 _ENV_VALUE_CLI = "Don’t pass environment values on the command line. Use --env-key NAME with variable names only."  # words: draft

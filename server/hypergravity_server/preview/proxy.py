@@ -21,6 +21,7 @@ from fastapi import Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from websockets.typing import Subprotocol
 
+from ..platform.tls import trusted
 from ..config import is_local_lm_studio_url
 
 if TYPE_CHECKING:
@@ -38,6 +39,7 @@ _PORT_CACHE: weakref.WeakKeyDictionary[Any, dict[tuple[str, str, int], float]] =
 def create_proxy_client(*, timeout: float = PROXY_TIMEOUT_SECONDS) -> httpx.AsyncClient:
     """Shared keep-alive client for loopback preview proxy requests."""
     return httpx.AsyncClient(
+        verify=trusted(),
         follow_redirects=False,
         trust_env=False,
         timeout=timeout,
@@ -552,7 +554,9 @@ async def proxy_http(
         if isinstance(shared, httpx.AsyncClient) and not shared.is_closed:
             active_client = shared
     if active_client is None:
-        owned_client = httpx.AsyncClient(follow_redirects=False, trust_env=False, timeout=timeout)
+        owned_client = httpx.AsyncClient(
+            verify=trusted(), follow_redirects=False, trust_env=False, timeout=timeout
+        )
         active_client = owned_client
 
     accept_header = request.headers.get("accept", "").lower()

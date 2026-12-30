@@ -22,6 +22,7 @@ from .config import is_config_file
 from .files import disk, text as texts
 from .files.hiding import looks_like_env, looks_secret
 from .files.spots import Refused, Spot, find, parts_of, true_folder
+from .platform import at
 
 T3_CONFIG_NAME = "t3.json"
 WORKTREE_INCLUDE_NAME = ".worktreeinclude"
@@ -663,7 +664,7 @@ def _in_secret_folder(path: str) -> bool:
 
 
 def _filter_include_paths(real_root: str, paths: list[str], *, limit: int = _MAX_INCLUDE_FILES) -> list[str]:
-    prefix = real_root.rstrip("/") + "/"
+    prefix = real_root.rstrip(os.sep) + os.sep
     kept: list[str] = []
     for rel in paths:
         if len(kept) >= limit:
@@ -689,7 +690,7 @@ def _filter_include_paths(real_root: str, paths: list[str], *, limit: int = _MAX
         real_target = os.path.realpath(joined)
         if not real_target.startswith(prefix):
             continue
-        target_rel = os.path.relpath(real_target, real_root)
+        target_rel = os.path.relpath(real_target, real_root).replace(os.sep, "/")
         try:
             target_parts = parts_of(real_root, target_rel)
         except Refused:
@@ -697,7 +698,7 @@ def _filter_include_paths(real_root: str, paths: list[str], *, limit: int = _MAX
         if not target_parts:
             continue
         try:
-            fd = os.open(real_target, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+            fd = at.open(real_target, os.O_RDONLY | at.O_NONBLOCK | at.O_NOFOLLOW)
         except OSError:
             continue
         try:

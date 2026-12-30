@@ -12,6 +12,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..starting import quietly
 from .types import Line
 
 _EXTRA_ENV: ContextVar[dict[str, str] | None] = ContextVar("reading_extra_env", default=None)
@@ -40,7 +41,7 @@ def git(project: Path, *args: str, data: bytes = b"") -> bytes:
         ["git", "-c", "core.fsmonitor=false", *args],
         cwd=project,
         env=env,
-        input=data, capture_output=True, check=True, timeout=15,
+        input=data, capture_output=True, check=True, timeout=15, **quietly(),
     ).stdout
 
 

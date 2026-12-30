@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import fcntl
 import io
 import json
 import os
@@ -12,6 +11,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from hypergravity_server import platform
 from hypergravity_server.hyg import __main__, updates
 from hypergravity_server.hyg.confirm import NotConfirmed
 from hypergravity_server.hyg.screen import Keyboard, Screen
@@ -29,8 +29,8 @@ def app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     (root / "terminal").write_text(json.dumps(report))
     (root / "terminal").chmod(0o600)
     with (root / "instance").open("wb") as lock:
-        os.fchmod(lock.fileno(), 0o600)
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        platform.fchmod(lock.fileno(), 0o600)
+        platform.lock_file(lock.fileno(), exclusive=True)
         yield root
 
 

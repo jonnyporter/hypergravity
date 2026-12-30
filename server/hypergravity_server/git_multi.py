@@ -12,7 +12,6 @@ import hashlib
 import inspect
 import os
 import re
-import shutil
 import stat
 import tempfile
 import unicodedata
@@ -23,14 +22,15 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from . import copy_setup, git_merge, git_work
+from . import copy_setup, git_merge, git_work, platform
 from .files.net import Nets
 from .git_run import GitProblem, ask, do, in_words, run, start
 from .git_run import end as _end_process
 from .git_work import RestoredFile, _BRANCHES, _SNAPSHOTS, copies_folder, tip_of
 from .models import RepoKind
-from .multi_repos import _valid_branch_name, parse_gitmodules, resolve_repo_path
+from .multi_repos import _valid_branch_name, leads_away, parse_gitmodules, resolve_repo_path
 from .projects import is_git_name, normalize_rel_path
+from .starting import remove_folder
 
 _NO_HOOKS: tuple[str, ...] = ("-c", "core.hooksPath=/dev/null")
 _HEX_OID_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
@@ -185,7 +185,7 @@ def _dest_inside(copy_root: Path, rel_path: str) -> Path:
     current = real_root
     for part in normalized.split("/"):
         current = current / part
-        if current.is_symlink():
+        if leads_away(current):
             raise GitProblem(f"Copy path cannot traverse a symlink: {normalized}")
     resolved = Path(os.path.realpath(current))
     if not resolved.is_relative_to(real_root):
@@ -276,7 +276,7 @@ async def _rollback_created(created: Sequence[tuple[str, str, str, str]]) -> Non
         await ask(cwd, *prefix, "branch", "--delete", "--force", branch)
         dest_path = Path(dest)
         if dest_path.is_dir():
-            await asyncio.to_thread(shutil.rmtree, dest_path, ignore_errors=True)
+            await asyncio.to_thread(remove_folder, dest_path)
 
 
 async def make_multi_copy(
@@ -486,7 +486,7 @@ async def make_multi_copy(
     except BaseException:
         await _rollback_created(created)
         if not existed_before:
-            await asyncio.to_thread(shutil.rmtree, copy_root, ignore_errors=True)
+            await asyncio.to_thread(remove_folder, copy_root)
         raise
 
     return MultiCopy(copy_root=str(copy_root), folders=folders, setup_runs=setup_runs)
@@ -513,7 +513,7 @@ def _has_symlink_parent(root: Path, rel_path: str) -> bool:
     current = root
     for part in parts[:-1]:
         current = current / part
-        if current.is_symlink():
+        if leads_away(current):
             return True
     return False
 
@@ -669,12 +669,14 @@ def _verify_file_sync(
         return _git_blob_oid(raw_link, len(expected_oid)) == expected_oid
     if not stat.S_ISREG(st.st_mode):
         return False
-    if bool(st.st_mode & 0o100) != (expected_mode == "100755"):
+    if not platform.IS_WINDOWS and bool(st.st_mode & 0o100) != (expected_mode == "100755"):
         return False
     try:
         data = target.read_bytes()
     except OSError:
         return False
+    if platform.IS_WINDOWS and b"\r\n" in data and _git_blob_oid(data.replace(b"\r\n", b"\n"), len(expected_oid)) == expected_oid:
+        return True  # Git for Windows writes every line end like this, and keeps the short one.
     return _git_blob_oid(data, len(expected_oid)) == expected_oid
 
 
@@ -706,7 +708,7 @@ async def verify_manifest(
                 continue
         if expected_mode == "160000":
             sub_dir = place_root / entry.path
-            if _has_symlink_parent(place_root, entry.path) or sub_dir.is_symlink():
+            if _has_symlink_parent(place_root, entry.path) or leads_away(sub_dir):
                 mismatched.append(entry.path)
                 continue
             if os.path.lexists(sub_dir / ".git"):
@@ -1244,7 +1246,7 @@ def _has_stray_git_in_wrapper(copy_root: Path, known_dirs: set[Path]) -> str | N
         dirnames[:] = [
             name
             for name in sorted(dirnames)
-            if name != ".git" and not os.path.islink(os.path.join(dirpath, name))
+            if name != ".git" and not leads_away(os.path.join(dirpath, name))
         ]
     return None
 
@@ -1292,7 +1294,7 @@ def _restore_empty_submodule_dir(top_path: Path, root_path: Path) -> None:
     current = root_path
     for part in top_path.relative_to(root_path).parts:
         current = current / part
-        if current.is_symlink():
+        if leads_away(current):
             return
         current.mkdir(exist_ok=True)
 
@@ -1311,7 +1313,7 @@ async def remove_multi_copy(
     """
     raw_root = Path(copy_root)
     copies_real = Path(copies_folder().resolve())
-    if raw_root.is_symlink() or not raw_root.is_dir():
+    if leads_away(raw_root) or not raw_root.is_dir():
         return None
     root_path = raw_root.resolve()
     if root_path == copies_real or not root_path.is_relative_to(copies_real):
@@ -1321,7 +1323,7 @@ async def remove_multi_copy(
     writable = [repo for repo in ordered if _repo_kind(repo) in ("git", "submodule") and not _repo_read_only(repo)]
     for repo in writable:
         folder_raw = Path(_repo_folder(repo))
-        if folder_raw.is_symlink():
+        if leads_away(folder_raw):
             return None
         if folder_raw.exists():
             resolved = folder_raw.resolve()
@@ -1357,7 +1359,7 @@ async def remove_multi_copy(
     if move_to_trash:
         for _, _, _, _, _, made in meta:
             for place in made:
-                await asyncio.to_thread(shutil.rmtree, place, ignore_errors=True)
+                await asyncio.to_thread(remove_folder, place)
         if not await git_work.to_trash(str(root_path)):
             return None
         removed_ids: list[str] = []

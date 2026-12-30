@@ -29,18 +29,29 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-NAME = Path(sys.argv[0]).name
+NAME = Path(sys.argv[0]).name.removesuffix(".exe")
 HERE = Path(__file__).resolve().parent
 NOTES = HERE / "notes.jsonl"
 SIGNED_OUT = HERE / f"signed-out-{NAME}"
 FILE = "hello.txt"
+# On a Mac a test finds what still runs by the folder it is in.
+WHO = {"pid": os.getpid(), "seen_at": time.time()} if os.name == "nt" else {}
+
+
+def _at_the_end(path: str, flags: int) -> int:
+    """Windows looks for the end and writes there in two steps, so two programs could write over each other."""
+    import _winapi
+    import msvcrt
+
+    appends, shared, always, normal = 0x4, 0x7, 4, 0x80
+    return msvcrt.open_osfhandle(_winapi.CreateFile(path, appends, shared, 0, always, normal, 0), flags)
 
 
 def note(**what: Any) -> None:
     if (HERE / "measure").exists():
         return
-    with NOTES.open("a") as file:
-        file.write(json.dumps({"agent": NAME, **what}) + "\n")
+    with open(NOTES, "a", opener=_at_the_end if os.name == "nt" else None) as file:
+        file.write(json.dumps({"agent": NAME, **what, **WHO}) + "\n")
 
 
 def out(message: dict[str, Any]) -> None:
@@ -51,7 +62,7 @@ def out(message: dict[str, Any]) -> None:
 def lines() -> Any:
     delay = told("start-seconds") if os.environ.get("HYPERGRAVITY_WIDGET_TOKEN") else ""
     if delay:
-        note(launch=os.getpid(), folder=os.getcwd())
+        note(launch=os.getpid(), launched_at=time.time(), folder=os.getcwd())
         time.sleep(float(delay))
     for line in sys.stdin:
         message = json.loads(line)
@@ -207,6 +218,17 @@ def ask_for_key(server: dict[str, Any], name: str, why: str) -> str:
     )
     note(key_answer=text)
     return text
+
+
+def plain_path(path: str) -> str:
+    """Claude Code writes C:\\Users as /c/Users in its rules."""
+    return re.sub(r"^/([a-z])/", r"\1:/", path) if os.name == "nt" else path
+
+
+def in_shell(command: str) -> subprocess.CompletedProcess[str]:
+    if os.name == "nt":  # Its tool for commands has the one of Git there.
+        return subprocess.run([r"C:\Program Files\Git\bin\bash.exe", "-c", command], capture_output=True, text=True)
+    return subprocess.run(command, shell=True, capture_output=True, text=True)
 
 
 def word_in(text: str) -> str:
@@ -442,11 +464,11 @@ def claude() -> None:
         return print(json.dumps({"loggedIn": True, **who}))
     if sys.argv[1:3] == ["auth", "login"]:
         page = told("page", "https://claude.ai/oauth/authorize?code=true&state=" + "s" * 300)
-        note(login_in_a_terminal=all(os.isatty(number) for number in range(3)), columns=os.get_terminal_size(0).columns)
+        note(login_in_a_terminal=all(os.isatty(number) for number in range(3)), columns=os.get_terminal_size(1).columns)
         print("\x1b[2mOpening browser to sign in…\x1b[22m", flush=True)
         # Only ever the stand-in beside this one. The name alone found the real program in one test,
         # and this address that leads nowhere came up in the browser of whoever ran it.
-        opener = Path(sys.argv[0]).with_name("open")
+        opener = Path(sys.argv[0]).with_name("open.exe" if os.name == "nt" else "open")
         if opener.exists():
             subprocess.run([str(opener), page], check=False)
         print(f"If the browser didn't open, visit: \x1b[4m{page}\x1b[24m", flush=True)
@@ -504,7 +526,8 @@ def claude() -> None:
 
     for message in lines():
         if message.get("type") == "control_request":
-            assert message["request"]["hooks"]["PreToolUse"] == [{"matcher": "Bash", "hookCallbackIds": ["folder"]}]
+            shells = "Bash|PowerShell" if os.name == "nt" else "Bash"
+            assert message["request"]["hooks"]["PreToolUse"] == [{"matcher": shells, "hookCallbackIds": ["folder"]}]
             assert message["request"]["subtype"] == "initialize"
             out({"type": "control_response", "response": {"subtype": "success", "request_id": message["request_id"], "response": {}}})
             continue
@@ -523,7 +546,11 @@ def claude() -> None:
             continue
         if word == "long":
             say(f"m{count}", "", "Working on it")
-            signal.pause()
+            if hasattr(signal, "pause"):
+                signal.pause()
+            asked = next((more for more in map(json.loads, sys.stdin) if more.get("type") == "control_request"), None)
+            assert asked is None or asked["request"] == {"subtype": "interrupt"}
+            sys.exit(1)
         if (limit := NOTES.with_name("limit.txt")).exists():
             out({"type": "result", "is_error": True, "subtype": "success", "session_id": session,
                  "result": limit.read_text()})  # fmt: skip
@@ -571,7 +598,7 @@ def claude() -> None:
             # As the real one: it reads in its folder and where a rule lets it, and asks everywhere else.
             given, step = {"file_path": str(Path(os.getcwd(), path))}, f"r{count}"
             assistant(f"m{count}a", {"type": "tool_use", "id": step, "name": "Read", "input": given})
-            free = [os.getcwd(), *(r[6:-4] for r in allowed_tools if r.startswith("Read(//") and r.endswith("/**)"))]
+            free = [os.getcwd(), *(plain_path(r[6:-4]) for r in allowed_tools if r.startswith("Read(//") and r.endswith("/**)"))]
             allowed = any(Path(given["file_path"]).is_relative_to(folder) for folder in free) or (
                 ask_permission(server, "Read", given, step)["behavior"] == "allow"
             )
@@ -593,7 +620,7 @@ def claude() -> None:
             given = {"command": word.removeprefix("run ")}
             assistant(f"m{count}a", {"type": "tool_use", "id": f"c{count}", "name": "Bash", "input": given})
             if ask_permission(server, "Bash", given, f"c{count}")["behavior"] == "allow":
-                ran = subprocess.run(given["command"], shell=True, capture_output=True, text=True)
+                ran = in_shell(given["command"])
                 result(f"c{count}", ran.stdout + ran.stderr, ran.returncode != 0)
             else:
                 result(f"c{count}", "Refused", True)
@@ -651,7 +678,7 @@ def claude() -> None:
                 result(f"k{count}", ask_for_key(server, key_name, why))
             else:
                 result(f"k{count}", "Refused", True)
-        windows = {"five_hour": {"utilization": 0.25, "resetsAt": 1}}
+        windows = {"five_hour": {"utilization": 0.25, "resetsAt": 1 if os.name != "nt" else 4_102_444_800}}
         out({"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": windows}})
         say(f"m{count}b", "", told("says", f"Done with {word}."))
         out({"type": "result", "is_error": False, "session_id": session, "result": "Done."})

@@ -1,0 +1,28 @@
+/* Pages of tools, previews of HTML and drawings, and pictures inside an answer. */
+
+.talk-sandbox { display: flex; flex-direction: column; gap: 8px; min-width: 0; color: var(--hg-muted); font: 13px/1.35 var(--font-sans); user-select: none; }
+.talk-sandbox > header { display: flex; align-items: flex-start; gap: 12px; }
+.talk-sandbox > header > div { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
+.talk-text .talk-sandbox strong { overflow: hidden; color: var(--hg-ink); font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.talk-sandbox small { color: var(--hg-dim); font-size: inherit; }
+.talk-text .talk-sandbox p { color: var(--hg-muted); font: inherit; overflow-wrap: anywhere; text-box: normal; }
+.talk-sandbox > .mac-quiet { align-self: flex-start; font-size: 13px; }
+.talk-text .talk-sandbox p.is-bad { color: var(--hg-bad); }
+.talk-sandbox-frame { overflow: hidden; }
+/* A page without colors of its own is black on white, as it is in a browser. */
+.talk-sandbox-frame > iframe { display: block; width: 100%; height: 100%; border: 0; }
+.talk-sandbox-note { display: flex; align-items: center; gap: 10px; min-height: 32px; color: var(--hg-muted); font: 13px/1.35 var(--font-sans); }
+.talk-sandbox-note.is-bad { color: var(--hg-bad); }
+.talk-sandbox-ask { overflow-wrap: anywhere; }
+.talk-sandbox-explained { margin: 8px 0 0; color: var(--hg-muted); font-size: 14px; line-height: 1.35; }
+.talk-sandbox-more { display: block; color: var(--hg-dim); font: 13px/1.35 var(--font-sans); }
+
+.talk-media { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 0; }
+.talk-text > * + .talk-media { margin-top: 18px; }
+.talk-media > * { max-width: 100%; }
+.talk-media > .talk-sandbox { align-self: stretch; }
+.talk-media > figcaption { color: var(--hg-dim); font: 13px/1.35 var(--font-sans); }
+.talk-media-box { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; align-self: stretch; padding: 8px 12px; border: 1px solid var(--hg-rule); border-radius: 8px; color: var(--hg-muted); font: 13px/1.35 var(--font-sans); }
+.talk-media-box > .side-link { overflow: hidden; max-width: 100%; color: var(--hg-ink); font: 13px/1.35 var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
+.talk-media-picture { display: block; padding: 0; border: 0; border-radius: 8px; background: none; cursor: zoom-in; }
+.talk-text .talk-media-picture > img { display: block; max-width: min(640px, 100%); max-height: 420px; border-radius: 8px; outline: 1px solid var(--hg-rule); outline-offset: -1px; }

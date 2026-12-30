@@ -15,6 +15,7 @@ from typing import IO, Any, Literal
 
 from .. import words
 from ..files.spots import Refused, refused
+from ..platform import at
 
 DEFAULT_PAGE_LIMIT = 200
 MAX_PAGE_LIMIT = 500
@@ -172,7 +173,7 @@ def read_table_page(
 
 def _open_regular(path: str) -> tuple[io.BufferedReader, os.stat_result]:
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        fd = at.open(path, os.O_RDONLY | at.O_NONBLOCK | at.O_NOFOLLOW)
     except OSError as exc:
         raise refused(exc) from exc
     try:

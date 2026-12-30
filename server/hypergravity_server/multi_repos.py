@@ -16,10 +16,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import platform
 from .files.where import projects_of
 from .git_run import GitProblem, ask, run
 from .git_work import TOOL_FOLDERS, _main_branch, _plain_remote, _remote_of, current_branch
 from .models import RepoKind
+from .platform import at
 from .projects import ProjectRepo, ProjectRepoChoice, is_git_name, normalize_rel_path
 
 _DISCOVER_CONCURRENCY = 6
@@ -85,12 +87,17 @@ def resolve_repo_path(project_root: str, rel_path: str) -> tuple[str, str]:
     current = real_root
     for part in clean_parts:
         current = os.path.join(current, part)
-        if os.path.islink(current):
+        if leads_away(current):
             raise RepoPathError("Repository path cannot traverse a symlink.")
     resolved = os.path.realpath(current)
     if not _is_within(real_root, resolved):
         raise RepoPathError("Repository path escapes the project root.")
     return normalized, resolved
+
+
+def leads_away(path: str | Path) -> bool:
+    """A link, or a junction, which is what most links to folders are on Windows."""
+    return os.path.islink(path) or os.path.isjunction(path)
 
 
 def _is_dir_writable(path: str) -> bool:
@@ -103,7 +110,7 @@ def _is_dir_writable(path: str) -> bool:
     # Treat 0555/0444 as read-only even when running as root.
     if (info.st_mode & 0o222) == 0:
         return False
-    return os.access(path, os.W_OK | os.X_OK)
+    return at.may_write(path) if platform.IS_WINDOWS else os.access(path, os.W_OK | os.X_OK)
 
 
 def _read_regular_text(path: str) -> str | None:
@@ -114,7 +121,7 @@ def _read_regular_text(path: str) -> str | None:
     if not stat.S_ISREG(info.st_mode):
         return None
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = at.open(path, os.O_RDONLY | at.O_NOFOLLOW | at.O_NONBLOCK)
     except OSError:
         return None
     try:
@@ -222,7 +229,7 @@ def _inspect_dot_git(repo_abs: str, real_root: str, *, is_child: bool) -> tuple[
         info = os.lstat(dot_git)
     except OSError:
         return None, True, True
-    if stat.S_ISLNK(info.st_mode):
+    if stat.S_ISLNK(info.st_mode) or os.path.isjunction(dot_git):
         target = os.path.realpath(dot_git)
         if not os.path.isdir(target):
             return None, True, True
@@ -349,7 +356,7 @@ def _walk_git_markers(real_root: str) -> list[str]:
             if name not in TOOL_FOLDERS
             and not is_git_name(name)
             and not name.startswith(".")
-            and not os.path.islink(os.path.join(folder, name))
+            and not leads_away(os.path.join(folder, name))
         )
     return markers
 

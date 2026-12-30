@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import stat
+import sys
 import time
 import unicodedata
 import uuid
@@ -165,7 +166,7 @@ class Given:
                 raise Refused(409, "")
             shown = about["name"]
             if about["hides"]:
-                part.write_text(_masked(about, part.read_bytes()), encoding="utf-8")
+                part.write_text(_masked(about, part.read_bytes()), encoding="utf-8", newline="\n")
                 stem, end = os.path.splitext(shown)
                 shown = f"{stem} (secrets hidden){'.txt' if looks_secret(about['called']) else end}"
             if session.without_project:
@@ -206,6 +207,12 @@ class Given:
         here, there = self.folder(session_id), self.folder(other)
         if not await asyncio.to_thread(os.path.isdir, here):
             return
+        if sys.platform != "darwin":
+            try:
+                await asyncio.to_thread(shutil.copytree, here, there, symlinks=True)
+            except OSError:
+                return
+            return await self._db.given_moved(session_id, other)
         copied = await asyncio.create_subprocess_exec("/bin/cp", "-Rc", here, there, stderr=asyncio.subprocess.DEVNULL)
         if await copied.wait() == 0:
             await self._db.given_moved(session_id, other)

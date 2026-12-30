@@ -29,15 +29,16 @@ from urllib.parse import quote
 
 from websockets.exceptions import ConnectionClosed
 
-from .. import words
+from .. import platform, words
 from ..config import get_db_path
-from ..lifecycle import lock_path_for
+from ..lifecycle import lock_guard_path_for, lock_path_for
 from . import words as hyg_words
 from .commands import DONE, FAILED, Desk, reviews, follow, place_of
 from .follow import proof_of
 from .mac import HygProblem, Mac, open_app
 from .screen import Screen
 from .words import count, one_line, plain, short_path, span, when
+from ..platform import at
 
 _FEW = 5
 _MOST_LINES = 12
@@ -311,7 +312,7 @@ async def report(desk: Desk) -> int:
         if not await desk.confirm(question):
             return FAILED
         try:
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            fd = at.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as out:
                 out.write(text + "\n")
         except OSError as exc:
@@ -345,7 +346,7 @@ def print_theme(args: argparse.Namespace, screen: Screen) -> int:
             return DONE
         if not args.file:
             raise ValueError
-        fd = os.open(Path(args.file).expanduser(), os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        fd = at.open(Path(args.file).expanduser(), os.O_RDONLY | at.O_NONBLOCK | at.O_NOFOLLOW)
         with os.fdopen(fd, "rb") as source:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise ValueError
@@ -719,17 +720,17 @@ def check_project_args(args: argparse.Namespace) -> None:
 
 async def check_before_open() -> None:
     """Checks caller permission only when a helper actually holds the database lock."""
-    lock_path = lock_path_for(get_db_path())
+    lock_path = lock_guard_path_for(get_db_path())
     try:
-        fd = os.open(lock_path, os.O_RDONLY | os.O_CLOEXEC)
+        fd = at.open(lock_path, os.O_RDONLY | platform.O_CLOEXEC | platform.O_BINARY)
     except FileNotFoundError:
         return
     except OSError:
         await Mac.check_before_edit()
         return
     try:
-        # Stale lock files left after a crash carry a pid without holding flock.
-        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        # Stale lock files left after a crash carry a pid without holding flock/LockFileEx.
+        platform.lock_file(fd, exclusive=False, nonblocking=True)
     except OSError as exc:
         if exc.errno in (errno.EWOULDBLOCK, errno.EAGAIN):
             async with await Mac.reach(start=False) as mac:
@@ -737,6 +738,8 @@ async def check_before_open() -> None:
             return
         await Mac.check_before_edit()
     finally:
+        with contextlib.suppress(OSError):
+            platform.unlock_file(fd)
         os.close(fd)
 
 
@@ -749,9 +752,9 @@ def _git_roots(folder: Path) -> tuple[Path | None, Path | None]:
                 "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--show-toplevel",
             ],
             env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"},
-            capture_output=True, text=True, timeout=10, check=False,
+            capture_output=True, text=True, encoding="utf-8", timeout=10, check=False,
         )
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, UnicodeError, subprocess.SubprocessError):
         return None, None
     if done.returncode != 0:
         return None, None
@@ -829,7 +832,7 @@ def _subcommand_folder(args: argparse.Namespace) -> Path:
 
 def project_url(folder: Path) -> str:
     raw = str(folder)
-    if not raw.startswith("/") or any(unicodedata.category(ch) == "Cc" for ch in raw):
+    if not folder.is_absolute() or any(unicodedata.category(ch) == "Cc" for ch in raw):
         raise HygProblem(hyg_words.PROJECT_BAD_FOLDER_PATH)
     # Encode '+' and every reserved character so URLComponents decodes the exact path.
     return f"hypergravity://project?path={quote(raw, safe='')}"

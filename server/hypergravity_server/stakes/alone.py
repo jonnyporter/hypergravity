@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import configparser
+import os
 import re
 import shlex
 from collections.abc import Collection
 from pathlib import Path
 
+from ..platform.names import here
 from .facts import Effects, Step
 from .files import UNKNOWN, Arg, Files, Index
+from .programs import ELSEWHERE
 from .serious import _read
 from .shell import Pipe, Simple, Unclear, parse
 from .texts import sql_of
@@ -20,12 +23,13 @@ _PUSH = "Forces a push, deletes a remote branch or pushes to the main branch."  
 _SHARED = "Changes a shared service or publishes work."  # words: draft
 _RUN = "Runs code downloaded by this command."  # words: draft
 _STOP = "Stops a program this command did not start."  # words: draft
-_MAC = "Changes this Mac or an app’s settings."  # words: draft
+_MAC = here("Changes this Mac or an app’s settings.")  # words: draft
 _SEND = "Sends a file, variable or key after reading outside text."  # words: draft
 
 _SHELLS = {"bash", "sh", "dash", "zsh"}
 _RUNNERS = _SHELLS | {"python", "python3", "node", "ruby", "perl", "source", ".", "eval"}
 _SYSTEM = set("defaults launchctl scutil pmset csrutil spctl networksetup softwareupdate diskutil tmutil crontab hdiutil sysctl profiles xcode-select".split())
+_SYSTEM |= set(ELSEWHERE) - set("powershell pwsh cmd clip taskkill winget choco scoop flatpak snap apt apt-get dnf yum pacman zypper apk".split())
 _CLOUD = set("aws az gcloud kubectl helm terraform tofu pulumi doctl firebase fly flyctl railway supabase".split())
 _CHANGE = re.compile(r"^(apply|destroy|create|delete|update|replace|edit|patch|scale|set|put|remove|rm|terminate|start|stop|restart|run|install|upgrade|uninstall|rollback|expose|deploy|import|attach|detach|add|grant|revoke|enable|disable)(-|$)")
 
@@ -184,6 +188,8 @@ class _Review(Walk):
     def call(self, words: list[Arg], state: State, given: Arg, where: str, env: Vars | None = None) -> Arg:
         self.step()
         name = Path(words[0]).name
+        if os.name == "nt":
+            name = re.sub(r"\.(?:exe|cmd)$", "", name, flags=re.I)
         args = [str(a) for a in words[1:]]
         if name == "git":
             self._git(args, state.folder or self.files.project)

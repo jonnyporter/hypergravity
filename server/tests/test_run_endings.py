@@ -348,6 +348,7 @@ def test_the_measurement_puts_the_figures_together(monkeypatch: pytest.MonkeyPat
         "/usr/bin/top": "PID    MEM   CMPRS\n101    18G   17G",
         "/usr/bin/vm_stat": _vm_stat(1_304_932),
     }
+    monkeypatch.setattr(model_memory.sys, "platform", "darwin")
     monkeypatch.setattr(model_memory, "_run_short_cmd", lambda args, timeout=1.5: answers[args[0]])
     assert model_memory.measure() == (18 * 1024**3, 0)
 
@@ -361,6 +362,9 @@ def test_memory_is_short_only_when_macos_says_so(monkeypatch: pytest.MonkeyPatch
                 return "total = 11264.00M  used = 10240.00M  free = 1024.00M  (encrypted)"
             return None
 
+        monkeypatch.setattr(config.platform, "IS_WINDOWS", False)
+        monkeypatch.setattr(config.sys, "platform", "darwin")
+        monkeypatch.setattr(config.shutil, "which", lambda name: name)
         monkeypatch.setattr(config, "_run_short_cmd", answer)
         return config.get_memory_telemetry()["swap_used_gb"]
 

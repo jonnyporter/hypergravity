@@ -104,6 +104,7 @@ from .models import (
     within_limits,
 )
 from .projects import AllowedTool, Project
+from .starting import of_powershell
 from .preview.store import normalize_pins, scrub_pins
 from .tools import (
     ALL_TOOLS,
@@ -312,7 +313,7 @@ def _visible_skills_for_project(
             return (scope_rank, base + 1 + agent_sources[item.source], item.path)
         extra_base = base + 1 + len(agent_sources)
         for idx, extra_root in enumerate(real_extras):
-            if item.path == extra_root or item.path.startswith(extra_root.rstrip("/") + "/"):
+            if item.path == extra_root or item.path.startswith(extra_root.rstrip("/\\" if os.name == "nt" else "/") + os.sep):
                 return (scope_rank, extra_base + idx, item.path)
         return (scope_rank, extra_base + len(real_extras), item.path)
 
@@ -2881,6 +2882,13 @@ class AgentRunner:
         from .stakes.policy import judge
 
         own = self._rt(session.id).own_temp.copy()
+        if (typed := of_powershell(command)) and not re.search(r"\s-r(?:ec|ecurse)?\b", typed, re.IGNORECASE):
+            from .stakes.powershell import translated
+            from .stakes.shell import Unclear
+
+            # Looking at a file with PowerShell is as calm as with sh.
+            with contextlib.suppress(Unclear):
+                command = translated(typed)
 
         def look() -> bool:
             project, place = Path(os.path.realpath(session.workspace_path)), Path(os.path.realpath(folder))

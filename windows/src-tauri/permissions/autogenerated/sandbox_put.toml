@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-sandbox-put"
+description = "Enables the sandbox_put command without any pre-configured scope."
+commands.allow = ["sandbox_put"]
+
+[[permission]]
+identifier = "deny-sandbox-put"
+description = "Denies the sandbox_put command without any pre-configured scope."
+commands.deny = ["sandbox_put"]

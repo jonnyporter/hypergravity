@@ -201,6 +201,8 @@ class Live:
     # So many looks in a row had no time to look for every line.
     too_short: int = 0
     later: asyncio.Task[None] | None = None
+    # A look that waits for its turn. It will see all that happens until then, so one is enough.
+    next_look: asyncio.Task[None] | None = None
     # It goes on by itself after a limit. If that is still used up, it waits once more.
     waits_again: bool = False
     # Agents tried during the current user turn, auto switches used (max 2), and per-agent limit resets.
@@ -533,7 +535,8 @@ class WorkKeeper:
                 "last_run": run,
                 "work": work,
                 "title": session.display_title(),
-                "project_path": self.project_of(session),
+                # `work_for` just found it. Windows opens a folder to tell its true path, and a list has many sessions.
+                "project_path": live.project or self.project_of(session),
                 "branch": branch,
                 "move": self.move_for(session.id),
             }
@@ -995,7 +998,7 @@ class WorkKeeper:
     async def refresh_project(self, root: str) -> None:
         """Reassigns sessions owned by `root` after Git starts there, rebases open paths, and refreshes watches."""
         canonical = os.path.realpath(root)
-        prefix = canonical.rstrip("/") + "/"
+        prefix = canonical.rstrip(os.sep) + os.sep
         changed = False
         for id, record in list(self._records.items()):
             folder = os.path.realpath(record.folder) if record.folder else ""
@@ -3110,7 +3113,8 @@ class WorkKeeper:
             live.is_looking = False
             return
         live.is_looking = live.is_looking or record.facts is None
-        self.in_background(self._look_now(session_id))
+        if live.next_look is None or live.next_look.done():
+            live.next_look = self.in_background(self._look_now(session_id))
 
     async def repo_facts(self, repo: RepoRecord) -> Facts:
         async with self.turn(repo.path):
@@ -3154,7 +3158,7 @@ class WorkKeeper:
                 repo.facts = None
 
         live = self.live(sid)
-        live.is_stale = False
+        live.is_stale, live.next_look = False, None
         await asyncio.gather(*(refresh(repo) for repo in writable(record)))
         live.is_looking = False
         live.looked_at = time.monotonic()
@@ -3211,7 +3215,7 @@ class WorkKeeper:
             if session_id in self._paused:
                 return None
             began, seen = time.monotonic(), set(live.unseen)
-            live.is_stale = False
+            live.is_stale, live.next_look = False, None
             asked: dict[str, Any] = {"path": record.folder, "target": record.target, "from": record.start}
             if not record.is_copy:
                 asked["files"] = list(record.touched)
@@ -3427,6 +3431,8 @@ class WorkKeeper:
                     self._watch()
                     if record.project:
                         self.clashes.compare_later(record.project)
+                elif record.project:
+                    self.clashes.catch_up(record.project)
                 if merged_now and record.project:
                     merged_project = record.project
                     merged_branch = facts.branch
@@ -3840,9 +3846,10 @@ def _needs_a_person(facts: Facts | None) -> bool:
 def _below(root: str, folder: str, path: str) -> str | None:
     """A path as seen from the root of the repository, or `None` if it lies elsewhere."""
     whole = os.path.realpath(os.path.join(folder, os.path.expanduser(path)))
-    if not whole.startswith(root.rstrip("/") + "/"):
+    prefix = root.rstrip(os.sep) + os.sep
+    if not os.path.normcase(whole).startswith(os.path.normcase(prefix)):
         return None
-    return unicodedata.normalize("NFC", whole[len(root.rstrip("/")) + 1 :])
+    return unicodedata.normalize("NFC", whole[len(prefix) :].replace(os.sep, "/"))
 
 
 async def _is_in_worktree(folder: str, worktree_root: str) -> bool:

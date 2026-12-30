@@ -26,7 +26,7 @@ from . import git_run, git_work, words
 from .db import utc_now
 from .git_run import GitProblem
 from .models import Asked, LastRun, SessionSummary, Work
-from .night_power import PowerProbe, PowerStatus
+from .night_power import KeepAwakeGuard, PowerProbe, PowerStatus
 from .night_report import NightReport, build_morning_report
 from .night_store import (
     PENDING_KINDS,
@@ -202,8 +202,12 @@ class NightRunner:
         self._pause_reason: str | None = None
         self._paused_for_disk = False
         self._last_power: PowerStatus | None = None
+        self._sleep_guard = KeepAwakeGuard()
 
         self.keeper.night = self
+
+    def _sync_keep_awake(self) -> None:
+        self._sleep_guard.set_enabled(self.keep_awake)
 
     @property
     def is_running(self) -> bool:
@@ -279,6 +283,7 @@ class NightRunner:
             for_local=for_local,
         )
         self._last_power = status
+        self._sync_keep_awake()
         if await self.store.get_disk_paused():
             reason = status.reason if status.disk_low_path else words.NIGHT_DISK_FULL_PAUSE
             self._paused_for_disk = True
@@ -1510,10 +1515,12 @@ class NightRunner:
         finally:
             self._current_shift_id = None
             self._shift_task = None
+            self._sync_keep_awake()
 
     async def pause(self, reason: str | None = None) -> None:
         self._pause_requested = True
         self._pause_reason = reason or words.NIGHT_NOT_STARTED
+        self._sync_keep_awake()
         for entry in list(self._active_sessions.values()):
             entry.event.set()
         if self._current_shift_id:
@@ -1527,6 +1534,7 @@ class NightRunner:
     async def stop(self, reason: str | None = None) -> None:
         self._stop_requested = True
         self._pause_reason = reason or words.NIGHT_STOPPED_BY_USER
+        self._sync_keep_awake()
         for entry in list(self._active_sessions.values()):
             entry.event.set()
         if self._current_shift_id:
@@ -1538,6 +1546,7 @@ class NightRunner:
                 )
 
     async def close(self) -> None:
+        self._sleep_guard.close()
         tasks = list(self._background_monitors)
         for task in tasks:
             task.cancel()

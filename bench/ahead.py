@@ -37,6 +37,7 @@ from hypergravity_server.config import new_key  # noqa: E402
 from hypergravity_server import project_text  # noqa: E402
 from hypergravity_server.localmodels.find import THERE, known_places, read_json  # noqa: E402
 from hypergravity_server.localmodels.service import installed  # noqa: E402
+from hypergravity_server.starting import remove_folder  # noqa: E402
 
 WAYS = ("today", "known")
 DEFAULT_MOST = 80_000
@@ -126,7 +127,7 @@ def make_project(package_dir: Path, project_dir: Path, tasks: Sequence[Task] = T
     if not package_dir.is_dir():
         raise FileNotFoundError(f"package folder not found: {package_dir}")
     if project_dir.exists():
-        shutil.rmtree(project_dir)
+        remove_folder(project_dir)
     project_dir.mkdir(parents=True)
     pkg_name = package_dir.name
     shutil.copytree(package_dir, project_dir / pkg_name, ignore=_COPY_IGNORE)
@@ -145,8 +146,10 @@ def make_project(package_dir: Path, project_dir: Path, tasks: Sequence[Task] = T
 def prepare_work(project_dir: Path, work_dir: Path, task: Task | None = None) -> Path:
     """Creates a fresh copy of `project_dir` at `work_dir` and places the task check if needed."""
     if work_dir.exists():
-        shutil.rmtree(work_dir)
-    shutil.copytree(project_dir, work_dir, ignore=_COPY_IGNORE, ignore_dangling_symlinks=True)
+        remove_folder(work_dir)
+    # Windows keeps the empty folder for as long as the helper watches it.
+    is_empty = work_dir.is_dir() and not any(work_dir.iterdir())
+    shutil.copytree(project_dir, work_dir, ignore=_COPY_IGNORE, ignore_dangling_symlinks=True, dirs_exist_ok=is_empty)
     if task is not None and task.kind == "fault":
         (work_dir / f"check_{task.name}.py").write_text(task.check, encoding="utf-8")
     return work_dir
@@ -157,7 +160,7 @@ def run_check(
 ) -> tuple[bool, str]:
     """Runs `task.check` outside the session on a copy with the check file written anew."""
     if verify_dir.exists():
-        shutil.rmtree(verify_dir)
+        remove_folder(verify_dir)
     shutil.copytree(work_dir, verify_dir, ignore=_COPY_IGNORE, ignore_dangling_symlinks=True)
     try:
         check_file = verify_dir / f"check_{task.name}.py"
@@ -182,7 +185,7 @@ def run_check(
         output = (proc.stdout + proc.stderr).strip()
         return proc.returncode == 0, output
     finally:
-        shutil.rmtree(verify_dir, ignore_errors=True)
+        remove_folder(verify_dir)
 
 
 def write_python_shim(bin_dir: Path, home_dir: Path, python: str) -> Path:
@@ -199,6 +202,13 @@ def write_python_shim(bin_dir: Path, home_dir: Path, python: str) -> Path:
         encoding="utf-8",
     )
     shim.chmod(0o755)
+    if sys.platform == "win32":
+        # PowerShell takes this one for `python3`, and the one above only counts in a shell of Git.
+        (bin_dir / "python3.cmd").write_text(
+            "@echo off\nset PYTHONPATH=\nset PYTHONSAFEPATH=\nset PYTHONDONTWRITEBYTECODE=1\n"
+            f'"{python}" %*\n',
+            encoding="utf-8",
+        )
     # `tools.run_command` invokes `/bin/zsh -lc`, where `/etc/zprofile` runs `path_helper`
     # and moves `/usr/bin` ahead of inherited PATH; `.zprofile` runs right after it.
     export_line = f'export PATH={shlex.quote(str(bin_dir))}:"$PATH"\n'

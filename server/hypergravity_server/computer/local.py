@@ -25,6 +25,8 @@ if TYPE_CHECKING:
 # After so many steps that did not work, one spoken wish ends with a question.
 _MOST_MISSED = 4
 _RELOOK_AFTER = 0.35
+# A message waits no longer for the look that goes with it.
+_LONGEST_LOOK, _LONGEST_LIVE_LOOK = 0.7, 2.5
 
 
 def _needs_window(text: str) -> bool:
@@ -82,7 +84,7 @@ class FirstLook:
         front, name, hovered_name = "", "", ""
         try:
             loop = asyncio.get_running_loop()
-            async with asyncio.timeout(2.5 if live else 0.7) as limit:
+            async with asyncio.timeout(_LONGEST_LIVE_LOOK if live else _LONGEST_LOOK) as limit:
                 async def wait(asked: float) -> bool:
                     if self._ready.is_set():
                         # The app can have changed while the first answer was on its way.

@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import tempfile
 import time
 from pathlib import Path
@@ -31,6 +30,7 @@ from hypergravity_server.hyg.mac import HygProblem
 from hypergravity_server.lifecycle import CommandRegistry
 from hypergravity_server.main import create_app
 from hypergravity_server.models import ModelInfo, SessionSummary
+from hypergravity_server.platform import is_process_alive
 from hypergravity_server.work_texts import _pick_agent
 
 # All models from the contract table and their real levels.
@@ -283,9 +283,7 @@ def test_claude_hang_times_out_kills_children_and_cleans_folder(
     assert pid_file.exists()
     child_pid = int(pid_file.read_text().strip())
     for _ in range(50):
-        try:
-            os.kill(child_pid, 0)
-        except ProcessLookupError:
+        if not is_process_alive(child_pid):
             break
         time.sleep(0.02)
     else:
@@ -332,7 +330,7 @@ async def test_claude_probe_cancellation_kills_group_and_updates_registry(
 
     monkeypatch.setattr(checks, "_end_claude_probe", tracked_end)
 
-    env = {"PATH": f"{programs}:/usr/bin:/bin", "HOME": str(tmp_path)}
+    env = {"PATH": f"{programs}:/usr/bin:/bin", "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
     task = asyncio.create_task(checks._claude_models(str(programs / "claude"), env))
     await asyncio.wait_for(in_shutdown.wait(), 5.0)
     await asyncio.sleep(0.05)
@@ -348,13 +346,10 @@ async def test_claude_probe_cancellation_kills_group_and_updates_registry(
 
     assert not registry_file.exists()
     assert list(scratch.iterdir()) == []
-    with pytest.raises(ProcessLookupError):
-        os.kill(pid, 0)
+    assert not is_process_alive(pid)
     child_pid = int((programs / "hang-after-child.pid").read_text().strip())
     for _ in range(50):
-        try:
-            os.kill(child_pid, 0)
-        except ProcessLookupError:
+        if not is_process_alive(child_pid):
             break
         await asyncio.sleep(0.02)
     else:

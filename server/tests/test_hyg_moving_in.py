@@ -5,7 +5,6 @@ from __future__ import annotations
 import io
 import json
 import os
-import shutil
 import socket
 import subprocess
 import sys
@@ -19,6 +18,7 @@ from typing import Any
 
 import httpx
 import pytest
+from support.shell import HELPER, needed, path_with
 
 from hypergravity_server import words as texts
 from hypergravity_server.hyg import imports as hyg_imports
@@ -30,7 +30,7 @@ from hypergravity_server.hyg.mac import HygProblem
 from hypergravity_server.hyg.screen import Screen
 
 SERVER_DIR = Path(__file__).resolve().parents[1]
-TEST_PATH = f"{Path(shutil.which('git') or '/usr/bin/git').parent}:/usr/bin:/bin:/usr/sbin:/sbin"
+TEST_PATH = path_with()
 SECRET_VALUE = "tok_unique_value_5544332211_abc"
 
 
@@ -47,7 +47,7 @@ def _write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
 
 def _make_claude_session(home: Path, project: Path, *, title: str, text: str) -> tuple[str, Path]:
     sid = str(uuid.uuid4())
-    encoded = str(project).replace("/", "-")
+    encoded = str(project).replace("/", "-").replace("\\", "-").replace(":", "-")
     path = home / ".claude" / "projects" / encoded / f"{sid}.jsonl"
     _write_jsonl(
         path,
@@ -134,6 +134,7 @@ class MovingInHome:
         pythonpath = os.environ.get("PYTHONPATH")
         paths = [str(SERVER_DIR), *(pythonpath.split(os.pathsep) if pythonpath else [])]
         self.env = {
+            **needed(root),
             "PATH": TEST_PATH,
             "SHELL": "/bin/false",
             "HOME": str(root),
@@ -153,7 +154,7 @@ class MovingInHome:
         helper_log = root / "helper.log"
         with helper_log.open("wb") as out:
             self._proc = subprocess.Popen(
-                [sys.executable, "-m", "hypergravity_server.cli", "--app-owned", "--no-lms-autostart", "--port", str(self.port)],
+                [*HELPER, "--port", str(self.port)],
                 env=self.env,
                 cwd=root,
                 stdin=subprocess.PIPE,
@@ -342,6 +343,11 @@ def test_hyg_import_end_to_end(home: MovingInHome) -> None:
     assert hyg_words.IMPORT_FILE_MISSING_CLI in gone.stderr
 
 
+def shown(on_mac: str, elsewhere: str) -> str:
+    """Windows and Linux have the names on their own keyboards."""
+    return on_mac if sys.platform == "darwin" else elsewhere
+
+
 def test_hyg_keys_end_to_end_and_help(home: MovingInHome) -> None:
     key_path = home.root / "keybindings.json"
     key_path.unlink(missing_ok=True)
@@ -349,7 +355,7 @@ def test_hyg_keys_end_to_end_and_help(home: MovingInHome) -> None:
     defaults = home.hyg(home.root, "keys")
     assert defaults.returncode == 0, defaults.stderr
     assert "changes" in defaults.stdout
-    assert "⌥⌘1" in defaults.stdout
+    assert shown("⌥⌘1", "Ctrl+Alt+1") in defaults.stdout
     assert "In the message box" in defaults.stdout
 
     no_custom = home.hyg(home.root, "keys", "--custom")
@@ -365,7 +371,7 @@ def test_hyg_keys_end_to_end_and_help(home: MovingInHome) -> None:
             "version": 1,
             "bindings": [
                 {"command": "changes", "key": "d", "modifiers": ["command", "option"], "when": "everywhere"},
-                {"command": "send", "key": "return", "modifiers": ["control"], "when": "composer"},
+                {"command": "send", "key": "return", "modifiers": [shown("control", "option")], "when": "composer"},
                 {"command": "files", "key": None, "modifiers": [], "when": "everywhere"},
             ],
         }),
@@ -374,8 +380,8 @@ def test_hyg_keys_end_to_end_and_help(home: MovingInHome) -> None:
 
     custom = home.hyg(home.root, "keys", "--custom")
     assert custom.returncode == 0, custom.stderr
-    assert "changes" in custom.stdout and "⌥⌘D" in custom.stdout
-    assert "send" in custom.stdout and "⌃Return" in custom.stdout
+    assert "changes" in custom.stdout and shown("⌥⌘D", "Ctrl+Alt+D") in custom.stdout
+    assert "send" in custom.stdout and shown("⌃Return", "Alt+Enter") in custom.stdout
     assert "files" in custom.stdout and hyg_words.KEYS_UNBOUND in custom.stdout
     assert "newSession" not in custom.stdout
 
@@ -433,12 +439,13 @@ def test_hyg_keys_end_to_end_and_help(home: MovingInHome) -> None:
 def test_hyg_keys_local_fallback_without_helper(tmp_path: Path) -> None:
     cfg = tmp_path / "config.json"
     env = {
+        **needed(tmp_path),
         "PATH": TEST_PATH,
         "SHELL": "/bin/false",
         "HOME": str(tmp_path),
         "TERM": "dumb",
         "LANG": "en_US.UTF-8",
-        "PYTHONPATH": os.environ.get("PYTHONPATH", str(SERVER_DIR)),
+        "PYTHONPATH": os.pathsep.join(filter(None, [str(SERVER_DIR), os.environ.get("PYTHONPATH")])),
         "HYPERGRAVITY_CONFIG": str(cfg),
         "HYPERGRAVITY_DB": str(tmp_path / "missing.db"),
         "HYPERGRAVITY_OPEN": "/usr/bin/false",
@@ -733,7 +740,7 @@ async def test_unit_parsing_partial_scan_escaping_and_missing_fields(home: Movin
     assert "\x1b" not in text and "\u202e" not in text and "\u200b" not in text
     assert "\\u200b" in text and "\\u202e" in text
     assert "hyper+X\\u001b[31M" in text
-    assert "⌘+hyper+A" in text
+    assert shown("⌘+hyper+A", "Ctrl+hyper+A") in text
 
     # Empty or missing bindings fail --check (plain and JSON) instead of claiming all are valid.
     for payload, expected in (

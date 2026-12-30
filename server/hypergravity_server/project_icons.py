@@ -8,6 +8,8 @@ import stat
 from dataclasses import dataclass
 from itertools import islice
 
+from .platform import at
+
 LIMIT = 256 * 1024
 
 
@@ -49,10 +51,10 @@ def picture(data: bytes) -> str:
 def _read(folder: int, name: str, limit: int) -> tuple[int, bytes] | None:
     """Open only a single directory entry, checking the opened file again after stat."""
     try:
-        info = os.stat(name, dir_fd=folder, follow_symlinks=False)
+        info = at.stat(name, dir_fd=folder, follow_symlinks=False)
         if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
             return None
-        fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=folder)
+        fd = at.open(name, os.O_RDONLY | at.O_NONBLOCK | at.O_NOFOLLOW, dir_fd=folder)
         with os.fdopen(fd, "rb") as stream:
             info = os.fstat(fd)
             if stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= limit:
@@ -89,13 +91,13 @@ def discover(root: str) -> str:
         if remaining <= 0 or files <= 0:
             return
         remaining -= 1
-        folder = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+        folder = at.open(name, os.O_RDONLY | at.O_DIRECTORY | at.O_NOFOLLOW, dir_fd=parent)
         try:
             catalog = name.lower().endswith(".appiconset")
             active = _catalog(folder) if catalog else None
             children: list[str] = []
             candidates: list[tuple[int, str]] = []
-            with os.scandir(folder) as entries:
+            with at.scandir(folder) as entries:
                 for entry in islice(entries, 256):
                     child = entry.name
                     lower = child.lower()

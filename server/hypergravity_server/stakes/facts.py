@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -95,6 +96,9 @@ class Effects:
     runs_unknown = property(lambda self: self.of("runs_unknown"))
 
 
+# What runs a command. Only a Mac has zsh for it.
+SHELL = "zsh" if sys.platform == "darwin" else "bash"
+
 Own = dict[str, tuple[int, int]]  # path, then the time and the size that the file had when the agent was done with it
 
 
@@ -118,7 +122,7 @@ class Step:
     command: str | None = None
     folder: Path | None = None
     project: Path | None = None
-    shell: str = "zsh"
+    shell: str = SHELL
     name: str = ""
     arguments: dict[str, Any] = field(default_factory=dict)
     app: dict[str, str] = field(default_factory=dict)

@@ -10,28 +10,27 @@ import stat
 import sys
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
-try:
-    import fcntl
-except ImportError:  # pragma: no cover - Windows
-    fcntl = None  # type: ignore[assignment]
-
-from .. import words
+from .. import platform, words
 from ..config import get_db_path, is_config_file
+from ..platform import at, desktop
 from .spots import Refused, Spot, find, held, parts_of, plain, refused
 from .text import unseen
 
-_libc = ctypes.CDLL(None, use_errno=True) if os.name != "nt" else None
+if not platform.IS_WINDOWS:
+    import fcntl
+    _libc: Any = ctypes.CDLL(None, use_errno=True)
+else:
+    fcntl = None  # type: ignore[assignment]
+    _libc = None
 _HAS_RENAMEATX = sys.platform == "darwin" and _libc is not None and hasattr(_libc, "renameatx_np")
 _HAS_FCOPYFILE = sys.platform == "darwin" and _libc is not None and hasattr(_libc, "fcopyfile")
 _HAS_FCLONEFILEAT = sys.platform == "darwin" and _libc is not None and hasattr(_libc, "fclonefileat")
 _HAS_FGETXATTR = sys.platform == "darwin" and _libc is not None and hasattr(_libc, "fgetxattr")
-_O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
-_O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
-_O_BINARY = getattr(os, "O_BINARY", 0)
 _SWAP, _ONLY_NEW = 2, 4
 _RIGHTS, _ABOUT, _ATTRIBUTES, _CONTENT = 1, 2, 4, 8
 # Hands everything written so far to the disk before anything that comes after it.
@@ -69,7 +68,7 @@ def stamp(about: os.stat_result) -> Stamp:
 
 
 def read(spot: Spot, most: int) -> Found:
-    with held(spot) as folder, _opened(folder, spot.name, full_path=spot.full) as file:
+    with held(spot) as folder, _opened(folder, spot.name) as file:
         about = os.fstat(file)
         if not stat.S_ISREG(about.st_mode):
             raise Refused(404, words.NOT_A_FILE)
@@ -92,11 +91,12 @@ def read(spot: Spot, most: int) -> Found:
                     break
         except OSError as exc:
             raise refused(exc) from exc
-        if folder < 0:
-            can_write = os.access(spot.full, os.W_OK) and os.access(os.path.dirname(spot.full), os.W_OK)
+        if platform.IS_WINDOWS:
+            is_marked = about.st_file_attributes & stat.FILE_ATTRIBUTE_READONLY
+            can_write = not is_marked and at.may_write(at.path_of(file)) and at.may_write(at.path_of(folder))
         else:
             can_write = not (getattr(about, "st_flags", 0) & _LOCKED) and all(
-                os.access(name, os.W_OK, dir_fd=folder, follow_symlinks=False) for name in (spot.name, ".")
+                platform.dir_access(folder, name, os.W_OK) for name in (spot.name, ".")
             )
         return Found(data, about.st_size, stamp(about), can_write)
 
@@ -104,67 +104,48 @@ def read(spot: Spot, most: int) -> Found:
 def replace(spot: Spot, data: bytes, found: Found) -> Stamp:
     """Puts these bytes in the place of those that were found, with everything else as it was: mode, owner,
     rights, attributes and the day it was made. Raises `Changed` when they are not there any more."""
-    if os.name == "nt":
-        with held(spot) as folder, _opened(folder, spot.name, full_path=spot.full) as old:
+    with held(spot) as folder:
+        with _opened(folder, spot.name) as old:
             about = os.fstat(old)
             if stamp(about) != found.stamp:
                 raise Changed
-        parent = Path(spot.full).parent
-        tmp = parent / f".hyg-{secrets.token_hex(8)}"
-        new = os.open(tmp, os.O_RDWR | os.O_CREAT | os.O_EXCL | _O_BINARY, 0o600)
+            if not platform.IS_WINDOWS:
+                return _put_in(folder, spot.name, data, old, about, found.stamp)
+        # There nobody else can save a file while we have it open, so by now it is closed.
+        return _put_in(folder, spot.name, data, -1, about, found.stamp)
+
+
+def _put_in(folder: int, target: str, data: bytes, old: int, about: os.stat_result, expected: Stamp) -> Stamp:
+    with _workshop(folder) as (place, name):
+        new = at.open(name, os.O_RDWR | os.O_CREAT | os.O_EXCL | at.O_NOFOLLOW, 0o600, dir_fd=place)
         try:
-            try:
-                _fill(new, data)
-                made = os.fstat(new)
-            finally:
-                os.close(new)
-            if stamp(os.stat(spot.full, follow_symlinks=False)) != found.stamp:
-                raise Changed
-            os.replace(tmp, spot.full)
-            return stamp(made)
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
-    with held(spot) as folder, _opened(folder, spot.name, full_path=spot.full) as old:
-        about = os.fstat(old)
-        if stamp(about) != found.stamp:
-            raise Changed
-        with _workshop(folder) as (place, name):
-            new = os.open(name, os.O_RDWR | os.O_CREAT | os.O_EXCL | _O_NOFOLLOW, 0o600, dir_fd=place)
-            try:
-                _like(old, about, new)
-                _fill(new, data)
-                os.fchmod(new, stat.S_IMODE(about.st_mode))
-                made = os.fstat(new)
-                if (made.st_uid, made.st_gid, made.st_mode) != (about.st_uid, about.st_gid, about.st_mode):
-                    raise Refused(403, words.FILE_NOT_ALLOWED)
-                _swap_in(place, name, folder, spot.name, stamp(made), found.stamp)
-                return stamp(made)
-            finally:
-                os.close(new)
+            _like(old, about, new)
+            _fill(new, data)
+            platform.fchmod(new, stat.S_IMODE(about.st_mode))
+            made = os.fstat(new)
+            # Windows gives it the rights of the old one when the two change places.
+            if not platform.IS_WINDOWS and (made.st_uid, made.st_gid, made.st_mode) != (about.st_uid, about.st_gid, about.st_mode):
+                raise Refused(403, words.FILE_NOT_ALLOWED)
+        finally:
+            os.close(new)
+        _swap_in(place, name, folder, target, stamp(made), expected)
+        return stamp(made)
 
 
 def make(spot: Spot, data: bytes, *, is_private: bool = False) -> Stamp:
     """A new file, or nothing when there is one with this name already."""
-    if os.name == "nt":
-        if os.path.lexists(spot.full):
-            raise Refused(400, words.NAME_IS_TAKEN)
-        new = os.open(spot.full, os.O_RDWR | os.O_CREAT | os.O_EXCL | _O_BINARY, 0o600 if is_private else 0o666)
+    how = os.O_RDWR | os.O_CREAT | os.O_EXCL | platform.O_NOFOLLOW | platform.O_BINARY
+    # On Windows a file keeps the rights of the folder it was made in, so there it is made where it stays.
+    with held(spot) as folder, _workshop(folder, is_beside=platform.IS_WINDOWS) as (place, name):
+        new = platform.dir_open(place, name, how, 0o600 if is_private else 0o666)
         try:
+            if is_private and platform.IS_WINDOWS:
+                # The folder says who may read a new file there, and outside the home folder that is everybody.
+                platform.chmod_private(at.path_of(new))
             _fill(new, data)
-            return stamp(os.fstat(new))
-        finally:
-            os.close(new)
-    how = os.O_RDWR | os.O_CREAT | os.O_EXCL | _O_NOFOLLOW
-    with held(spot) as folder, _workshop(folder) as (place, name):
-        new = os.open(name, how, 0o600 if is_private else 0o666, dir_fd=place)
-        try:
-            _fill(new, data)
+            made = os.fstat(new)
             _rename(place, name, folder, spot.name, _ONLY_NEW)
-            return stamp(os.fstat(new))
+            return stamp(made)
         finally:
             os.close(new)
 
@@ -172,10 +153,7 @@ def make(spot: Spot, data: bytes, *, is_private: bool = False) -> Stamp:
 def make_folder(spot: Spot) -> None:
     with held(spot) as folder:
         try:
-            if folder < 0:
-                os.mkdir(spot.full)
-            else:
-                os.mkdir(spot.name, dir_fd=folder)
+            platform.dir_mkdir(folder, spot.name)
         except OSError as exc:
             raise refused(exc) from exc
 
@@ -184,15 +162,10 @@ def move(spot: Spot, to: Spot) -> None:
     """Gives it another name, and never puts it over something else."""
     with held(spot) as folder, held(to) as other:
         try:
-            if folder < 0 or other < 0:
-                if os.path.lexists(to.full) and plain(spot.full) != plain(to.full):
-                    raise Refused(400, words.NAME_IS_TAKEN)
-                os.replace(spot.full, to.full)
-                return
-            here = os.stat(spot.name, dir_fd=folder, follow_symlinks=False)
+            here = platform.dir_stat(folder, spot.name, follow_symlinks=False)
             how = _ONLY_NEW
             try:
-                there = os.stat(to.name, dir_fd=other, follow_symlinks=False)
+                there = platform.dir_stat(other, to.name, follow_symlinks=False)
                 # The same name in other letters, as in readme.md and README.md.
                 if (there.st_dev, there.st_ino) == (here.st_dev, here.st_ino) and plain(spot.full) == plain(to.full):
                     how = 0
@@ -216,14 +189,21 @@ def room_for(folder: str, path: str) -> Spot:
             make_folder(spot)
         inside = spot.path
     spot = find(folder, os.path.join(inside, name), follows=False)
-    return Spot(spot.root, os.path.join(os.path.dirname(spot.path), name))
+    parent_rel = spot.path.rsplit("/", 1)[0] if "/" in spot.path else ""
+    return Spot(spot.root, f"{parent_rel}/{name}" if parent_rel else name)
 
 
 def put_back(opened: int | None, spot: Spot, *, is_folder: bool, led_to: str | None) -> None:
     """What was deleted, under its name again. A file comes from what is still open of it, a folder has to be
     taken out of the Trash."""
-    if os.name == "nt":
-        raise Refused(404, words.CANNOT_UNDO)
+    if opened is not None and sys.platform != "darwin" and _took_out(opened, spot):
+        return
+    if platform.IS_WINDOWS:
+        if opened is None or is_folder:
+            raise Refused(404, words.CANNOT_UNDO)
+        os.lseek(opened, 0, os.SEEK_SET)
+        make(spot, _all_of(opened, os.fstat(opened).st_size))
+        return
     with held(spot) as folder, _workshop(folder) as (place, name):
         if opened is None:
             os.symlink(led_to or "", spot.name, dir_fd=folder)
@@ -243,7 +223,7 @@ def put_back(opened: int | None, spot: Spot, *, is_folder: bool, led_to: str | N
                 cloned = False
         if not cloned:
             # A volume or platform that cannot clonefile.
-            new = os.open(name, os.O_RDWR | os.O_CREAT | os.O_EXCL | _O_NOFOLLOW, 0o600, dir_fd=place)
+            new = at.open(name, os.O_RDWR | os.O_CREAT | os.O_EXCL | at.O_NOFOLLOW, 0o600, dir_fd=place)
             try:
                 os.lseek(opened, 0, os.SEEK_SET)
                 if _HAS_FCOPYFILE and _libc is not None:
@@ -262,6 +242,24 @@ def put_back(opened: int | None, spot: Spot, *, is_folder: bool, led_to: str | N
         _rename(place, name, folder, spot.name, _ONLY_NEW)
 
 
+def _took_out(opened: int, spot: Spot) -> bool:
+    """From the Recycle Bin or the Trash, whole as it was. Not when somebody has emptied that since."""
+    try:
+        now = at.path_of(opened)
+        if not os.path.lexists(now) or not os.path.samestat(os.lstat(now), os.fstat(opened)):
+            return False
+        with held(spot):
+            if os.path.lexists(spot.full):
+                raise Refused(400, words.NAME_IS_TAKEN)
+            os.rename(now, spot.full)
+    except OSError:
+        return False
+    if note := desktop.note_of_trashed(now):
+        with suppress(OSError):
+            os.unlink(note)
+    return True
+
+
 def clear_workshop() -> None:
     """Takes away what a crash has left behind. Called once, before anything is written."""
     for left in _ours().glob(".hyg-*"):
@@ -269,15 +267,10 @@ def clear_workshop() -> None:
 
 
 @contextmanager
-def _opened(folder: int, name: str, *, full_path: str | None = None) -> Iterator[int]:
+def _opened(folder: int, name: str) -> Iterator[int]:
     """Without `O_NONBLOCK` a named pipe would hold us for ever."""
     try:
-        if folder < 0:
-            if not full_path or os.path.islink(full_path):
-                raise Refused(403, words.FILE_LEADS_OUT)
-            file = os.open(full_path, os.O_RDONLY | _O_BINARY)
-        else:
-            file = os.open(name, os.O_RDONLY | _O_NONBLOCK | _O_NOFOLLOW, dir_fd=folder)
+        file = at.open(name, os.O_RDONLY | at.O_NONBLOCK | at.O_NOFOLLOW, dir_fd=folder)
     except OSError as exc:
         raise refused(exc) from exc
     try:
@@ -293,14 +286,16 @@ def _ours() -> Path:
 
 
 @contextmanager
-def _workshop(folder: int) -> Iterator[tuple[int, str]]:
+def _workshop(folder: int, *, is_beside: bool = False) -> Iterator[tuple[int, str]]:
     """A folder and a name for a new version. It is written in a folder of ours when that is on the same
     volume, so that nobody who looks at the project sees half of it. Otherwise next to where it will be."""
     name = f".hyg-{secrets.token_hex(8)}"
     place = -1
     try:
+        if is_beside:
+            raise OSError(errno.EXDEV, "Next to it")
         os.makedirs(_ours(), mode=0o700, exist_ok=True)
-        place = os.open(_ours(), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        place = at.open(_ours(), os.O_RDONLY | at.O_DIRECTORY | at.O_NOFOLLOW)
         if os.fstat(place).st_dev != os.fstat(folder).st_dev:
             raise OSError(errno.EXDEV, "Another volume")
     except OSError:
@@ -313,13 +308,16 @@ def _workshop(folder: int) -> Iterator[tuple[int, str]]:
         raise refused(exc) from exc
     finally:
         try:
-            os.unlink(name, dir_fd=place)
+            at.unlink(name, dir_fd=place)
         except OSError:
             pass
         os.close(place)
 
 
 def _like(old: int, about: os.stat_result, new: int) -> None:
+    if platform.IS_WINDOWS:
+        # The swap itself takes care of it.
+        return
     if _HAS_FCOPYFILE and _libc is not None:
         _checked(_libc.fcopyfile(old, new, None, _RIGHTS | _ABOUT))
         # The system keeps a few marks to itself and then says that it failed. The one that makes macOS careful
@@ -345,15 +343,7 @@ def _fill(file: int, data: bytes) -> None:
     left = memoryview(data)
     while left:
         left = left[os.write(file, left) :]
-    if fcntl is not None and sys.platform == "darwin":
-        try:
-            fcntl.fcntl(file, _BARRIER)
-        except OSError as exc:
-            if exc.errno in (errno.ENOSPC, errno.EDQUOT, errno.EIO):
-                raise
-            os.fsync(file)
-    else:
-        os.fsync(file)
+    platform.fsync_barrier(file)
     if _all_of(file, len(data)) != data:
         raise OSError(errno.EIO, "Something else is on the disk than what was written")
 
@@ -370,17 +360,17 @@ def _all_of(file: int, most: int) -> bytes:
 def _swap_in(place: int, name: str, folder: int, target: str, ours: Stamp, expected: Stamp) -> None:
     """The two change places in one step, and then we look at what came out. If that is not what we had read,
     it is newer than what we know, and goes back in."""
-    if stamp(os.stat(target, dir_fd=folder, follow_symlinks=False)) != expected:
+    if stamp(at.stat(target, dir_fd=folder, follow_symlinks=False)) != expected:
         raise Changed
     try:
         _rename(place, name, folder, target, _SWAP)
     except OSError as exc:
-        if exc.errno not in (errno.ENOTSUP, errno.EINVAL):
+        if exc.errno not in (errno.ENOTSUP, errno.EINVAL, errno.ENOSYS):
             raise
         # A volume that cannot do that, such as a server or a stick.
-        os.replace(name, target, src_dir_fd=place, dst_dir_fd=folder)
+        at.replace(name, target, src_dir_fd=place, dst_dir_fd=folder)
         return
-    inside, out = ours, stamp(os.stat(name, dir_fd=place, follow_symlinks=False))
+    inside, out = ours, stamp(at.stat(name, dir_fd=place, follow_symlinks=False))
     if out == expected:
         return
     while True:
@@ -390,7 +380,7 @@ def _swap_in(place: int, name: str, folder: int, target: str, ours: Stamp, expec
             # In this moment it was deleted, which was meant for what came out.
             _rename(place, name, folder, target, _ONLY_NEW)
             raise Changed from None
-        came = stamp(os.stat(name, dir_fd=place, follow_symlinks=False))
+        came = stamp(at.stat(name, dir_fd=place, follow_symlinks=False))
         if came == inside:
             raise Changed
         # Even in this moment somebody wrote again. That is the newest one now.
@@ -402,15 +392,23 @@ def _rename(folder: int, name: str, to_folder: int, to: str, how: int) -> None:
         _checked(_libc.renameatx_np(folder, os.fsencode(name), to_folder, os.fsencode(to), ctypes.c_uint(how)))
         return
     if how == _SWAP:
-        raise OSError(errno.ENOTSUP, "RENAME_SWAP unsupported on this platform")
+        at.swap(name, to, src_dir_fd=folder, dst_dir_fd=to_folder)
+        return
     if how == _ONLY_NEW:
         try:
-            os.stat(to, dir_fd=to_folder, follow_symlinks=False)
+            at.rename_new(name, to, src_dir_fd=folder, dst_dir_fd=to_folder)
+            return
+        except OSError as exc:
+            if exc.errno not in (errno.ENOTSUP, errno.EINVAL, errno.ENOSYS):
+                raise
+        # A volume of Linux that cannot do both in one step.
+        try:
+            at.stat(to, dir_fd=to_folder, follow_symlinks=False)
         except FileNotFoundError:
             pass
         else:
             raise OSError(errno.EEXIST, os.strerror(errno.EEXIST))
-    os.replace(name, to, src_dir_fd=folder, dst_dir_fd=to_folder)
+    at.replace(name, to, src_dir_fd=folder, dst_dir_fd=to_folder)
 
 
 def _checked(result: int) -> None:

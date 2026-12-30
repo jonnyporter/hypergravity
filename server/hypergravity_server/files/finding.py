@@ -183,7 +183,7 @@ class Finder:
         entries = [
             {
                 "name": name,
-                "path": os.path.join(inside, name),
+                "path": f"{inside}/{name}" if inside else name,
                 "is_folder": is_folder,
                 "is_ignored": name in hidden,
                 "state": state.get(name) or state.get(unicodedata.normalize("NFC", name)),
@@ -206,7 +206,7 @@ def _about(entry: os.DirEntry[str]) -> os.stat_result | None:
 def project_folder(place: Place) -> str:
     """Nobody looks through all of a home folder, also not when a session works in it."""
     root = true_folder(place.folder)
-    if place.is_alone or f"{os.path.realpath(Path.home())}/".startswith(root.rstrip("/") + "/"):
+    if place.is_alone or (os.path.realpath(Path.home()) + os.sep).startswith(root.rstrip(os.sep) + os.sep):
         raise Refused(403, words.NO_KNOWN_PROJECT)
     return root
 

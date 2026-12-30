@@ -305,7 +305,7 @@ def test_external_events_wrapping_escaping_and_batch_limit() -> None:
 async def test_turn_may_and_runner_block_bypasses_and_hold_protected_edits(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async with asyncio.timeout(15):
+    async with asyncio.timeout(15 if sys.platform != "win32" else 50):
         await _check_hard_gates(rig, monkeypatch)
 
 
@@ -465,6 +465,11 @@ async def _check_hard_gates(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     assert captured[-1]["is_rule_run"] is True and captured[-1]["sandbox_policy"] == "workspace"
 
 
+def _with_slashes(profile: str) -> str:
+    """The rules are for a Mac. Here only their paths are of Windows."""
+    return profile.replace(r"\\", "/") if sys.platform == "win32" else profile
+
+
 def test_sandbox_profile_and_fail_closed_for_rule_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -477,12 +482,12 @@ def test_sandbox_profile_and_fail_closed_for_rule_runs(
     ws = copies_root / "repo-abc123"
     ws.mkdir(parents=True)
     monkeypatch.setattr(git_work, "copies_folder", lambda: copies_root)
-    resolved_ws = str(ws.resolve())
-    resolved_home = str(home.resolve())
-    resolved_copies = str(copies_root.resolve())
+    resolved_ws = ws.resolve().as_posix()
+    resolved_home = home.resolve().as_posix()
+    resolved_copies = copies_root.resolve().as_posix()
 
     for policy in ("unrestricted", "read_only", "workspace"):
-        profile = tools_mod._build_sandbox_profile(ws, policy, is_rule_run=True)
+        profile = _with_slashes(tools_mod._build_sandbox_profile(ws, policy, is_rule_run=True))
         assert "(deny file-write*" in profile
         assert f'"{resolved_ws}/.hypergravity"' in profile
         assert f'"{resolved_ws}/.hypergravity/rules"' in profile
@@ -504,7 +509,7 @@ def test_sandbox_profile_and_fail_closed_for_rule_runs(
         last_key_idx = profile.rindex("(deny file-read* file-write*")
         assert deny_hg_idx < allow_ws_idx < last_key_idx
 
-    root_profile = tools_mod._build_sandbox_profile(copies_root, "workspace", is_rule_run=True)
+    root_profile = _with_slashes(tools_mod._build_sandbox_profile(copies_root, "workspace", is_rule_run=True))
     assert f'(allow file-read* (subpath "{resolved_copies}"))' not in root_profile
 
     assert tools_mod.is_rule_protected_path(".hypergravity/rules/a.toml", ws) is True

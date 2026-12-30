@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -35,6 +36,7 @@ from hypergravity_server.multi_repos import (
     select_session_repos,
 )
 from hypergravity_server.projects import Project, ProjectRepo, ProjectRepoChoice, Projects
+from tests.support.rights import without
 
 
 def _git(folder: Path, *args: str, env: dict[str, str] | None = None) -> str:
@@ -152,7 +154,8 @@ async def test_project_repos_persist_and_default_empty(tmp_path: Path) -> None:
 
 
 def test_project_repo_rejects_escaping_rel_path() -> None:
-    for bad in ("", "/abs/path", "../outside", "a/../../outside", "a\x00b", ".git", "api/.git", ".GIT", "api/.git\u200b"):
+    also = (".git.", "api/.git ", "GIT~1/hooks") if sys.platform == "win32" else ()
+    for bad in ("", "/abs/path", "../outside", "a/../../outside", "a\x00b", ".git", "api/.git", ".GIT", "api/.git\u200b", *also):
         with pytest.raises(ValidationError):
             ProjectRepo(id="x", name="x", rel_path=bad, path="/work/x")
     assert ProjectRepo(id="api", name="api", rel_path="api/", path="/work/api").rel_path == "api"
@@ -266,11 +269,15 @@ async def test_discover_and_classify_wrapper_repos(tmp_path: Path) -> None:
 
     # Make vendor/.git unwritable to represent a foreign or read-only repo.
     git_dir = vendor / ".git"
-    os.chmod(git_dir, 0o555)
-    try:
-        discovered = await discover_repos(str(wrapper))
-    finally:
-        os.chmod(git_dir, 0o755)
+    if sys.platform == "win32":
+        with without(git_dir, "(W)"):
+            discovered = await discover_repos(str(wrapper))
+    else:
+        os.chmod(git_dir, 0o555)
+        try:
+            discovered = await discover_repos(str(wrapper))
+        finally:
+            os.chmod(git_dir, 0o755)
 
     by_rel = {repo.rel_path: repo for repo in discovered}
     assert set(by_rel) == {"api", "app", "apps/web", "marketing/web", "vendor"}
@@ -533,7 +540,7 @@ async def test_gitmodules_invalid_branch_is_dropped(tmp_path: Path) -> None:
 
     gm_path = super_repo / ".gitmodules"
     gm_path.write_text(
-        f'[submodule "libs/core"]\n\tpath = libs/core\n\turl = {sub_remote}\n\tbranch = --exec=id\n'
+        f'[submodule "libs/core"]\n\tpath = libs/core\n\turl = {sub_remote.as_posix()}\n\tbranch = --exec=id\n'
     )
     parsed = await parse_gitmodules(str(super_repo), ".", str(super_repo))
     assert len(parsed) == 1 and parsed[0].branch is None
@@ -551,7 +558,7 @@ async def test_gitmodules_invalid_branch_is_dropped(tmp_path: Path) -> None:
         )
 
     gm_path.write_text(
-        f'[submodule "libs/core"]\n\tpath = libs/core\n\turl = {sub_remote}\n\tbranch = .\n'
+        f'[submodule "libs/core"]\n\tpath = libs/core\n\turl = {sub_remote.as_posix()}\n\tbranch = .\n'
     )
     parsed_dot = await parse_gitmodules(str(super_repo), ".", str(super_repo))
     assert len(parsed_dot) == 1 and parsed_dot[0].branch == "."
