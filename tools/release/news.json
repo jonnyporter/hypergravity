@@ -1,0 +1,12 @@
+{
+  "url": "https://hypergravity.oovra.net/mac/updates.json",
+  "previous": 0,
+  "notes": {
+    "en": [
+      "Give each session a separate copy of your project and review the changes before merging.",
+      "Ask agents to work together and compare their findings.",
+      "Use Slingshot to direct the app in front of you by voice."
+    ]
+  },
+  "important": false
+}

@@ -1,6 +1,8 @@
 # Hypergravity Feature & Windows Parity Specification
 
-**0.1.0 (13)** · See the [build 13 interaction checks](plan/build-13-stable-popovers.md) for stable pickers, speech corrections and how Slingshot chooses which app to close. The [build 12 Windows handoff](windows-build-12.md) covers team coordination, the Agents panel and the earlier Slingshot checks.
+**0.1.0** · The latest Mac measurements cover [Perigee on Apple silicon](plan/perigee-metal-tree.md). Windows uses the GGUF backend. The Mac timing results do not establish Windows performance. For voice input, retain a recognizer’s interrupted words as an unsent draft for review. Keep the current typed draft intact and never replay a command from withdrawn speech.
+
+See the [build 13 interaction checks](plan/build-13-stable-popovers.md) for stable pickers, speech corrections and how Slingshot chooses which app to close. The [build 12 Windows handoff](windows-build-12.md) covers team coordination, the Agents panel and the earlier Slingshot checks.
 
 This document is the implementation reference for every feature, screen, interaction, state machine, design token, shader constant, shortcut, protocol, API route, and security boundary in Hypergravity. It maps the existing macOS, iPhone, server, engine, hands, and relay codebase directly to Windows 11 parity requirements.
 

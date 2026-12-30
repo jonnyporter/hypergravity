@@ -14,11 +14,9 @@ Hypergravity runs coding agents on your computer and lets you direct the same wo
 
 ## Get it
 
-Download the Mac app
+[Visit Hypergravity](https://hypergravity.oovra.net/) for Mac availability, the project tour and [local model comparisons](https://hypergravity.oovra.net/#perigee). The baseline release is **0.1.0**.
 
-<!-- Download link goes here. -->
-
-The Mac app includes the helper and the terminal command. You can also [build both apps](#build).
+The Mac app includes the helper and the terminal command. You can [build the Mac and iPhone apps](#build) from source. Windows has a separate build and uses GGUF models. The timing results on the site come from a MacBook Pro with an M4 Max.
 
 ## Your first five minutes
 

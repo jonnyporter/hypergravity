@@ -47,9 +47,20 @@ def test_method_and_segment_are_significant() -> None:
         swift_sites('send(method: "POST", path: otherPath(id), timeout: 1)')
 
 
+def test_file_private_swift_route_is_local_to_the_file() -> None:
+    calls = ('send(method: "GET", path: iconRoute, timeout: 1)\n'
+             'send(method: "POST", path: iconRoute, timeout: 1)')
+    assert swift_sites('private let iconRoute = "/api/project/icon"\n' + calls) == [
+        (2, "GET /api/project/icon"), (3, "POST /api/project/icon"),
+    ]
+    with pytest.raises(AssertionError, match="Unresolved Swift path iconRoute"):
+        swift_sites(calls)
+
+
 def test_indirect_clients() -> None:
     apps, terminal = swift(), hyg()
     assert {
+        "GET /api/project/icon", "POST /api/project/icon",
         "GET /api/glance", "GET /api/files/raw", "DELETE /api/files/dropped/{}",
         "POST /api/tools/servers/{}/retry", "POST /api/project/checkpoints/{}/preview",
         "DELETE /api/sessions/{}/land", "WS /ws/events", "WS /ws/files", "WS /ws/sessions/{}",

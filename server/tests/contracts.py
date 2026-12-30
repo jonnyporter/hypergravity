@@ -73,6 +73,8 @@ def swift_sites(source: str, elsewhere: dict[str, str] | None = None) -> list[tu
     """Calls of one file. Path builders of the file itself come before those from `elsewhere`."""
     source = re.sub(r"(?m)^\s*//[^\n]*", lambda m: "\n" * m[0].count("\n"), source)
     templates = {**(elsewhere or {}), **_templates(source)}
+    # A file-private route must not leak into the shared networking templates.
+    templates.update(re.findall(r'^private let (\w+) = "(/api/[^"\n]+)"[ \t]*$', source, re.M))
     sites: list[tuple[int, str]] = []
 
     def add(start: int, method: str, path: str) -> None:
