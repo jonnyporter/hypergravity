@@ -47,6 +47,9 @@ final class Slingshot {
     @ObservationIgnored private var looking: Task<Void, Never>?
     @ObservationIgnored private var observing: AnyCancellable?
     @ObservationIgnored private var activeObserver: AnyCancellable?
+    @ObservationIgnored private var focusObserver: AnyCancellable?
+    @ObservationIgnored private var foreground: pid_t?
+    @ObservationIgnored private var previous: pid_t?
     @ObservationIgnored private var panel: SlingshotPanel?
     @ObservationIgnored private var spokenApproval: ApprovalRequest?
     @ObservationIgnored private var approvalSince = ContinuousClock.now
@@ -68,7 +71,7 @@ final class Slingshot {
         self.app = app
         self.readyClient = readyClient
         self.openPermission = openPermission ?? { Outside.openComputerPermission($0) }
-        self.openMain = openMain ?? { Desk.shared.openMain() }
+        self.openMain = openMain ?? { Desk.shared.returnToApp() }
         self.playback = playback ?? .shared
         ear = SlingshotEar(input: input ?? SpeechInput(), now: now)
         session = SlingshotSession(service: service ?? app)
@@ -81,7 +84,9 @@ final class Slingshot {
         ear.voiceProcessingProvider = { [weak self] in self?.app.preferences.readsSlingshot ?? true }
         ear.began = { [weak self] in self?.firstWord() }
         ear.sent = { [weak self] in self?.heard($0) }
-        ear.stopped = { [weak self] in self?.stopTask() }
+        ear.stopped = { [weak self] end in
+            if end { self?.stop() } else { self?.stopTask() }
+        }
         session.attached = { [weak self] id in self?.attach(id) }
         session.unsent = { [weak self] words, typed in
             guard let self, active else { return }
@@ -170,6 +175,16 @@ final class Slingshot {
 
     private func observeActive() {
         guard activeObserver == nil else { return }
+        #if !HG_TESTING
+        let workspace = NSWorkspace.shared
+        if let front = workspace.frontmostApplication { focused(front.processIdentifier) }
+        focusObserver = workspace.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)
+            .sink { [weak self] event in
+                guard let app = event.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                      app.activationPolicy == .regular else { return }
+                self?.focused(app.processIdentifier)
+            }
+        #endif
         activeObserver = NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
             .sink { [weak self] _ in
                 Task { @MainActor [weak self] in
@@ -178,6 +193,21 @@ final class Slingshot {
                     await ear.recover()
                 }
             }
+    }
+
+    /// Only the immediately preceding app counts. Opening a tab does not change apps.
+    func focused(_ pid: pid_t) {
+        guard active, pid != foreground else { return }
+        if pid != ProcessInfo.processInfo.processIdentifier { needsNamedClose = false }
+        previous = foreground
+        foreground = pid
+    }
+
+    private func forgetFocus() {
+        focusObserver = nil
+        previous = nil
+        foreground = nil
+        needsNamedClose = false
     }
 
     private func watchHelper() {
@@ -224,6 +254,7 @@ final class Slingshot {
     private func suspend() {
         looking?.cancel()
         activeObserver = nil
+        forgetFocus()
         preparation.close()
         reader.forget()
         ear.stop()
@@ -476,7 +507,12 @@ final class Slingshot {
             return
         }
         guard !words.isEmpty else { return }
-        if isWorking, SlingshotPause.isStop(SlingshotPause.words(words), language: AppLanguage.current) {
+        let command = SlingshotPause.words(words)
+        if SlingshotPause.endsSession(command) {
+            stop()
+            return
+        }
+        if isWorking, SlingshotPause.isStop(command, language: AppLanguage.current, spoken: false) {
             text = ""
             stopTask()
             return
@@ -501,6 +537,28 @@ final class Slingshot {
         return words.range(of: command, options: .regularExpression) != nil
     }
 
+    /// Spoken punctuation and a missing "to" are common across recognition segments.
+    /// Require the exact product name, never a fuzzy match against browser contents.
+    private func spokenReturn(_ text: String) -> Bool {
+        guard text.utf8.count <= 180, text.rangeOfCharacter(from: .newlines) == nil else { return false }
+        let words = SlingshotPause.words(text)
+        if ["go back", "switch back", "take me back", "go back to the previous app",
+            "go back to the last app", "go back to where we were"].contains(words) {
+            return previous == ProcessInfo.processInfo.processIdentifier || needsNamedClose
+        }
+        guard words.contains("gravity") else { return false }
+        // Speech sometimes splits our name into "high gravity". Only correct
+        // that in a return request when we really were the previous app.
+        if previous == ProcessInfo.processInfo.processIdentifier,
+           words.range(of: #"^(go|switch|take me|bring me) back to (the )?high gravity( app)?$"#,
+                       options: .regularExpression) != nil { return true }
+        let prefix = #"(?:hey|sling ?shot|please|just|ok|okay|now|no|actually|i meant?|(?:can|could|would|will) you|i (?:want|need) (?:you )?to)"#
+        let verb = #"(?:(?:go|switch|take me|bring me|jump|get me|return)(?: back)? to|(?:go |switch |take me |bring me )?back|(?:the|go) bat|open|show me)"#
+        let tail = #"(?:where (?:we|i|you|it) (?:just )?(?:was|were)|for me|please|now|thanks)"#
+        let command = #"^(?:\#(prefix) ){0,3}(?:\#(verb) )?(?:the |my )?hyper ?gravity(?: (?:app|application|window))?(?: \#(tail))?$"#
+        return words.range(of: command, options: .regularExpression) != nil
+    }
+
     /// A local return is invisible to the helper. Never let "close it" target the
     /// last app the helper opened before that return.
     private static func unnamedClose(_ text: String) -> Bool {
@@ -517,9 +575,16 @@ final class Slingshot {
         reader.cancel()
         notice = nil
         failure = nil
-        if Self.opensMainWindow(words) {
+        if Self.opensMainWindow(words) || (speech != nil && spokenReturn(words)) {
             preparation.close()
             pointedAt = ""
+            // Revoke the old target even if Chrome's first turn is still starting.
+            // Keep this conversation available for the next explicit request.
+            confirmed = false
+            if session.live || session.sending { session.halt(release: true) }
+            working = false
+            action = ""
+            thinking = ""
             needsNamedClose = true
             openMain()
             return
@@ -636,6 +701,7 @@ final class Slingshot {
         app.slingshotIsOn = false
         looking?.cancel()
         activeObserver = nil
+        forgetFocus()
         preparation.close()
         ear.stop()
         reader.forget()
@@ -649,7 +715,6 @@ final class Slingshot {
         drafts.removeAll()
         wantsMic = false
         pointedAt = ""
-        needsNamedClose = false
         messages = []
         working = false
         action = ""

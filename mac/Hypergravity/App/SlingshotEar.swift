@@ -40,11 +40,34 @@ enum SlingshotPause: Equatable {
     }
 
     private static let corrections: Set<String> = [
-        "actually stop", "no stop", "stop now", "stop please", "please stop", "never mind", "nevermind", "cancel that"
+        "never mind", "nevermind", "cancel that", "cancel the task", "stop the task", "stop this task", "stop that"
     ]
 
-    static func isStop(_ phrase: String, language: String) -> Bool {
-        Copy.Slingshot.spoken[language]?.stop.contains(phrase) == true
+    // A whole utterance only. Never treat "stop recording", quoted instructions,
+    // or the name of another app as permission to end the conversation.
+    private static let exitCommand: NSRegularExpression = {
+        let name = "sling ?shot"
+        let prefix = "(?:hey|ok|okay|please|just|actually|no|now|(?:can|could|will|would) you|\(name))"
+        let named = "(?:close|exit|quit|dismiss|cancel|turn off|shut down|stop|end) (?:the )?\(name)(?: session| mode)?"
+        let end = "(?:stop(?: listening| now)?|end(?: (?:this|the) session)?|stop stop|turn \(name) off|\(named))"
+        return try! NSRegularExpression(pattern: "^(?:\(prefix) ){0,3}\(end)(?: (?:please|now|for me|thanks|thank you)){0,2}$")
+    }()
+
+    static func endsSession(_ phrase: String, spoken: Bool = false) -> Bool {
+        guard phrase.utf8.count <= 132 else { return false }
+        // A clipped "End" can sound like "And". Local speech also merges the
+        // final s of "close" with "Slingshot". Only accept the whole spoken name.
+        if spoken {
+            switch phrase.replacingOccurrences(of: "sling shot", with: "slingshot") {
+            case "and slingshot", "closlingshot", "clotheslingshot": return true
+            default: break
+            }
+        }
+        return exitCommand.firstMatch(in: phrase, range: NSRange(phrase.startIndex..., in: phrase)) != nil
+    }
+
+    static func isStop(_ phrase: String, language: String, spoken: Bool = true) -> Bool {
+        endsSession(phrase, spoken: spoken) || Copy.Slingshot.spoken[language]?.stop.contains(phrase) == true
             || (language == "en" && corrections.contains(phrase))
     }
 
@@ -189,7 +212,7 @@ final class SlingshotEar {
     @ObservationIgnored var sent: (String) -> Void = { _ in }
     @ObservationIgnored var recognized: (String) -> Void = { _ in }
     var requiresManualApproval: Bool { (input as? SpeechInput)?.usesDownloadedSpeech == true }
-    @ObservationIgnored var stopped: () -> Void = {}
+    @ObservationIgnored var stopped: (_ endSession: Bool) -> Void = { _ in }
     /// New words of the person, not of the voice that reads aloud.
     @ObservationIgnored var talks: () -> Void = {}
     @ObservationIgnored var isEcho: (String) -> Bool = { _ in false }
@@ -491,7 +514,7 @@ final class SlingshotEar {
         requestedFinalAt = nil
         partial = ""
         isFinal = false
-        if decision == .stop { stopped() }
+        if decision == .stop { stopped(SlingshotPause.endsSession(SlingshotPause.words(raw), spoken: true)) }
         else { sent(words) }
         hasVoice = false
     }

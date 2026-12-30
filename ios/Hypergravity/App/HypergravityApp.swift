@@ -399,6 +399,7 @@ struct RouteScreen: View {
         case .appsHere: AppsHereScreen()
         case let .model(id): ModelPageScreen(modelID: id)
         case .getModel: GetModelScreen()
+        case .downloadedModels: DownloadedModelsScreen()
         case .loading: LoadingScreen()
         case .connection: ConnectionScreen()
         case .notifications: NotificationsScreen()

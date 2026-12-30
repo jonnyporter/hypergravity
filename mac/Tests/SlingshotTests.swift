@@ -108,6 +108,164 @@ final class SlingshotTests: XCTestCase {
         }
     }
 
+    func testEndSlingshotIsLocalEvenDuringAQuestion() async throws {
+        for phrase in ["Stop.", "End!", "End Slingshot.", "And Slingshot.", "Close Sling Shot",
+                       "Clothesling Shot", "Closling Shot", "Please stop listening.",
+                       "Slingshot, stop.", "Hey, can you close Slingshot please?", "Turn off Slingshot"] {
+            let helper = Helper(), mic = TestMicrophone()
+            let sling = try make(mic, helper)
+            await mic.ready(sling.ear)
+            sling.text = "Open Chrome"
+            sling.submit()
+            await sling.session.settled()
+            sling.show(nil, isStarting: true, question: ApprovalRequest(id: "1", sessionID: "room", toolCallID: "2",
+                       toolName: "app_press", summary: "Send?", argumentsJSON: "{}"))
+            let late = mic.onSegment
+            mic.onSegment?(phrase, true)
+            await sling.session.settled()
+            XCTAssertFalse(sling.active || sling.session.live || sling.ear.isOn || mic.isListening, phrase)
+            XCTAssertNil(sling.session.id, phrase)
+            late?("Click it", true)
+            mic.pause(1)
+            await sling.session.settled()
+            XCTAssertEqual(helper.operations, ["live", "send Open Chrome", "stop", "release"], phrase)
+            sling.stop()
+        }
+    }
+
+    /// Opt-in foreground test. The speech segment and agent are local fixtures.
+    /// Only activate the two already running applications. Never read a browser tab.
+    func testReturnWithRunningChromeAndHypergravity() async throws {
+        guard ProcessInfo.processInfo.environment["HG_TEST_CHROME_RETURN"] == "1" else { return }
+        let workspace = NSWorkspace.shared
+        let original = workspace.frontmostApplication
+        let host = try XCTUnwrap(NSRunningApplication.runningApplications(withBundleIdentifier: "net.oovra.hypergravity.mac")
+            .first { $0.bundleURL?.path == "/Applications/Hypergravity.app" })
+        let chrome = try XCTUnwrap(NSRunningApplication.runningApplications(withBundleIdentifier: "com.google.Chrome").first)
+        defer { _ = original?.activate() }
+        func verifyFront(_ target: NSRunningApplication) async throws {
+            for _ in 0..<80 {
+                if workspace.frontmostApplication?.processIdentifier == target.processIdentifier { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            XCTFail("The expected app did not take focus")
+        }
+        let helper = Helper(), mic = TestMicrophone()
+        let sling = try make(mic, helper) { _ = host.activate() }
+        defer { sling.stop() }
+        await mic.ready(sling.ear)
+        _ = host.activate()
+        try await verifyFront(host)
+        sling.text = "Open Chrome"
+        sling.submit()
+        await sling.session.settled()
+        _ = chrome.activate()
+        try await verifyFront(chrome)
+        mic.onSegment?("Go back to Hypergravity.", true)
+        mic.pause(0.8)
+        await sling.session.settled()
+        try await verifyFront(host)
+        XCTAssertEqual(helper.operations, ["live", "send Open Chrome", "stop", "release"])
+        mic.onSegment?("Close Slingshot.", true)
+        await sling.session.settled()
+        XCTAssertFalse(sling.active || mic.isListening)
+    }
+
+    /// Replay recognition results, never microphone input. Each row contains a
+    /// case name, expected intent and the final words from the recognizer.
+    func testRecordedSpeechCommandsWhenProvided() async throws {
+        guard let path = ProcessInfo.processInfo.environment["HG_COMMAND_REPLAY"] else { return }
+        let cases = try JSONDecoder().decode([[String]].self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+        XCTAssertFalse(cases.isEmpty)
+        for row in cases {
+            guard row.count == 3 else { return XCTFail("Expected three fields") }
+            let name = row[0], intent = row[1], text = row[2]
+            if intent == "ignore" {
+                XCTAssertFalse(SlingshotPause.isStop(SlingshotPause.words(text), language: "en"), name)
+                continue
+            }
+            let helper = Helper(), mic = TestMicrophone()
+            var opened = 0
+            let sling = try make(mic, helper) { opened += 1 }
+            await mic.ready(sling.ear)
+            sling.focused(ProcessInfo.processInfo.processIdentifier)
+            sling.focused(201)
+            mic.onSegment?(text, true)
+            mic.pause(0.9)
+            await sling.session.settled()
+            XCTAssertEqual(sling.active, intent != "end", name)
+            XCTAssertEqual(opened, intent == "return" ? 1 : 0, name)
+            if intent == "other" {
+                XCTAssertTrue(helper.operations.last?.hasSuffix(" " + text) == true, name)
+            } else {
+                XCTAssertEqual(helper.operations, [], name)
+            }
+            sling.stop()
+            await sling.session.settled()
+        }
+    }
+
+    func testSpokenEndCancelsStartingTurn() async throws {
+        let helper = Helper(), mic = TestMicrophone()
+        helper.startsLive = true
+        let sling = try make(mic, helper)
+        await mic.ready(sling.ear)
+        helper.pauseCreation = { mic.onSegment?("End Slingshot.", true) }
+        sling.text = "Open Chrome"
+        sling.submit()
+        await sling.session.settled()
+        await sling.session.settled()
+        XCTAssertFalse(sling.active || mic.isListening)
+        XCTAssertEqual(helper.operations, ["start Open Chrome", "cancel"])
+        XCTAssertFalse(SlingshotPause.endsSession("and", spoken: true))
+        for typed in ["and slingshot", "closling shot", "clothesling shot"] {
+            XCTAssertFalse(SlingshotPause.endsSession(typed))
+            XCTAssertFalse(SlingshotPause.isStop(typed, language: "en", spoken: false))
+        }
+    }
+
+    func testSpokenReturnCorrectionsDoNotSendAnythingElseToChrome() async throws {
+        let helper = Helper(), mic = TestMicrophone()
+        var openings = 0
+        let sling = try make(mic, helper) { openings += 1 }
+        await mic.ready(sling.ear)
+        sling.text = "Open Chrome"
+        sling.submit()
+        await sling.session.settled()
+        sling.show(nil, isStarting: true)
+        for phrase in ["The bat Hypergravity.", "Go back.", "Hypergravity."] {
+            mic.onSegment?(phrase, true)
+            mic.pause(0.8)
+            await sling.session.settled()
+        }
+        XCTAssertGreaterThanOrEqual(openings, 1)
+        XCTAssertEqual(helper.operations, ["live", "send Open Chrome", "stop", "release"])
+        XCTAssertTrue(sling.active && mic.isListening)
+        XCTAssertFalse(sling.session.live)
+        mic.onSegment?("End Slingshot.", true)
+        mic.pause(1)
+        await sling.session.settled()
+        XCTAssertFalse(sling.active)
+        XCTAssertFalse(helper.operations.contains { $0.contains("Slingshot") })
+        sling.stop()
+    }
+
+    func testVoiceExitDoesNotConsumeLongerInstructions() async throws {
+        let helper = Helper(), mic = TestMicrophone()
+        let sling = try make(mic, helper)
+        await mic.ready(sling.ear)
+        for phrase in ["Stop recording", "End the call", "Don't close Slingshot", "Type stop", "Close this tab",
+                       "How do I end Slingshot?", "Stop Slingshot from reading aloud", "Open Hypergravity on GitHub",
+                       "Go back to the Hypergravity tab", "And Slingshot can do this too"] {
+            mic.onSegment?(phrase, true)
+            mic.pause(0.9)
+            await sling.session.settled()
+            XCTAssertTrue(mic.isListening && sling.active, phrase)
+            XCTAssertTrue(helper.operations.last?.hasSuffix(" " + phrase) == true, phrase)
+        }
+        sling.stop()
+    }
+
     func testSpokenReturnAfterOpeningChromeUsesOurWindowAndProtectsTheNextClose() async throws {
         let helper = Helper()
         let mic = TestMicrophone()
@@ -125,19 +283,21 @@ final class SlingshotTests: XCTestCase {
         await sling.session.settled()
         XCTAssertEqual(openings, 1)
         XCTAssertEqual(sling.text, "Keep my draft")
-        XCTAssertTrue(mic.isListening && sling.active && sling.session.live)
+        XCTAssertTrue(mic.isListening && sling.active)
+        XCTAssertEqual(sling.session.id, "room")
+        XCTAssertFalse(sling.session.live)
         for close in ["close", "Please close it.", "could you quit that app for me?", "exit the last app I opened"] {
             sling.text = close
             sling.submit()
             XCTAssertEqual(sling.notice, Copy.Slingshot.nameAppToClose)
         }
         await sling.session.settled()
-        XCTAssertEqual(helper.operations, ["live", "send Open Chrome"])
+        XCTAssertEqual(helper.operations, ["live", "send Open Chrome", "stop", "release"])
         sling.text = "Close Chrome"
         sling.submit()
         await sling.session.settled()
         XCTAssertNil(sling.notice)
-        XCTAssertTrue(helper.operations.last?.hasSuffix(" Close Chrome") == true)
+        XCTAssertEqual(helper.operations.suffix(2), ["live", "send Close Chrome"])
         sling.stop()
         await sling.session.settled()
     }
@@ -419,7 +579,7 @@ final class SlingshotTests: XCTestCase {
         }
     }
 
-    func testTypedAndSpokenStopsAreLocalAndLeaveTheSessionAvailable() async throws {
+    func testTypedAndSpokenTaskCancellationLeavesTheSessionAvailableUntilStop() async throws {
         let helper = Helper()
         let mic = TestMicrophone()
         let sling = try make(mic, helper)
@@ -428,11 +588,11 @@ final class SlingshotTests: XCTestCase {
         sling.submit()
         await sling.session.settled()
         sling.show(nil, isStarting: true)
-        sling.text = "Stop."
+        sling.text = "Stop this task."
         sling.submit()
         await sling.session.settled()
         XCTAssertEqual(helper.operations, ["live", "send Draft a note", "stop"])
-        mic.onSegment?("Actually stop", true)
+        mic.onSegment?("Wait", true)
         await sling.session.settled()
         XCTAssertEqual(helper.operations.suffix(2), ["stop", "stop"])
         XCTAssertTrue(mic.isListening && sling.active && sling.session.live)
@@ -441,6 +601,38 @@ final class SlingshotTests: XCTestCase {
         sling.submit()
         await sling.session.settled()
         XCTAssertEqual(helper.operations.last, "send Stop recording tomorrow")
+        sling.text = "Stop."
+        sling.submit()
+        await sling.session.settled()
+        XCTAssertFalse(sling.active || mic.isListening || sling.session.live)
+        XCTAssertEqual(helper.operations.suffix(2), ["stop", "release"])
+    }
+
+    func testPreviousAppOnlyChangesWhenTheForegroundAppChanges() async throws {
+        let helper = Helper(), mic = TestMicrophone()
+        var openings = 0
+        let sling = try make(mic, helper) { openings += 1 }
+        await mic.ready(sling.ear)
+        sling.focused(ProcessInfo.processInfo.processIdentifier)
+        sling.focused(201)
+        sling.focused(201)
+        mic.onSegment?("Go back.", true)
+        mic.pause(0.8)
+        XCTAssertEqual(openings, 1)
+        XCTAssertTrue(helper.operations.isEmpty)
+        mic.onSegment?("Go back to high gravity.", true)
+        mic.pause(0.8)
+        XCTAssertEqual(openings, 2)
+        mic.onSegment?("Go back one page in Chrome", true)
+        mic.pause(0.8)
+        await sling.session.settled()
+        XCTAssertEqual(helper.operations.last, "send Go back one page in Chrome")
+        sling.focused(202)
+        mic.onSegment?("Go back.", true)
+        mic.pause(0.8)
+        await sling.session.settled()
+        XCTAssertEqual(openings, 2)
+        XCTAssertTrue(helper.operations.last?.hasSuffix(" Go back.") == true)
         sling.stop()
     }
 

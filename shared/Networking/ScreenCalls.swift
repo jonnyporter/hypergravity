@@ -18,7 +18,7 @@ struct MacFacts: Decodable, Sendable {
     }
 
     var canSee: Bool {
-        locked == false && recording == true && (mode == "see" || mode == "control")
+        prepared != false && locked == false && recording == true && (mode == "see" || mode == "control")
     }
 
     var offersRetry: Bool { !canSee && !canPrepare && locked != true }
@@ -82,6 +82,25 @@ struct ScreenAccess: Decodable, Sendable {
     let decision: ScreenDecision?
     let prepared: Bool?
     let mode: String?
+
+    enum Step { case phone, choose, checking, recording, input, viewOnly, control, unavailable }
+
+    /// A saved grant doesn't by itself tell us whether the computer can supply input or pictures.
+    func setup(granted: Set<String>?) -> Step {
+        guard prepared == true else { return .phone }
+        guard mode != "off" else { return .choose }
+        guard mode == "see" || mode == "control" else { return .unavailable }
+        guard let granted else { return .checking }
+        guard granted.contains("screen") else { return .recording }
+        if mode == "see" { return .viewOnly }
+        return granted.contains("accessibility") ? .control : .input
+    }
+}
+
+extension DeviceIdentity {
+    var canPrepareScreen: Bool {
+        kind == .phone && rights == .all && id != "me" && !id.isEmpty
+    }
 }
 
 extension APIClient {

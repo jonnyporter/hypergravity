@@ -80,7 +80,7 @@ struct WorkerChoice: View {
             if who == .thisMac, !window.isSingle {
                 extras.append(ChooserDesk.Extra(title: Copy.Screen.labelModelsAndMemory) {
                     close()
-                    if let openModels { openModels() } else { window.showMac() }
+                    if let openModels { openModels() } else { window.showMac(.downloadedModels) }
                 })
             }
             return extras

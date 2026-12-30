@@ -1371,13 +1371,14 @@ final class ModelsWork {
     }
 
     private func performSearch(_ text: String, immediate: Bool) {
-        query = text
+        let trimmed = Self.catalogQuery(text)
+        // Keep spaces in a typed name. Never send or retain a link's query string.
+        query = trimmed == text.trimmingCharacters(in: .whitespacesAndNewlines) ? text : trimmed
         searchGeneration &+= 1
         let generation = searchGeneration
         searchTask?.cancel()
         searchTask = nil
 
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             isSearching = false
             lastSearchFailed = false

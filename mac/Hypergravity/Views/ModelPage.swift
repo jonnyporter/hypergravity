@@ -34,7 +34,7 @@ struct ModelPage: View {
     var body: some View {
         VStack(spacing: 0) {
             TopBar(hasRule: false) {
-                BackBarButton(title: Copy.Models.back) { window.macPage = .overview }
+                BackBarButton(title: Copy.Models.back) { window.backFromModelPage() }
                     .ignoresLengthFieldCommit()
                 Spacer()
             }
@@ -84,7 +84,7 @@ struct ModelPage: View {
                     defer { isConfirmingTrash = false }
                     await app.confirmTrashModel()
                     if model == nil && work?.problem(for: modelID) == nil {
-                        window.macPage = .overview
+                        window.backFromModelPage()
                     }
                 }
             }
@@ -417,7 +417,7 @@ struct ModelPage: View {
         case let .open(nextID):
             window.macPage = .model(nextID)
         case .close:
-            window.macPage = .overview
+            window.backFromModelPage()
         }
     }
 

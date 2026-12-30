@@ -2,6 +2,17 @@ import CryptoKit
 import Foundation
 import LocalAuthentication
 
+extension AppState {
+    func registerScreen(device: String, client: APIClient) async throws {
+        guard isConnected, client === apiClient, !deviceIdentityUnsupported, let current = deviceIdentity,
+              current.id == device, current.canPrepareScreen else { throw CancellationError() }
+        let key = try ScreenProof.prepare(device)
+        try Task.checkCancellation()
+        let access = try await client.offerScreenKey(key)
+        guard access.prepared == true else { throw ScreenProof.Failure.unavailable }
+    }
+}
+
 /// One key per pairing. Only the wrapped representation is in this phone's Keychain.
 enum ScreenProof {
     enum Failure: Error { case unavailable }

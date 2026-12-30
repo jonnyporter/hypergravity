@@ -45,8 +45,9 @@ async def test_the_size_that_suits_this_mac_is_chosen(site: Site, there: Hub, tm
     files = {f"big-{q}.gguf": gguf(tmp_path, f"big-{q}", more=n) for q, n in sizes.items()}
     files |= {"mmproj-F16.gguf": gguf(tmp_path, "mmproj-F16", "clip"), "imatrix.gguf": b"GGUF",
               "sub/big-Q3_K_M-00001-of-00002.gguf": b"GGUF", "../out.gguf": b"GGUF"}
-    site.add("maker/big-7B-GGUF", files, gguf={"architecture": "qwen3"})
+    site.add("maker/big-7B-GGUF", files, gguf={"architecture": "qwen3"}, downloads=4321)
     (offer,) = await there.search("big")
+    assert offer.download_count == 4321
     assert {v.found.quant for v in offer.variants} == set(sizes)
     assert offer.licence == "mit" and offer.variants[0].found.params == "7B"
     # Each comes with the part that sees.
@@ -64,8 +65,9 @@ async def test_one_model_in_several_repositories_is_one_offer(site: Site, there:
         made = make_mlx(tmp_path / str(bits), quantization_config={"bits": bits})
         files = {f.name: f.read_bytes() for f in made.iterdir()}
         site.add(f"maker/qwen3-4B-MLX-{bits}bit", files, config=json.loads(files["config.json"]),
-                 safetensors={"totalFileSize": size})
+                 safetensors={"totalFileSize": size}, downloads=bits)
     offers = await there.search("qwen3")
+    assert offers[0].download_count == 12
     assert [[(v.found.quant, v.found.size) for v in o.variants] for o in offers] == [
         [("4-bit", 4 * GB), ("8-bit", 8 * GB)]
     ]
@@ -96,6 +98,24 @@ async def test_a_name_or_a_page_is_found_at_once(site: Site, there: Hub, tmp_pat
     asked = len(site.asked)
     await there.search(wanted)
     assert len(site.asked) == asked
+
+
+async def test_one_unavailable_format_does_not_hide_other_models(
+    there: Hub, site: Site, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    site.add("maker/still-here-GGUF", {"a-Q4_K_M.gguf": gguf(tmp_path, "a-Q4_K_M")}, gguf={"architecture": "qwen3"})
+    original = there._list
+
+    async def partial(wanted: str, kind: str, more: tuple[str, ...]) -> list[dict[str, Any]]:
+        if kind == "mlx":
+            raise HubError(words.SITE_TROUBLE)
+        return await original(wanted, kind, more)
+
+    monkeypatch.setattr(there, "_list", partial)
+    (found,) = await there.search("still-here")
+    assert found.repo == "maker/still-here-GGUF"
+    with pytest.raises(HubError):
+        await there.search("missing")
 
 
 async def test_no_internet_and_strange_answers(there: Hub, site: Site) -> None:
@@ -198,6 +218,8 @@ async def test_there_is_a_suggestion_for_every_mac(
     assert {8: 1, 16: 2}.get(memory, 3) <= len(rows) <= 4 and answer["line"] is None
     for row in rows:
         assert row["fit"] == "yes" and row["context_auto"] >= fit.USEFUL and row["note"]
+        chosen = next(v for v in row["variants"] if v["repo"] == row["repo"] and v["variant"] == row["variant"])
+        assert chosen["context_auto"] == row["context_auto"]
         assert row["architecture"] in families.LLAMA_FAMILIES and row["licence"] and row["uses_tools"]
         assert (row["room_line"] is None) == (row["size_bytes"] < 10 * GB)
     # None twice, also when it is good for two things.

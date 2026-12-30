@@ -145,7 +145,7 @@ struct SlingshotView: View {
                 IconButton(.outside, Copy.Screen.labelOpenInWindow, size: 16, color: HG.muted, action: sling.openInWindow)
             } else if sling.ready && !sling.session.sending, let worker = sling.worker ?? app.suggestedWorker {
                 WorkerChoice(worker: worker, effort: $sling.effort, context: $sling.context, isFast: $sling.isFast,
-                             openModels: { Desk.shared.showMac() }) {
+                             openModels: { Desk.shared.openMain().showMac(.downloadedModels) }) {
                     sling.worker = $0
                 }
                 .frame(minWidth: 86, alignment: .trailing)
@@ -263,7 +263,11 @@ struct SlingshotView: View {
                     Text(Copy.FirstStart.noWorkerToStart).type(bodyStyle).foregroundStyle(HG.muted)
                     HStack(spacing: 18) {
                         Button(Copy.Agents.name) { Desk.shared.openSettings(.agents) }
-                        Button(Copy.Models.getAModel) { Desk.shared.openMain().showMac(.getModel) }
+                        Button { Desk.shared.openMain().showMac(.getModel) } label: {
+                            Label(Copy.Models.getAModel, systemImage: "magnifyingglass")
+                                .frame(maxWidth: .infinity, minHeight: 36).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.macPill(isFilled: false, height: 36))
                     }
                     .buttonStyle(.macQuiet(HG.accentText, .macRowStrong))
                 case .loading(let model):

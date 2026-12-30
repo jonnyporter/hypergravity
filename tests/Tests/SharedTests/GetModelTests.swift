@@ -1366,3 +1366,94 @@ struct GetModelTests {
         }
     }
 }
+
+struct CatalogFilterTests {
+    private let gguf = ModelOffer(repo: "org/local", displayName: "Local", downloadCount: 800,
+                                  engine: "llama", sizeBytes: 900, contextAuto: 4096, isVision: true)
+    private let mlx = ModelOffer(repo: "org/apple", displayName: "Apple", downloadCount: 420,
+                                 engine: "mlx", sizeBytes: 450, fit: .tight, contextAuto: 8192,
+                                 isVision: true, usesTools: false, thinks: true)
+    private let unknown = ModelOffer(repo: "org/other", displayName: "Other", fit: .no)
+
+    @Test func resultsAreUniqueAndFiltersCompose() {
+        let input = [mlx, gguf, gguf, unknown]
+        var filter = CatalogFilter()
+        #expect(filter.results(input) == [mlx, gguf, unknown])
+        filter.format = .mlx
+        filter.vision = true
+        filter.thinks = true
+        #expect(filter.results(input) == [mlx])
+        filter.tools = true
+        #expect(filter.results(input).isEmpty)
+        #expect(filter.count == 4)
+        filter.clear()
+        filter.fits = true
+        #expect(filter.results(input) == [gguf])
+        filter.format = .gguf
+        #expect(filter.results(input) == [gguf])
+        #expect(CatalogFilter.countLine(0, total: 0) == "0 results")
+        #expect(CatalogFilter.countLine(1, total: 1) == "1 result")
+        #expect(CatalogFilter.countLine(1, total: 3) == "1 of 3 results")
+    }
+
+    @Test func orderUsesAvailableMetadataAndKeepsUnknownValuesLast() throws {
+        let input = [unknown, mlx, gguf]
+        #expect(CatalogFilter(order: .popular).results(input) == [gguf, mlx, unknown])
+        #expect(CatalogFilter(order: .long).results(input) == [mlx, gguf, unknown])
+        #expect(CatalogFilter(order: .small).results(input) == [mlx, gguf, unknown])
+        let data = Data(#"{"models":[{"repo":"a/b","download_count":730},{"repo":"c/d"}]}"#.utf8)
+        let decoded = try JSONDecoder().decode(ModelOffersResponse.self, from: data)
+        #expect(decoded.models.map(\.downloadCount) == [730, nil])
+    }
+
+    @Test func filesPutTheRecommendationFirstAndSearchAcrossTerms() {
+        let variants = [
+            ModelOffer.Variant(repo: "org/repo", variant: "heavy", quantFormat: "Q8", fit: .no),
+            ModelOffer.Variant(repo: "org/repo", variant: "small", quantFormat: "Q3"),
+            ModelOffer.Variant(repo: "org/repo", variant: "balanced", quantFormat: "Q4")
+        ]
+        let offer = ModelOffer(repo: "org/repo", displayName: "Name", variant: "balanced", variants: variants)
+        guard case let .offer(item) = GetModelRow.make(offer: offer, selectedVariantID: variants[1].id)
+        else { Issue.record("Expected a remote offer"); return }
+        let choices = item.details.variants
+        let preferred = variants[2].id
+        #expect(CatalogFiles.visible(choices, recommended: preferred, query: "").map(\.title) == ["Q4", "Q3", "Q8"])
+        #expect(CatalogFiles.visible(choices, recommended: preferred, query: " SMALL q3 ").map(\.id) == [variants[1].id])
+        #expect(CatalogFiles.visible(choices, recommended: preferred, query: "q8 small").isEmpty)
+    }
+
+    @Test func detailDownloadFollowsSelectedFileAndRechecksFit() {
+        let big = ModelOffer.Variant(repo: "a/b", variant: "big", quantFormat: "Q8", sizeBytes: 8_000_000_000, fit: .no)
+        let small = ModelOffer.Variant(repo: "a/b", variant: "small", quantFormat: "Q4", sizeBytes: 4_000_000_000, contextAuto: 32768)
+        let item = ModelOffer(repo: "a/b", displayName: "Example", engine: "llama", variant: big.variant,
+                              sizeBytes: big.sizeBytes, variants: [big, small], fit: .no)
+        guard case let .offer(original) = GetModelRow.make(offer: item, selectedVariantID: big.id, device: .phone),
+              case let .offer(chosen) = GetModelRow.make(offer: item, selectedVariantID: small.id, device: .phone)
+        else { Issue.record("Expected remote offers"); return }
+        #expect(original.action == nil)
+        #expect(chosen.action == .get(repo: small.repo, variant: small.variant))
+        #expect(chosen.sizeText == ModelRowWords.sizeText(bytes: small.sizeBytes))
+        #expect(chosen.details.facts.contains { $0.kind == .longestConversation && $0.value == ContextScale.label(32768) })
+        #expect(item.summary(for: small).contains("Q4"))
+        #expect(item.context(for: small) == 32768)
+        #expect(CatalogFilter(fits: true).results([item], active: [item.id: small]) == [item])
+        #expect(CatalogFilter(fits: true).results([item], active: [item.id: big]).isEmpty)
+        #expect(chosen.details.variants.filter(\.isSelected).map(\.id) == [small.id])
+    }
+
+    @Test @MainActor func pastedLinksNeverSendCredentialsInTheSearchField() async {
+        let helper = SuggestedControllingModels()
+        await helper.setSearchHandler { _ in ModelOffersResponse() }
+        let work = ModelsWork(helper, searchDelay: .milliseconds(10))
+        work.search("https://huggingface.co/Maker/Repo/tree/main?token=test#fragment")
+        work.searchNow()
+        await work.settled()
+        #expect(work.query == "Maker/Repo")
+        #expect(await helper.searchCalls == ["Maker/Repo"])
+        work.search("data with ")
+        #expect(work.query == "data with ")
+        work.search("https://example.org/private?token=test")
+        await work.settled()
+        #expect(await helper.searchCalls == ["Maker/Repo"])
+    }
+}

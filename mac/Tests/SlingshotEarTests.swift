@@ -233,7 +233,7 @@ final class SlingshotEarTests: XCTestCase {
         var sent: [String] = []
         var stopped = 0
         ear.sent = { sent.append($0) }
-        ear.stopped = { stopped += 1 }
+        ear.stopped = { end in XCTAssertTrue(end); stopped += 1 }
         await mic.ready(ear)
         mic.onSegment?("Make it", false)
         XCTAssertEqual(ear.partial, "Make it")
@@ -269,7 +269,7 @@ final class SlingshotEarTests: XCTestCase {
         let ear = SlingshotEar(input: mic, now: { mic.time })
         var sent: [String] = [], stopped = 0, talks = 0
         ear.sent = { sent.append($0) }
-        ear.stopped = { stopped += 1 }
+        ear.stopped = { _ in stopped += 1 }
         ear.talks = { talks += 1 }
         await mic.ready(ear)
         for _ in 0..<40 { mic.pause(0.1, rms: 0.09) }

@@ -8,6 +8,7 @@ enum Route: Hashable {
     case appsHere
     case model(String)
     case getModel
+    case downloadedModels
     case loading
     case connection
     case notifications

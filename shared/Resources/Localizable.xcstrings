@@ -4790,6 +4790,17 @@
         }
       }
     },
+    "Chooser.hub": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search Hugging Face"
+          }
+        }
+      }
+    },
     "Chooser.inMemory": {
       "extractionState": "manual",
       "localizations": {
@@ -16528,6 +16539,17 @@
         }
       }
     },
+    "MacCheck.allowHands": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow Hypergravity Hands in System Settings, then return here."
+          }
+        }
+      }
+    },
     "MacCheck.allowInput": {
       "extractionState": "manual",
       "localizations": {
@@ -16693,6 +16715,17 @@
         }
       }
     },
+    "MacCheck.controlAllowed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screen Recording and Accessibility are allowed."
+          }
+        }
+      }
+    },
     "MacCheck.denied": {
       "extractionState": "manual",
       "localizations": {
@@ -16711,6 +16744,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Use your computer’s pointer and keyboard from this phone. Confirm each time. Tap Stop to disconnect."
+          }
+        }
+      }
+    },
+    "MacCheck.direct": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Touch"
           }
         }
       }
@@ -16847,6 +16891,28 @@
         }
       }
     },
+    "MacCheck.padHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Swipe to aim. Tap to click. Hold for a right-click or drag. Scroll with two fingers."
+          }
+        }
+      }
+    },
+    "MacCheck.pairingNote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose how this phone can use your screen. You can change this in Settings › Connection."
+          }
+        }
+      }
+    },
     "MacCheck.permissions": {
       "extractionState": "manual",
       "localizations": {
@@ -16858,6 +16924,61 @@
         }
       }
     },
+    "MacCheck.phoneFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t prepare this phone. Check that you have a passcode and try again."
+          }
+        }
+      }
+    },
+    "MacCheck.phoneIntro": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set up remote desktop while you’re at your computer. Approve this phone there. You’ll confirm on your phone each time you connect."
+          }
+        }
+      }
+    },
+    "MacCheck.phoneNext": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue setup"
+          }
+        }
+      }
+    },
+    "MacCheck.phoneReady": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your computer allows remote control. Try it over cellular before leaving."
+          }
+        }
+      }
+    },
+    "MacCheck.phoneTest": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Test remote desktop"
+          }
+        }
+      }
+    },
     "MacCheck.prepare": {
       "extractionState": "manual",
       "localizations": {
@@ -16865,6 +16986,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Set up viewing"
+          }
+        }
+      }
+    },
+    "MacCheck.preparePhone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Hypergravity on this phone. If setup doesn’t appear, open Remote desktop and tap Set up viewing."
           }
         }
       }
@@ -16898,6 +17030,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "Allow screen recording for Hypergravity Hands on your computer."
+          }
+        }
+      }
+    },
+    "MacCheck.relayOffline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Relay offline. Check your connection before leaving."
+          }
+        }
+      }
+    },
+    "MacCheck.relayOnline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Relay connected"
+          }
+        }
+      }
+    },
+    "MacCheck.remote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remote desktop"
+          }
+        }
+      }
+    },
+    "MacCheck.remoteDetail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View the screen or control the pointer and keyboard from this phone."
           }
         }
       }
@@ -16974,7 +17150,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open Hypergravity on the computer. In Settings, open Connection. Choose screen access for this phone."
+            "value": "On your computer, choose See or See and control in the pairing window or in Settings › Connection. Confirm access there."
           }
         }
       }
@@ -17045,6 +17221,17 @@
         }
       }
     },
+    "MacCheck.trackpad": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trackpad"
+          }
+        }
+      }
+    },
     "MacCheck.unavailable": {
       "extractionState": "manual",
       "localizations": {
@@ -17111,6 +17298,17 @@
         }
       }
     },
+    "MacCheck.verifyRemote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Before you leave, turn off Wi-Fi on your phone and try Remote desktop. Keep this computer awake and unlocked."
+          }
+        }
+      }
+    },
     "MacCheck.verifying": {
       "extractionState": "manual",
       "localizations": {
@@ -17129,6 +17327,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "View screen"
+          }
+        }
+      }
+    },
+    "MacCheck.viewAllowed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screen Recording is allowed. This phone can only view."
           }
         }
       }
@@ -18859,6 +19068,413 @@
       },
       "comment": "System language"
     },
+    "ModelBrowser.back": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back to results"
+          }
+        }
+      }
+    },
+    "ModelBrowser.context": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} context"
+          }
+        }
+      }
+    },
+    "ModelBrowser.details": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model details"
+          }
+        }
+      }
+    },
+    "ModelBrowser.download": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download"
+          }
+        }
+      }
+    },
+    "ModelBrowser.downloadTo": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download to computer"
+          }
+        }
+      }
+    },
+    "ModelBrowser.downloads": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hub downloads"
+          }
+        }
+      }
+    },
+    "ModelBrowser.family": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Architecture"
+          }
+        }
+      }
+    },
+    "ModelBrowser.features": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capabilities"
+          }
+        }
+      }
+    },
+    "ModelBrowser.file": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File"
+          }
+        }
+      }
+    },
+    "ModelBrowser.fileSize": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download size"
+          }
+        }
+      }
+    },
+    "ModelBrowser.filtered": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} of {2} results"
+          }
+        }
+      }
+    },
+    "ModelBrowser.filters": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filters"
+          }
+        }
+      }
+    },
+    "ModelBrowser.findFile": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filter by file name or precision"
+          }
+        }
+      }
+    },
+    "ModelBrowser.findNote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Browse Hugging Face and choose a model to download."
+          }
+        }
+      }
+    },
+    "ModelBrowser.formats": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All formats"
+          }
+        }
+      }
+    },
+    "ModelBrowser.formatsHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Smaller files use less memory. Higher precision can improve answers."
+          }
+        }
+      }
+    },
+    "ModelBrowser.gated": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Access required"
+          }
+        }
+      }
+    },
+    "ModelBrowser.hub": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View on Hugging Face"
+          }
+        }
+      }
+    },
+    "ModelBrowser.library": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloaded models"
+          }
+        }
+      }
+    },
+    "ModelBrowser.long": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Longest context"
+          }
+        }
+      }
+    },
+    "ModelBrowser.manage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manage local models and downloads."
+          }
+        }
+      }
+    },
+    "ModelBrowser.noMatches": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No models match these filters."
+          }
+        }
+      }
+    },
+    "ModelBrowser.order": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Relevance"
+          }
+        }
+      }
+    },
+    "ModelBrowser.parameters": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parameters"
+          }
+        }
+      }
+    },
+    "ModelBrowser.popular": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Most downloads"
+          }
+        }
+      }
+    },
+    "ModelBrowser.reasoning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reasoning"
+          }
+        }
+      }
+    },
+    "ModelBrowser.recommended": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recommended"
+          }
+        }
+      }
+    },
+    "ModelBrowser.reset": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear filters"
+          }
+        }
+      }
+    },
+    "ModelBrowser.result": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 result"
+          }
+        }
+      }
+    },
+    "ModelBrowser.results": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{1} results"
+          }
+        }
+      }
+    },
+    "ModelBrowser.retry": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retry search"
+          }
+        }
+      }
+    },
+    "ModelBrowser.search": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search models"
+          }
+        }
+      }
+    },
+    "ModelBrowser.small": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Smallest file"
+          }
+        }
+      }
+    },
+    "ModelBrowser.sort": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sort by"
+          }
+        }
+      }
+    },
+    "ModelBrowser.source": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repository"
+          }
+        }
+      }
+    },
+    "ModelBrowser.tools": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tools"
+          }
+        }
+      }
+    },
+    "ModelBrowser.vision": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vision"
+          }
+        }
+      }
+    },
     "ModelInfo.fitText": {
       "extractionState": "manual",
       "localizations": {
@@ -19234,7 +19850,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Get a model"
+            "value": "Search models"
           }
         }
       },
@@ -48975,7 +49591,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Speak or type from any app. Slingshot stays on until you stop it."
+            "value": "Say “Stop” or “End Slingshot” to close it. Say “Wait” to stop the task and keep listening."
           }
         }
       }

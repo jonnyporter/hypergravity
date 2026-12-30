@@ -8,6 +8,14 @@ This is the technical part of the plan for models that run on this Mac. The firs
 - A person with models from LM Studio, Hugging Face tools, Ollama or llama.cpp sees them at once. They are used where they are. Nothing is copied, moved or changed.
 - LM Studio is one possible source. It is never needed.
 
+## Finding and managing a model
+
+The computer overview has two full-width links. **Downloaded models** opens the local library, active downloads, controls and folder information. **Search models** opens suggestions and Hugging Face search. In the composer, an explicit catalog action sends a search. Typing in the local chooser alone stays local. Both the catalog field and the chooser discard query parameters on pasted links. An iPhone controls downloads on its paired computer.
+
+The count covers distinct model offers returned by the helper. It excludes separate files in the same offer. The helper examines up to 16 candidate groups from the available engines. One format can still supply results when the other is offline. Relevance preserves the helper's order. The other sorts use reported download count, file size or estimated context. Unknown values sort last. File selection updates the summary and the download request together. A selected file with unknown context does not inherit another file’s estimate.
+
+Open a result to compare size, memory fit, publisher, architecture, features, license and repository. The file picker starts with the default choice and keeps a stable order while the selection changes. With more than eight files, the filter matches file names and precision. The action below the details uses the same live transfer state and unload confirmation as the library. Gated models lead to their repository.
+
 ## The parts
 
 ```
@@ -118,8 +126,9 @@ A helper is no row of its own. It is fetched along with a new model where the me
 | --- | --- |
 | `repo` | Its name on huggingface.co |
 | `display_name`, `publisher`, `architecture`, `params_label` | |
+| `download_count` | Optional Hub download count summed across the distinct repositories in the result. Omit the label if the figure is unavailable. |
 | `engine`, `variant`, `quant_format`, `size_bytes` | Of the variant that was chosen for this Mac |
-| `variants` | All there are, also the chosen one: `repo`, `variant`, `quant_format`, `size_bytes`, `fit`. For MLX each has a `repo` of its own, so start a download with the `repo` of the variant |
+| `variants` | All there are, also the chosen one: `repo`, `variant`, `quant_format`, `size_bytes`, `fit`, `context_auto`. For MLX each has a `repo` of its own, so start a download with the `repo` of the variant |
 | `fit`, `context_auto`, `is_vision`, `uses_tools`, `thinks` | |
 | `licence`, `licence_line` | |
 | `gated`, `gated_line`, `page` | It asks for an account and a yes to its terms there. The app opens `page` |

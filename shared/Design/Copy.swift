@@ -2375,7 +2375,7 @@ enum Copy {
         static var searchOrPaste: String { tr("Models.searchOrPaste", "Search for a model, or paste a link to one.") }
         // words: draft
         /// Where: filled button when there are no models on this Mac yet. Longest: 16.
-        static var getAModel: String { tr("Models.getAModel", "Get a model") }
+        static var getAModel: String { tr("Models.getAModel", "Search models") }
         // words: draft
         /// Where: placeholder page until the get-a-model page is built. Longest: 60.
         static var getModelNote: String { tr("Models.getModelNote", "Downloading models from here isn’t available yet.") }
@@ -5604,7 +5604,7 @@ enum Copy {
         static var muted: String { tr("Slingshot.muted", "Muted") } // words: draft
         static var name: String { tr("Slingshot.name", "Slingshot") }
         static var title: String { tr("Slingshot.title", "Take over my computer") }
-        static var note: String { tr("Slingshot.liveNote", "Speak or type from any app. Slingshot stays on until you stop it.") } // words: draft
+        static var note: String { tr("Slingshot.liveNote", "Say “Stop” or “End Slingshot” to close it. Say “Wait” to stop the task and keep listening.") } // words: draft
         static var open: String { tr("Slingshot.open", "Open") }
         static var example: String { tr("Slingshot.example", "Try “Open my calendar.”") } // words: draft
         static var askMore: String { tr("Slingshot.askMore", "What next?") }

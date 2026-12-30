@@ -18,6 +18,8 @@ struct MacView: View {
             case let .model(id):
                 ModelPage(modelID: id)
                     .id(id)
+            case .downloadedModels:
+                DownloadedModelsView()
             case .getModel:
                 GetModelView()
             case .tools:
@@ -96,8 +98,6 @@ private struct MacOverview: View {
 
     var morningReport: SpeechScript.MorningReport? = nil
 
-    @State private var search = ""
-    @State private var showsFoldersSheet = false
     @State private var agentsRouteReturned404 = false
     @State private var showsGuardSettings = false
     @State private var expandedWorkerIDs: Set<String> = []
@@ -114,15 +114,6 @@ private struct MacOverview: View {
 
     private var rows: [ModelInfo] {
         work?.rows ?? app.models
-    }
-
-    private var filtered: [ModelInfo] {
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return rows }
-        return rows.filter { model in
-            [model.displayName, model.id, model.architecture, model.paramsLabel, model.quantFormat]
-                .contains { $0.localizedStandardContains(query) }
-        }
     }
 
     private var topProblem: String? {
@@ -197,6 +188,9 @@ private struct MacOverview: View {
                         }
                         .padding(.bottom, 20)
                     }
+                    ModelDestinations(count: rows.count, library: { window.openModelPage(.downloadedModels) },
+                                      search: canGetModel ? { window.openModelPage(.getModel) } : nil)
+                        .padding(.bottom, 24)
                     agentsSection
                         .padding(.bottom, app.workersSupported ? 0 : 28)
                     if app.workersSupported {
@@ -214,7 +208,6 @@ private struct MacOverview: View {
                     if let work, work.hasLoaded, app.usesLMStudio, app.modelServer != .noModels {
                         ModelNotice().padding(.bottom, 20)
                     }
-                    modelsSection
                     if tools.showsOverviewRow, let snapshot = tools.snapshot {
                         toolsSection(snapshot)
                             .padding(.top, 28)
@@ -278,11 +271,6 @@ private struct MacOverview: View {
         .onChange(of: morningReport) { _, next in
             if let next {
                 morningReportAudio.setInjectedReport(next)
-            }
-        }
-        .sheet(isPresented: $showsFoldersSheet) {
-            if let work = app.modelsWork {
-                ModelFoldersSheet(work: work)
             }
         }
         .sheet(isPresented: $showsGuardSettings) {
@@ -687,6 +675,68 @@ private struct MacOverview: View {
             .accessibilityElement(children: .combine)
         }
     }
+}
+
+private struct DownloadedModelsView: View {
+    @Environment(AppModel.self) private var app
+    @Environment(WindowModel.self) private var window
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var search = ""
+    @State private var showsFoldersSheet = false
+
+    private var work: ModelsWork? { app.modelsWork }
+
+    private var rows: [ModelInfo] {
+        work?.rows ?? app.models
+    }
+
+    private var filtered: [ModelInfo] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return rows }
+        return rows.filter { model in
+            [model.displayName, model.id, model.architecture, model.paramsLabel, model.quantFormat]
+                .contains { $0.localizedStandardContains(query) }
+        }
+    }
+
+    private var canGetModel: Bool {
+        !(work?.hasLoaded == true && work?.supportsLocalModels == false)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TopBar {
+                BackBarButton(title: Copy.Models.back) { window.backFromModelPage() }
+                Spacer()
+                if canGetModel {
+                    Button(BrowserWords.search) { window.openModelPage(.getModel) }
+                        .buttonStyle(.macPill(isFilled: false))
+                }
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(BrowserWords.library).type(.macTitle).foregroundStyle(HG.ink)
+                        .accessibilityAddTraits(.isHeader)
+                    if let problem = work?.problem ?? app.problem {
+                        ProblemLine(text: problem) {
+                            work?.dismissProblem()
+                            app.problem = nil
+                        }
+                    }
+                    modelsSection
+                }
+                .frame(maxWidth: 640, alignment: .leading)
+                .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 40)
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .onAppear { app.refresh(all: true) }
+        .sheet(isPresented: $showsFoldersSheet) {
+            if let work = app.modelsWork {
+                ModelFoldersSheet(work: work)
+            }
+        }
+    }
 
     private var listNotice: ModelListNotice {
         ModelListNotice.make(
@@ -706,25 +756,7 @@ private struct MacOverview: View {
         let found = filtered
         let notice = listNotice
         VStack(alignment: .leading, spacing: 0) {
-            if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 4) {
-                    MacLabel(Copy.Models.listHeading(on: .mac))
-                    if !list.isEmpty, canGetModel {
-                        getModelLink
-                    }
-                }
-                .padding(.bottom, 8)
-            } else {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    MacLabel(Copy.Models.listHeading(on: .mac))
-                    if !list.isEmpty, canGetModel {
-                        getModelLink
-                    }
-                }
-                .padding(.bottom, 8)
-            }
-
-            if list.count > 6 {
+            if list.count > 1 || !search.isEmpty {
                 TextField("", text: $search, prompt: Text(Copy.Models.search).foregroundStyle(HG.dim))
                     .textFieldStyle(.plain)
                     .type(.macRow)
@@ -757,7 +789,7 @@ private struct MacOverview: View {
                         offers: offers,
                         disabledOffers: Set(offers.filter { !canRun($0) }),
                         problem: work?.problem(for: model),
-                        onOpen: { window.macPage = .model(model.id) },
+                        onOpen: { window.openModelPage(.model(model.id)) },
                         onOffer: { run($0) },
                         onDismissProblem: { work?.dismissProblem(for: model.id) }
                     )
@@ -779,12 +811,6 @@ private struct MacOverview: View {
         }
     }
 
-    private var getModelLink: some View {
-        Button(Copy.Models.getAModel) { window.macPage = .getModel }
-            .buttonStyle(.macQuiet(HG.accentText))
-            .fixedSize()
-    }
-
     @ViewBuilder
     private func emptyModels(for notice: ModelListNotice) -> some View {
         let isWaitingForFirstScan = work?.hasLoaded != true || work?.isLooking == true
@@ -800,10 +826,6 @@ private struct MacOverview: View {
                     .type(.macRow)
                     .foregroundStyle(HG.muted)
                     .fixedSize(horizontal: false, vertical: true)
-                if canGetModel {
-                    Button(Copy.Models.getAModel) { window.macPage = .getModel }
-                        .buttonStyle(.macPill(isFilled: false))
-                }
             }
             .padding(.vertical, 16)
             .frame(maxWidth: .infinity, alignment: .leading)

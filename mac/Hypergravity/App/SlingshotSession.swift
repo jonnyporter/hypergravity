@@ -182,7 +182,8 @@ final class SlingshotSession {
         if last.content == pending || !sending { pending = "" }
     }
 
-    /// A spoken stop only ends the run. Sleep or loss of the helper also gives up the screen.
+    /// A task cancellation keeps the conversation. Returning to the host also gives up
+    /// the screen. Ending Slingshot closes the session and invalidates pending turns.
     func halt(release: Bool, close: Bool = false) {
         let release = release || changingPermissions
         generation &+= 1

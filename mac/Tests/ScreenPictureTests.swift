@@ -19,6 +19,82 @@ import XCTest
         XCTAssertFalse(facts("off", prepared: false).offersRetry)
     }
 
+    /// Optionally render a response from the real catalog and exercise the empty
+    /// space between the labels and trailing icons. Events stay in this test window.
+    func testCatalogLayoutAndTapTargets() throws {
+        guard let path = ProcessInfo.processInfo.environment["HG_CATALOG_PICTURES"] else { return }
+        let folder = URL(fileURLWithPath: path)
+        let response = try JSONDecoder().decode(ModelOffersResponse.self,
+            from: Data(contentsOf: folder.appendingPathComponent("qwen.json")))
+        let models = response.models
+        let first = try XCTUnwrap(models.first)
+        let choice = GetModelRow.defaultVariant(for: first)
+        func render<V: View>(_ name: String, _ view: V) throws {
+            let host = NSHostingView(rootView: view.environment(\.colorScheme, .dark))
+            host.appearance = NSAppearance(named: .darkAqua)
+            host.frame = CGRect(origin: .zero, size: host.fittingSize)
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            host.layoutSubtreeIfNeeded()
+            let image = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: image)
+            let data = try XCTUnwrap(image.representation(using: .png, properties: [:]))
+            try data.write(to: folder.appendingPathComponent(name + ".png"))
+        }
+        var actions: [String] = []
+        let destinations = ModelDestinations(count: 3, library: { actions.append("library") },
+                                             search: { actions.append("search") })
+        let firstRow = CatalogResult(offer: first, row: GetModelRow.make(offer: first), open: { actions.append("detail") })
+        for width: CGFloat in [335, 600] {
+            try render("search-\(Int(width))", VStack(alignment: .leading, spacing: 10) {
+                destinations
+                CatalogControls(filter: .constant(CatalogFilter()), count: models.count, total: models.count, searching: false)
+                ForEach(models.prefix(3)) { item in
+                    CatalogResult(offer: item, row: GetModelRow.make(offer: item), open: {})
+                }
+            }.frame(width: width).padding(16).background(HG.background))
+            let detail = CatalogDetail(offer: first, selected: choice, choose: { _ in }, close: {}, source: { _ in }) {
+                Button(BrowserWords.download + " · " + ModelRowWords.sizeText(bytes: choice.sizeBytes)) {}
+                    .buttonStyle(.pill(height: 46))
+            }
+            try render("detail-\(Int(width))", detail.frame(width: width, height: 680))
+        }
+        func click<V: View>(_ content: V, _ x: CGFloat, _ y: CGFloat) throws {
+            let host = NSHostingView(rootView: content.frame(width: 580).fixedSize())
+            let window = NSPanel(contentRect: NSRect(origin: .zero, size: host.fittingSize),
+                                 styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            window.contentView = host
+            window.alphaValue = 0.01
+            window.makeKeyAndOrderFront(nil)
+            window.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+            host.layoutSubtreeIfNeeded()
+            let point = NSPoint(x: host.bounds.width * x, y: host.bounds.height * y)
+            for kind in [NSEvent.EventType.leftMouseUp, .leftMouseDown] {
+                let event = try XCTUnwrap(NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+                NSApp.postEvent(event, atStart: true)
+            }
+            while let event = NSApp.nextEvent(matching: [.leftMouseDown, .leftMouseUp], until: .distantPast,
+                                               inMode: .default, dequeue: true) {
+                NSApp.sendEvent(event)
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.06))
+        }
+        try click(Button("Reference") { actions.append("reference") }.frame(width: 250, height: 60), 0.5, 0.5)
+        XCTAssertEqual(actions, ["reference"])
+        for x: CGFloat in [0.05, 0.5, 0.85, 0.97] {
+            actions.removeAll()
+            try click(destinations, x, 0.75)
+            try click(destinations, x, 0.25)
+            try click(firstRow, x, 0.5)
+            XCTAssertEqual(actions, ["search", "library", "detail"], "Tap at \(x)")
+        }
+    }
+
     func testPhoneAndMac() throws {
         guard let path = ProcessInfo.processInfo.environment["HG_SCREEN_PICTURES"] else { return }
         let folder = URL(fileURLWithPath: path)
@@ -144,7 +220,7 @@ import XCTest
     private func options(_ mode: String, prepared: Bool = true, persistent: Bool = true, missing: [String] = [],
                          busy: Bool = false, failed: Bool = false, unavailable: Bool = false) -> AnyView {
         let access = mode == "loading" ? nil : ScreenAccess(decision: nil, prepared: prepared, mode: mode)
-        return AnyView(ScreenOptions(access: access, missing: Set(missing), persistent: persistent,
+        return AnyView(ScreenOptions(access: access, granted: Set(["screen", "accessibility"]).subtracting(missing), persistent: persistent,
                                      busy: busy, failed: failed, unavailable: unavailable, change: { _ in }, ask: { _ in })
             .padding(16).frame(width: 380).background(HG.background))
     }

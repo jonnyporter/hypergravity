@@ -137,11 +137,12 @@ class Getting:
         more = helper.found.size if helper else 0
         return {
             "repo": variant.repo, "display_name": offer.title, "publisher": variant.repo.split("/")[0],
+            "download_count": offer.download_count,
             "architecture": found.family, "params_label": found.params,
             **_size(variant, room),
             "engine": "llama" if found.form == "gguf" else "mlx",
             "variants": [_size(v, room) for v in offer.variants],
-            "context_auto": fit.longest(found, room) or None, "is_vision": found.sees_pictures,
+            "is_vision": found.sees_pictures,
             "uses_tools": found.uses_tools, "thinks": found.thinks,
             "licence": offer.licence or None,
             "licence_line": words.licence(offer.licence) if offer.licence else words.NO_LICENCE,
@@ -294,6 +295,7 @@ def _size(variant: Variant, room: fit.Room) -> dict[str, Any]:
     return {
         "repo": variant.repo, "variant": variant.name, "quant_format": variant.found.quant,
         "size_bytes": variant.found.size, "fit": fit.fits(variant.found, fit.LEAST, room),
+        "context_auto": fit.longest(variant.found, room) or None,
     }
 
 

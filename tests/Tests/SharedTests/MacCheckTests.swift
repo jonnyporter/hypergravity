@@ -2,6 +2,35 @@ import XCTest
 @testable import Shared
 
 final class MacCheckTests: XCTestCase {
+    func testPhoneSetupCannotSkipApprovalOrTreatUnknownAsReady() throws {
+        let prepared = try JSONDecoder().decode(MacFacts.self, from: Data(#"{"prepared":false,"mode":"control","locked":false,"recording":true,"accessibility":true}"#.utf8))
+        XCTAssertFalse(prepared.canSee || prepared.canControl)
+        for mode in ["off", "see", "control", "unknown"] {
+            let stale = ScreenAccess(decision: nil, prepared: false, mode: mode)
+            XCTAssertEqual(stale.setup(granted: ["screen", "accessibility"]), .phone)
+        }
+        let off = ScreenAccess(decision: nil, prepared: true, mode: "off")
+        XCTAssertEqual(off.setup(granted: ["screen", "accessibility"]), .choose)
+        let view = ScreenAccess(decision: nil, prepared: true, mode: "see")
+        XCTAssertEqual(view.setup(granted: ["screen"]), .viewOnly)
+        let control = ScreenAccess(decision: nil, prepared: true, mode: "control")
+        XCTAssertEqual(control.setup(granted: nil), .checking)
+        XCTAssertEqual(control.setup(granted: []), .recording)
+        XCTAssertEqual(control.setup(granted: ["accessibility"]), .recording)
+        XCTAssertEqual(control.setup(granted: ["screen"]), .input)
+        XCTAssertEqual(control.setup(granted: ["screen","accessibility"]), .control)
+        XCTAssertEqual(ScreenAccess(decision: nil, prepared: true, mode: "invalid").setup(granted: []), .unavailable)
+    }
+
+    func testOnlyAVerifiedFullPhoneCanRegisterForRemoteSetup() {
+        XCTAssertFalse(DeviceIdentity.legacyDefault().canPrepareScreen)
+        XCTAssertFalse(DeviceIdentity(id: "", rights: .all).canPrepareScreen)
+        XCTAssertFalse(DeviceIdentity(id: "other", kind: .mac, rights: .all).canPrepareScreen)
+        for rights in DeviceRights.assignable {
+            XCTAssertEqual(DeviceIdentity(id: "phone", rights: rights).canPrepareScreen, rights == .all)
+        }
+    }
+
     func testViewOnlyAndStaleControlActionsFailClosed() throws {
         for lock in [true, false] {
             for recording in [true, false] {

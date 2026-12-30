@@ -118,12 +118,13 @@ struct MacCheckScreen: View {
         Task {
             defer { preparing = false }
             do {
-                let key = try ScreenProof.prepare(device.id)
-                _ = try await client.offerScreenKey(key)
+                try await appState.registerScreen(device: device.id, client: client)
+                guard client === appState.apiClient, device.id == appState.deviceIdentity?.id else { return }
                 viewer.notice = nil
                 refresh += 1
             } catch {
-                viewer.notice = ScreenWords.failed
+                guard client === appState.apiClient, device.id == appState.deviceIdentity?.id else { return }
+                viewer.notice = ScreenWords.phoneFailed
             }
         }
     }

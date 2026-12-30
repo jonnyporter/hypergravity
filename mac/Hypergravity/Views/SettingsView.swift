@@ -1509,6 +1509,11 @@ private struct ConnectionPage: View {
             if let client = app.client {
                 SupportReportButton(client: client).padding(.vertical, 12)
             }
+            if app.phones.contains(where: { $0.kind == .phone && $0.hasFullRights }) {
+                RemoteReach(includeRelay: false)
+                Text(ScreenWords.verifyRemote).type(.macNote).foregroundStyle(HG.muted)
+                    .fixedSize(horizontal: false, vertical: true).padding(.bottom, 8)
+            }
             PhonesRow()
             if let problem = app.phoneTerminalProblem {
                 ProblemLine(text: problem) { app.dismissPhoneTerminalProblem() }.padding(.top, 12)
@@ -1608,7 +1613,7 @@ private struct PairedPhoneRow: View {
             .toggleStyle(MacSwitchStyle())
             .disabled(app.isOldHelper || !phone.canToggleTerminal || isBusy)
             .accessibilityLabel(Copy.Phrase.allowPhone("\(Copy.Terminal.allowPhone)", "\(phone.name)"))
-            if phone.hasFullRights, !app.isOldHelper { ScreenSetting(device: phone.id) }
+            if phone.kind == .phone, phone.hasFullRights, !app.isOldHelper { ScreenSetting(device: phone.id).id(phone.id) }
         }
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -84,6 +84,7 @@ class Offer:
     variants: list[Variant]
     licence: str = ""
     gated: bool = False
+    download_count: int | None = None
 
     def best(self, room: fit.Room) -> Variant | None:
         """The size that suits this Mac."""
@@ -207,13 +208,17 @@ class Hub:
             )
             if not lacks
         ]
-        answers = await asyncio.gather(*asked)
-        groups = self._groups([info for infos in answers for info in infos])
+        # A failed format query should not hide usable results in another format.
+        answers = await asyncio.gather(*asked, return_exceptions=True)
+        for result in answers:
+            if isinstance(result, BaseException) and not isinstance(result, HubError):
+                raise result
+        groups = self._groups([info for infos in answers if isinstance(infos, list) for info in infos])
         looked = await asyncio.gather(
             *(self._describe(group) for group in groups[:_LOOK_AT]), return_exceptions=True
         )
         offers = [offer for offer in looked if isinstance(offer, Offer)]
-        if not offers and (trouble := next((e for e in looked if isinstance(e, HubError)), None)):
+        if not offers and (trouble := next((e for e in [*answers, *looked] if isinstance(e, HubError)), None)):
             raise trouble
         return offers
 
@@ -267,6 +272,7 @@ class Hub:
             repo=str(first["id"]), title=tidy(str(first["id"])), variants=variants,
             licence=families.shown(licence, 60) if isinstance(licence, str) else "",
             gated=any(bool(info.get("gated")) for info in group),
+            download_count=sum(_whole(info.get("downloads")) for info in group) or None,
         ) if variants else None
 
     async def files(self, repo: str, revision: str) -> list[RemoteFile]:

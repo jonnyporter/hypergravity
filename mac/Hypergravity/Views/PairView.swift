@@ -18,7 +18,16 @@ struct PairView: View {
 
     var body: some View {
         HStack(spacing: 56) {
-            code
+            if let phone = remotePhone {
+                VStack(alignment: .leading, spacing: 12) {
+                    ScreenSetting(device: phone.id).id(phone.id)
+                    Rule()
+                    RemoteReach()
+                }
+                .frame(width: 340)
+            } else {
+                code
+            }
             words.frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 60)
@@ -28,14 +37,15 @@ struct PairView: View {
         .frame(width: 880)
         .frame(minHeight: 460)
         .background(alignment: .leading) {
-            // Behind the code its disk is darker, so the code stands out. The small body goes
-            // round the code while a device is awaited, and never in front of it.
-            BlackHoleView(
-                state: work.arrived == nil ? .opening : .running, size: 560, framing: .open,
-                touch: .turn, companion: showsCode ? .aroundCard : HoleCompanion(), light: showsCode ? 0.4 : 1, edge: 0.8
-            )
+            if remotePhone == nil {
+                // The companion orbits behind the scanning area.
+                BlackHoleView(
+                    state: work.arrived == nil ? .opening : .running, size: 560, framing: .open,
+                    touch: .turn, companion: showsCode ? .aroundCard : HoleCompanion(), light: showsCode ? 0.4 : 1, edge: 0.8
+                )
                 .offset(x: -50, y: 7)
                 .accessibilityHidden(true)
+            }
         }
         .clipped()
         .ignoresSafeArea()
@@ -55,6 +65,12 @@ struct PairView: View {
     }
 
     private var showsCode: Bool { work.arrived == nil && work.kind == .phone }
+
+    /// Use the current device list. A disconnected or downgraded phone must not keep a stale grant UI.
+    private var remotePhone: PairedPhone? {
+        guard work.kind == .phone, let id = work.arrived?.id, app.isConnected, !app.isOldHelper else { return nil }
+        return app.phones.first { $0.id == id && $0.kind == .phone && $0.hasFullRights }
+    }
 
     private var code: some View {
         ZStack {
@@ -86,6 +102,11 @@ struct PairView: View {
                 .accessibilityAddTraits(.isHeader)
             if let arrived = work.arrived {
                 here(app.phones.first { $0.id == arrived.id } ?? arrived).padding(.top, 18)
+                if work.kind == .phone {
+                    Text(remotePhone != nil ? ScreenWords.verifyRemote : ScreenWords.denied)
+                        .type(.macNote).foregroundStyle(HG.muted).fixedSize(horizontal: false, vertical: true)
+                        .padding(.bottom, 10)
+                }
                 if offersLogin { OpenAtStartRow() }
                 HStack(spacing: 10) {
                     Button(Copy.Screen.labelDone, action: close)
@@ -153,8 +174,9 @@ struct PairView: View {
             .overlay(alignment: .top) { Rule() }
             .accessibilityElement(children: .combine)
             HStack(spacing: 12) {
-                MacRowText(title: accessTitle, note: work.rights.note, noteLines: nil)
-                Text(work.rights.label).type(.macRow).foregroundStyle(HG.muted)
+                let rights = device.rights.flatMap(DeviceRights.init(rawValue:)) ?? work.rights
+                MacRowText(title: accessTitle, note: rights.note, noteLines: nil)
+                Text(rights.label).type(.macRow).foregroundStyle(HG.muted)
             }
             .padding(.vertical, 10)
             .overlay(alignment: .top) { Rule() }

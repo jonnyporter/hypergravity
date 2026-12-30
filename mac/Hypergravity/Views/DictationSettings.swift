@@ -145,7 +145,7 @@ final class SpeechLibrary {
     init(input: SlingshotInput? = nil) {
         ear = SlingshotEar(input: input ?? SpeechInput())
         ear.sent = { [weak self] in self?.complete($0) }
-        ear.stopped = { [weak self] in self?.complete(self?.raw ?? "") }
+        ear.stopped = { [weak self] _ in self?.complete(self?.raw ?? "") }
         ear.recognized = { [weak self] in self?.raw = $0 }
     }
 

@@ -976,7 +976,8 @@ enum GetModelRow: Equatable, Sendable {
             variant: offer.variant,
             quantFormat: offer.quantFormat,
             sizeBytes: offer.sizeBytes,
-            fit: offer.fit
+            fit: offer.fit,
+            contextAuto: offer.contextAuto
         )
     }
 
@@ -1025,7 +1026,7 @@ enum GetModelRow: Equatable, Sendable {
         return url
     }
 
-    private static func resolvedVariant(
+    static func resolvedVariant(
         for offer: ModelOffer,
         defaultVariant: ModelOffer.Variant,
         selectedVariantID: String?,
@@ -1160,7 +1161,7 @@ enum GetModelRow: Equatable, Sendable {
         return [fitWord, pub.isEmpty ? nil : pub].compactMap { $0 }.joined(separator: ", ")
     }
 
-    private static func offerDetails(
+    static func offerDetails(
         offer: ModelOffer,
         variant: ModelOffer.Variant,
         isDefault: Bool,
@@ -1180,7 +1181,7 @@ enum GetModelRow: Equatable, Sendable {
 
         facts.append(OfferFact(kind: .memory, title: Copy.Models.memory, value: fitText(variant.fit)))
 
-        if isDefault, let contextAuto = offer.contextAuto, contextAuto > 0 {
+        if let contextAuto = variant.contextAuto ?? (isDefault ? offer.contextAuto : nil), contextAuto > 0 {
             facts.append(OfferFact(
                 kind: .longestConversation,
                 title: Copy.Models.longestConversation,

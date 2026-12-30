@@ -121,7 +121,7 @@ extension PictureBookTests {
         }
         try drawPage("screen-options", phone: false) {
             ScreenOptions(access: ScreenAccess(decision: nil, prepared: true, mode: "control"),
-                          missing: ["screen"], persistent: true, busy: false, failed: false, unavailable: false,
+                          granted: ["accessibility"], persistent: true, busy: false, failed: false, unavailable: false,
                           change: { _ in }, ask: { _ in }).frame(width: 500)
         }
     }

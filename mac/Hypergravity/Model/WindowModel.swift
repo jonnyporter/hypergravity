@@ -28,6 +28,7 @@ final class WindowModel {
         case overview
         case model(String)
         case getModel
+        case downloadedModels
         case tools
         case toolServer(String)
         case skill(String)
@@ -182,6 +183,23 @@ final class WindowModel {
     }
     private(set) var terminal = MacTerminal()
     var macPage: MacPage = .overview
+    private var modelHistory: [MacPage] = []
+
+    func openModelPage(_ page: MacPage) {
+        guard page != macPage else { return }
+        modelHistory.append(macPage)
+        macPage = page
+    }
+
+    func backFromModelPage() {
+        if let parent = modelHistory.popLast() {
+            macPage = parent
+        } else if case .model = macPage {
+            macPage = .downloadedModels
+        } else {
+            macPage = .overview
+        }
+    }
     /// The panel that was asked for.
     var linkedEnvPath: String?
     var openAgentID: String?
@@ -483,6 +501,7 @@ final class WindowModel {
         projectSide = nil
         openApproval = nil
         targetMessageID = nil
+        modelHistory.removeAll()
         macPage = page
         place = .mac
     }

@@ -14,6 +14,7 @@ final class Desk: NSObject {
     private(set) var current: WindowModel?
 
     @ObservationIgnored private(set) var windows: [Shown] = []
+    @ObservationIgnored private weak var lastFocused: Shown?
     @ObservationIgnored private var isOffering = false
     /// The last window was closed and it goes on in the menu bar.
     @ObservationIgnored var onLeftAlone: () -> Void = {}
@@ -51,6 +52,16 @@ final class Desk: NSObject {
     #endif
 
     // MARK: - Opening
+
+    /// A return from another app should restore the same session, file or settings window.
+    func returnToApp() {
+        guard let lastFocused, windows.contains(where: { $0 === lastFocused }) else {
+            openMain()
+            return
+        }
+        onCloseMenuBar()
+        front(lastFocused)
+    }
 
     /// The main window, made when it is not there. A session of its own stays where it is.
     @discardableResult
@@ -271,6 +282,7 @@ extension Desk: NSWindowDelegate {
     private func shown(_ note: Notification) -> Shown? { windows.first { $0.window === note.object as? NSWindow } }
 
     func windowDidBecomeKey(_ note: Notification) {
+        if let window = shown(note) { lastFocused = window }
         // The pairing window or the settings do not take a session away from the menus.
         if let model = shown(note)?.model { current = model }
     }

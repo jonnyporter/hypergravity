@@ -403,9 +403,11 @@ struct ModelOffer: Codable, Identifiable, Equatable, Sendable {
         let quantFormat: String
         let sizeBytes: Int64
         let fit: ModelFit
+        let contextAuto: Int?
 
         enum CodingKeys: String, CodingKey {
             case repo, variant, fit
+            case contextAuto = "context_auto"
             case quantFormat = "quant_format"
             case sizeBytes = "size_bytes"
         }
@@ -415,13 +417,15 @@ struct ModelOffer: Codable, Identifiable, Equatable, Sendable {
             variant: String = "",
             quantFormat: String = "",
             sizeBytes: Int64 = 0,
-            fit: ModelFit = .yes
+            fit: ModelFit = .yes,
+            contextAuto: Int? = nil
         ) {
             self.repo = repo
             self.variant = variant
             self.quantFormat = quantFormat
             self.sizeBytes = sizeBytes
             self.fit = fit
+            self.contextAuto = contextAuto
         }
 
         init(from decoder: Decoder) throws {
@@ -431,6 +435,7 @@ struct ModelOffer: Codable, Identifiable, Equatable, Sendable {
             quantFormat = c.kindly(.quantFormat) ?? ""
             sizeBytes = c.kindly(.sizeBytes) ?? 0
             fit = c.kindly(.fit) ?? .yes
+            contextAuto = c.kindly(.contextAuto)
         }
     }
 
@@ -438,6 +443,7 @@ struct ModelOffer: Codable, Identifiable, Equatable, Sendable {
     let repo: String
     let displayName: String
     let publisher: String
+    let downloadCount: Int?
     let architecture: String
     let paramsLabel: String
     let engine: String?
@@ -465,6 +471,7 @@ struct ModelOffer: Codable, Identifiable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case repo, publisher, architecture, engine, variant, variants, fit, thinks
+        case downloadCount = "download_count"
         case licence, gated, page, have, note
         case displayName = "display_name"
         case paramsLabel = "params_label"
@@ -486,6 +493,7 @@ struct ModelOffer: Codable, Identifiable, Equatable, Sendable {
         repo: String,
         displayName: String,
         publisher: String = "",
+        downloadCount: Int? = nil,
         architecture: String = "",
         paramsLabel: String = "",
         engine: String? = nil,
@@ -514,6 +522,7 @@ struct ModelOffer: Codable, Identifiable, Equatable, Sendable {
         self.repo = repo
         self.displayName = displayName
         self.publisher = publisher
+        self.downloadCount = downloadCount
         self.architecture = architecture
         self.paramsLabel = paramsLabel
         self.engine = engine
@@ -545,6 +554,7 @@ struct ModelOffer: Codable, Identifiable, Equatable, Sendable {
         repo = try c.decode(String.self, forKey: .repo)
         displayName = c.kindly(.displayName) ?? repo
         publisher = c.kindly(.publisher) ?? ""
+        downloadCount = c.kindly(.downloadCount)
         architecture = c.kindly(.architecture) ?? ""
         paramsLabel = c.kindly(.paramsLabel) ?? ""
         engine = c.kindly(.engine)

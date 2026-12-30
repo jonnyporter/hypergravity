@@ -11,14 +11,14 @@ This replaces what `computer.md` says about Slingshot where the two differ. Ever
 3. The agent's own pointer appears, glows, and goes to each thing before it presses, writes or drags there. The person's pointer never moves and stays theirs.
 4. The agent says short things in the side chat and aloud: what it is about to do when it takes longer, a question when something is unclear, and the result.
 5. Then it listens again. It is one conversation, so "now make it blue" works. New words while it works reach the agent at once and correct what it does.
-6. The mode ends only with Stop (in the side chat, on the mark of the window or in the menu bar), with the shortcut again, with Control and Escape or Escape three times. Moving the mouse, typing, a finished task, an error or a long silence do not end it.
+6. The mode ends by voice (“Stop”, “End” or “Close Slingshot”), with Stop (in the side chat, on the mark of the window or in the menu bar), with the shortcut again, with Control and Escape or Escape three times. Moving the mouse, typing, a finished task, an error or a long silence do not end it.
 
 Between two tasks nothing is asked of a model, so waiting costs nothing of anybody's plan. The screen is read when somebody has spoken and with every step. Nothing is recorded or kept of what the microphone hears except the words that were sent. Speech is recognised on this Mac only.
 
 ## Noticing that somebody has finished
 
 - A pause of about 0.7 s after a sentence that sounds complete, about 1.5 s after one that does not ("and", "then", "in the", a comma). A pause counts from the last word heard and the level of the microphone, not from a clock alone.
-- "Stop", "wait", "cancel" said alone stop the present task at once, without asking a model. The mode stays on.
+- “Wait”, “Cancel” and “Stop this task” interrupt the current task locally. “Stop” on its own ends the mode. A request to go back to Hypergravity returns to its window and releases the prior target. An explicit request for a browser tab still goes to the agent.
 - Noise, a cough or an empty transcript send nothing.
 - What Hypergravity says itself never comes back as words of the person: the microphone runs through Apple's voice processing (`setVoiceProcessingEnabled`), and words that only repeat what is being read aloud are dropped. When somebody begins to speak, it stops talking at once.
 - The microphone has a button in the side chat. Off means off: the indicator of macOS goes out. Then one types.

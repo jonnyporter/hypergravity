@@ -25,8 +25,20 @@ enum ScreenWords {
     static var view: String { tr("MacCheck.view", "View screen") }
     static var prepare: String { tr("MacCheck.prepare", "Set up viewing") }
     static var setup: String { tr("MacCheck.setup", "Set up this phone first. You’ll choose what it can do on the computer.") }
-    static var setupMac: String { tr("MacCheck.setupMac", "Open Hypergravity on the computer. In Settings, open Connection. Choose screen access for this phone.") }
-    static var setupPhone: String { tr("MacCheck.preparePhone", "On this phone, open Remote desktop and tap Set up viewing.") }
+    static var setupMac: String { tr("MacCheck.setupMac", "On your computer, choose See or See and control in the pairing window or in Settings › Connection. Confirm access there.") }
+    static var pairingNote: String { tr("MacCheck.pairingNote", "Choose how this phone can use your screen. You can change this in Settings › Connection.") }
+    static var verifyRemote: String { tr("MacCheck.verifyRemote", "Before you leave, turn off Wi-Fi on your phone and try Remote desktop. Keep this computer awake and unlocked.") }
+    static var controlAllowed: String { tr("MacCheck.controlAllowed", "Screen Recording and Accessibility are allowed.") }
+    static var viewAllowed: String { tr("MacCheck.viewAllowed", "Screen Recording is allowed. This phone can only view.") }
+    static var allowHands: String { tr("MacCheck.allowHands", "Allow Hypergravity Hands in System Settings, then return here.") }
+    static var relayOnline: String { tr("MacCheck.relayOnline", "Relay connected") }
+    static var relayOffline: String { tr("MacCheck.relayOffline", "Relay offline. Check your connection before leaving.") }
+    static var phoneIntro: String { tr("MacCheck.phoneIntro", "Set up remote desktop while you’re at your computer. Approve this phone there. You’ll confirm on your phone each time you connect.") }
+    static var phoneTest: String { tr("MacCheck.phoneTest", "Test remote desktop") }
+    static var phoneNext: String { tr("MacCheck.phoneNext", "Continue setup") }
+    static var phoneReady: String { tr("MacCheck.phoneReady", "Your computer allows remote control. Try it over cellular before leaving.") }
+    static var phoneFailed: String { tr("MacCheck.phoneFailed", "Couldn’t prepare this phone. Check that you have a passcode and try again.") }
+    static var setupPhone: String { tr("MacCheck.preparePhone", "Open Hypergravity on this phone. If setup doesn’t appear, open Remote desktop and tap Set up viewing.") }
     static var untilQuit: String { tr("MacCheck.untilQuit", "Access ends when Hypergravity closes.\nUpdates restart the app. Choose access again here.") }
     static var saved: String { tr("MacCheck.saved", "This computer remembers your choice. You can turn it off here.") }
     static var allowScreen: String { tr("MacCheck.allowScreen", "Allow Screen Recording") }

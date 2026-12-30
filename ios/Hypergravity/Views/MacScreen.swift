@@ -8,11 +8,6 @@ struct MacScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    @State private var filter: ModelListFilter = .all
-    @State private var search = ""
-    @State private var isSearching = false
-    @FocusState private var searchHasFocus: Bool
-    @State private var pendingUnload: ModelsWork.Offer?
     @State private var agentsState: AgentsLoadState = .checking
     @State private var agentsChangeGeneration: UInt64 = 0
     @State private var isWatchingAgents = false
@@ -57,22 +52,6 @@ struct MacScreen: View {
     private var rows: [ModelInfo] {
         work?.rows ?? appState.models
     }
-
-    private var filtered: [ModelInfo] {
-        let words = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matching = rows.filter { model in
-            filter.takes(model) && (words.isEmpty
-                || [model.displayName, model.id, model.architecture, model.paramsLabel, model.quantFormat]
-                    .contains { $0.localizedCaseInsensitiveContains(words) })
-        }
-        guard work == nil else { return matching }
-        return matching
-            .enumerated()
-            .sorted { rank($0.element) == rank($1.element) ? $0.offset < $1.offset : rank($0.element) < rank($1.element) }
-            .map(\.element)
-    }
-
-    private func rank(_ model: ModelInfo) -> Int { model.loaded ? 0 : (model.fitsInMemory ? 1 : 2) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -184,7 +163,6 @@ struct MacScreen: View {
             .environmentObject(appState)
             .environmentObject(navigator)
         }
-        .modifier(UnloadConfirmation(appState: appState, pendingOffer: $pendingUnload))
     }
 
     private var presentedPlace: Binding<PresentedPlace?> {
@@ -280,6 +258,10 @@ struct MacScreen: View {
                         .padding(.horizontal, Space.side)
                     }
                 }
+                ModelDestinations(count: rows.count, library: { navigator.open(.downloadedModels) },
+                                  search: canGetModel ? { navigator.open(.getModel) } : nil)
+                    .padding(.horizontal, Space.side)
+                    .padding(.top, 24)
                 if !planLimits.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         SectionLabel(Copy.Limits.heading)
@@ -288,9 +270,6 @@ struct MacScreen: View {
                     .padding(.horizontal, Space.side)
                     .padding(.top, 24)
                 }
-                modelsSection
-                    .padding(.horizontal, Space.side)
-                    .padding(.top, 26)
                 agentsSection
                     .padding(.horizontal, Space.side)
                     .padding(.top, 26)
@@ -953,6 +932,86 @@ struct MacScreen: View {
     }
 
     @ViewBuilder
+    private func legends(_ share: MemoryShare) -> some View {
+        legend(HG.accent, Copy.Screen.labelModel, share.isModelKnown ? MemoryWords.short(share.model) : "?")
+        legend(HG.dim, Copy.Screen.labelApps, MemoryWords.short(share.apps))
+        legend(HG.rule, Copy.Screen.labelFree, MemoryWords.short(share.free))
+    }
+
+    private func legend(_ color: Color, _ title: String, _ value: String) -> some View {
+        HStack(spacing: 8) {
+            Circle().fill(color).frame(width: 10, height: 10)
+            Text(title).type(.label).foregroundStyle(HG.muted)
+            Text(value).type(.monoSmall).foregroundStyle(HG.ink)
+        }
+        .fixedSize()
+    }
+}
+
+struct DownloadedModelsScreen: View {
+    @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var navigator: Navigator
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var filter: ModelListFilter = .all
+    @State private var search = ""
+    @State private var isSearching = false
+    @FocusState private var searchHasFocus: Bool
+    @State private var pendingUnload: ModelsWork.Offer?
+
+    private var work: ModelsWork? { appState.modelsWork }
+    private var rows: [ModelInfo] {
+        work?.rows ?? appState.models
+    }
+
+    private var filtered: [ModelInfo] {
+        let words = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matching = rows.filter { model in
+            filter.takes(model) && (words.isEmpty
+                || [model.displayName, model.id, model.architecture, model.paramsLabel, model.quantFormat]
+                    .contains { $0.localizedCaseInsensitiveContains(words) })
+        }
+        guard work == nil else { return matching }
+        return matching
+            .enumerated()
+            .sorted { rank($0.element) == rank($1.element) ? $0.offset < $1.offset : rank($0.element) < rank($1.element) }
+            .map(\.element)
+    }
+
+    private func rank(_ model: ModelInfo) -> Int { model.loaded ? 0 : (model.fitsInMemory ? 1 : 2) }
+
+    private var canGetModel: Bool {
+        !(work?.hasLoaded == true && work?.supportsLocalModels == false)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScreenHead(title: BrowserWords.library)
+            ScreenPage {
+                VStack(alignment: .leading, spacing: 16) {
+                    if canGetModel {
+                        Button(BrowserWords.search) { navigator.open(.getModel) }
+                            .buttonStyle(.pill(.outlined, height: 46))
+                    }
+                    modelsSection
+                }
+                .padding(.horizontal, Space.side)
+                .padding(.top, 8)
+            }
+            .pullForNews { await appState.refreshModelsAndStatus() }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .screen()
+        .background {
+            if let work {
+                ModelsWorkWatcher(work: work, isActive: scenePhase == .active && navigator.path.last == .downloadedModels)
+            }
+        }
+        .task { await appState.refreshModelsAndStatus() }
+        .modifier(UnloadConfirmation(appState: appState, pendingOffer: $pendingUnload))
+    }
+
+    @ViewBuilder
     private var modelsSection: some View {
         let list = rows
         let found = filtered
@@ -994,12 +1053,6 @@ struct MacScreen: View {
                 .padding(.trailing, -12)
             }
 
-            if !list.isEmpty, canGetModel {
-                Button(Copy.Models.getAModel) { navigator.open(.getModel) }
-                    .buttonStyle(.quiet(HG.accentText, .small, alignment: .leading))
-                    .padding(.bottom, 2)
-            }
-
             if isSearching {
                 TextField("", text: $search, prompt: Text(Copy.Screen.labelNameSizeOrType).foregroundStyle(HG.dim))
                     .type(.body)
@@ -1021,15 +1074,7 @@ struct MacScreen: View {
 
             if list.isEmpty {
                 if listNotice.hasPlaceIssues {
-                    if canGetModel {
-                        Button(Copy.Models.getAModel) { navigator.open(.getModel) }
-                            .buttonStyle(.pill())
-                            .padding(.top, 4)
-                            .padding(.bottom, 16)
-                            .overlay(alignment: .bottom) { Rule() }
-                    } else {
-                        Rule()
-                    }
+                    Rule()
                 } else {
                     emptyModels(for: listNotice)
                 }
@@ -1088,32 +1133,12 @@ struct MacScreen: View {
                     .type(.small)
                     .foregroundStyle(HG.muted)
                     .fixedSize(horizontal: false, vertical: true)
-                if canGetModel {
-                    Button(Copy.Models.getAModel) { navigator.open(.getModel) }
-                        .buttonStyle(.pill())
-                }
             }
             .padding(.vertical, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .overlay(alignment: .top) { Rule() }
             .overlay(alignment: .bottom) { Rule() }
         }
-    }
-
-    @ViewBuilder
-    private func legends(_ share: MemoryShare) -> some View {
-        legend(HG.accent, Copy.Screen.labelModel, share.isModelKnown ? MemoryWords.short(share.model) : "?")
-        legend(HG.dim, Copy.Screen.labelApps, MemoryWords.short(share.apps))
-        legend(HG.rule, Copy.Screen.labelFree, MemoryWords.short(share.free))
-    }
-
-    private func legend(_ color: Color, _ title: String, _ value: String) -> some View {
-        HStack(spacing: 8) {
-            Circle().fill(color).frame(width: 10, height: 10)
-            Text(title).type(.label).foregroundStyle(HG.muted)
-            Text(value).type(.monoSmall).foregroundStyle(HG.ink)
-        }
-        .fixedSize()
     }
 
     private func canRun(_ offer: ModelsWork.Offer) -> Bool {

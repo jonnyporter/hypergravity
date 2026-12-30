@@ -2709,6 +2709,23 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(model.phase, .idle)
     }
 
+    func testBackReturnsToTheLibraryOrSearchWhereTheModelWasOpened() {
+        let window = WindowModel()
+        window.showMac()
+        window.openModelPage(.downloadedModels)
+        window.openModelPage(.getModel)
+        window.openModelPage(.model("test"))
+        for parent in [WindowModel.MacPage.getModel, .downloadedModels, .overview] {
+            window.backFromModelPage()
+            XCTAssertEqual(window.macPage, parent)
+        }
+        window.openModelPage(.downloadedModels)
+        window.openModelPage(.getModel)
+        window.showMac(.getModel)
+        window.backFromModelPage()
+        XCTAssertEqual(window.macPage, .overview)
+    }
+
     // MARK: - Tools and taint banner
 
     func testWindowModelMacPageSupportsToolsPages() {

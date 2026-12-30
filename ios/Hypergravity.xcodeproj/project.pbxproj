@@ -133,6 +133,7 @@
 		4306DE0563333F8128BD0F65 /* EnvService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1ACA78A48A1371FC63BFC66 /* EnvService.swift */; };
 		444676889321BFD93DF8E4CF /* VoiceLevel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35942BA0C4D65EFFB3BCDE72 /* VoiceLevel.swift */; };
 		448B5037440B0072D094E8EC /* MacStyles.swift in Sources */ = {isa = PBXBuildFile; fileRef = E320F0C6CEB648B7A55371FB /* MacStyles.swift */; };
+		44CE7B548707A20D4A88E0B5 /* ModelBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC5FDAF854AC82A78EFCF8C0 /* ModelBrowser.swift */; };
 		45454DF5A484E9A72B966E52 /* ArchivePreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F406651BDA893F6E415E6A6A /* ArchivePreviewView.swift */; };
 		45E8D8810BE6CD99C7CFFE04 /* EnvPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F6CE9A9F61B6AE56AC3A162 /* EnvPage.swift */; };
 		467CD2BE09187998F558661C /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16CF24A7C0270FA05307BE02 /* AppState.swift */; };
@@ -803,6 +804,7 @@
 		AB991F41EF9D6CC66293C3F8 /* MTTypesetter+Tokenization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MTTypesetter+Tokenization.swift"; sourceTree = "<group>"; };
 		AC21E1517A4062E0D531C4B4 /* RequestScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RequestScreen.swift; sourceTree = "<group>"; };
 		AC33BA9AAEA3B6E2146DE9FA /* AppleModelRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleModelRunner.swift; sourceTree = "<group>"; };
+		AC5FDAF854AC82A78EFCF8C0 /* ModelBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelBrowser.swift; sourceTree = "<group>"; };
 		AC79A60B2FD87EFBA82BE7EE /* AgentDetailSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentDetailSheet.swift; sourceTree = "<group>"; };
 		ACD88D5D6FBBB264459385F3 /* PhoneSettingsLinks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneSettingsLinks.swift; sourceTree = "<group>"; };
 		ADAB97C5B2F1A170966AC51F /* FileParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileParts.swift; sourceTree = "<group>"; };
@@ -1615,6 +1617,7 @@
 				C66509668144FB6E68F6EC73 /* MarkBody.swift */,
 				D9F6431DE72BE69D87537804 /* Marks.swift */,
 				F3E1B751A02ABCC3E2AF6B99 /* MemoryRing.swift */,
+				AC5FDAF854AC82A78EFCF8C0 /* ModelBrowser.swift */,
 				509E7D3F4D90FF538BCB0022 /* ModelChoices.swift */,
 				83F9EFF6F6D82634AB7F42D5 /* ModelChooser.swift */,
 				17102CE52B2024F8E55FC171 /* ModelChooserSheet.swift */,
@@ -2080,6 +2083,7 @@
 				F58FF20FCDFFC3C1479462F6 /* MessageButton.swift in Sources */,
 				934D08BA8EE775826D2714BD /* MessageDrafts.swift in Sources */,
 				F94932128ECB87F5329B3637 /* MessageText.swift in Sources */,
+				44CE7B548707A20D4A88E0B5 /* ModelBrowser.swift in Sources */,
 				8D054397A1547CD22D69D169 /* ModelCalls.swift in Sources */,
 				006EDAE0108F6DA349D89BE5 /* ModelChoices.swift in Sources */,
 				3ED9D19EB671FEB5518876EF /* ModelChooser.swift in Sources */,
