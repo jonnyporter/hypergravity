@@ -46,7 +46,7 @@ In the CSV, pass D labels describe the selection method within one Perigee worke
 
 ## Method
 
-Use the published nanoattention v0.3.92 executables from the linked announcement and the Perigee implementation in Hypergravity 0.1.0 (17) as baselines. Use the ignored `.build/nano-bench` folder for temporary downloads and private logs. Do not change personal model files, app settings or simulator state.
+Use the published nanoattention v0.3.92 executables from the linked announcement and the Perigee implementation in Hypergravity 0.1.0 build 17 as baselines. Use the ignored `.build/nano-bench` folder for temporary downloads and private logs. Do not change personal model files, app settings or simulator state.
 
 1. Verify the release files and check each engine against the actual checkpoints available on this Mac. Match weights, draft model if used, input IDs, temperature, token budget and concurrency. Document unsupported combinations.
 2. Run one engine at a time. Measure prompt processing and decode separately where available, warm up, repeat and check thermal state. Separate compute measurements from process launch and end-to-end response time.
@@ -132,6 +132,6 @@ cd server
 
 ### Packaged Mac check
 
-Built Hypergravity 0.1.0 (18) with an Apple Development identity. The packaged copies of `best.py` and `machine.py` matched the tested source byte for byte. A separate process for each model used the signed helper's own Python interpreter, bundled packages, and production loader. Each generated twice. Glimmer matched the 49-token reference through the answer 703, Nanbeige matched the first 32 reference tokens, and Flint matched its first 24. The app passed deep strict signature verification again afterward. No UI or network requests were involved in those checks.
+Built Hypergravity 0.1.0 build 18 with an Apple Development identity. The packaged copies of `best.py` and `machine.py` matched the tested source byte for byte. A separate process for each model used the signed helper's own Python interpreter, bundled packages, and production loader. Each generated twice. Glimmer matched the 49-token reference through the answer 703, Nanbeige matched the first 32 reference tokens, and Flint matched its first 24. The app passed deep strict signature verification again afterward. No UI or network requests were involved in those checks.
 
 The signed candidate is in `.build/verified-18/Hypergravity.app`. The installation in Applications was left at build 17. Six temporary weight files downloaded solely for this comparison were verified against their published hashes again and removed, reclaiming 22.2 GB. The user's existing model library was unchanged.

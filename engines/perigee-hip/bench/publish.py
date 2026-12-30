@@ -308,7 +308,7 @@ def comparisons():
             },
         }
         summary_csv = [
-            {**{"study": suite["study"], "build": suite["build"], "tasks_per_pass": suite["cases_per_pass"]},
+            {"study": suite["study"], "build": suite["build"], "tasks_per_pass": suite["cases_per_pass"],
              **{key: val for key, val in record.items() if key != "pass_seconds"},
              **{f"pass_{i}_seconds": t for i, t in enumerate(record["pass_seconds"], 1)}}
             for suite in suites for record in suite["results"]

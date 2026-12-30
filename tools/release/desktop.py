@@ -33,11 +33,11 @@ def digest(path: Path) -> str:
 
 def app_version() -> str:
     text = (ROOT / "Version.xcconfig").read_text("utf-8")
-    match = re.search(r"^MARKETING_VERSION = (\d+\.\d+\.\d+)$", text, re.M)
+    match = re.search(r"^MARKETING_VERSION = (\d+\.\d+\.\d+)$", text, re.MULTILINE)
     if not match:
         raise ValueError("Set the semantic version in Version.xcconfig")
     version = match[1]
-    require(bool(re.search(r"^CURRENT_PROJECT_VERSION = \d+(?:\.\d+){0,2}$", text, re.M)), "Check the internal build")
+    require(bool(re.search(r"^CURRENT_PROJECT_VERSION = \d+(?:\.\d+){0,2}$", text, re.MULTILINE)), "Check the internal build")
     for path in (WINDOWS / "src-tauri/tauri.conf.json", WINDOWS / "package.json", ROOT / "relay/package.json"):
         require(json.loads(path.read_bytes())["version"] == version, f"Check {path.name}")
     for folder in (WINDOWS, ROOT / "relay"):
@@ -80,10 +80,18 @@ def copy_new(source: Path, dest: Path) -> None:
     require(not dest.is_symlink() and digest(dest) == digest(source), f"Different file already present at {dest}")
 
 
+def is_link(item: Path) -> bool:
+    return item.is_symlink() or getattr(item, "is_junction", lambda: False)()
+
+
 def files(folder: Path) -> dict[str, Path]:
+    require(folder.is_dir() and not is_link(folder), f"Expected a regular directory {folder}")
     result = {}
     for item in sorted(folder.rglob("*")):
-        require(not item.is_symlink() and not getattr(item, "is_junction", lambda: False)(), f"Unexpected link {item}")
+        require(not is_link(item), f"Unexpected link {item}")
+        lower = item.name.lower()
+        require(lower not in {".git", ".ssh", ".env", ".netrc", ".npmrc", "id_rsa", "id_ed25519"}
+                and not lower.startswith(".env."), f"Review {item}")
         if item.is_file():
             name = item.relative_to(folder).as_posix()
             if name == "server/Lib/site-packages/certifi/cacert.pem":
@@ -91,7 +99,8 @@ def files(folder: Path) -> dict[str, Path]:
                 markers = {line for line in item.read_bytes().splitlines() if line.startswith(b"-----")}
                 require(markers == {b"-----BEGIN CERTIFICATE-----", b"-----END CERTIFICATE-----"}, "Review CA bundle")
             else:
-                require(item.suffix.lower() not in {".gguf", ".pdb", ".pem", ".key", ".safetensors"}, f"Review {item}")
+                require(item.suffix.lower() not in {".gguf", ".pdb", ".pem", ".key", ".safetensors", ".pfx", ".p12",
+                                                    ".db", ".sqlite", ".sqlite3"}, f"Review {item}")
             result[name] = item
     return result
 
@@ -155,6 +164,13 @@ def manifest(folder: Path, version: str, check: bool) -> None:
         outputs[f"SHA256SUMS-{platform}.txt"] = checksum_text(paths)
     data = {"schema_version": 1, "product": PRODUCT, "version": version, "downloads": entries}
     outputs["downloads.json"] = json.dumps(data, indent=2) + "\n"
+    # Detect stale sidecars before updating any tracked release files.
+    for name, content in outputs.items():
+        sidecar = folder / name
+        require(not is_link(sidecar) and not is_link(metadata / name) and not is_link(metadata),
+                f"Unexpected metadata link for {name}")
+        if sidecar.exists():
+            require(sidecar.is_file() and sidecar.read_bytes() == content.encode(), f"Stale release file {name}")
     for name, content in outputs.items():
         if check:
             require((metadata / name).read_bytes() == content.encode(), f"Checksum or manifest mismatch in {name}")

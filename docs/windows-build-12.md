@@ -1,6 +1,6 @@
-# Windows handoff for Hypergravity 0.1.0 (12)
+# Windows handoff for Hypergravity 0.1.0
 
-Use this supplement with the [Windows specification](FEATURES.md). [Version.xcconfig](../Version.xcconfig) records the source build. The reference implementation runs on macOS. The Windows UI and desktop automation checks below remain to be run on Windows.
+Use this supplement with the [Windows specification](FEATURES.md). [Version.xcconfig](../Version.xcconfig) records the source build. The reference implementation runs on macOS. This checklist began with build 12. See the [current package checks](releases/0.1.0/README.md) for the Windows and Linux results.
 
 ## Agent selection and handoffs
 
@@ -62,6 +62,6 @@ python -m pytest -q tests/test_computer_reflex.py tests/test_computer_live.py te
 3. Check offline queue order on reconnect. A document upload can finish after leaving a conversation. Verify that a held message can be cancelled on another connected device without duplicate delivery.
 4. Test narrow and wide windows, large text, keyboard navigation and screen-reader labels. Use the synthetic [picture book](../mac/Tests/PictureBookTests.swift) for visual comparisons. Keep real accounts and live test logs out of fixtures.
 
-## Run on Windows for 0.1.0 (13)
+## Earlier Windows checks on build 13
 
-The two server commands above pass on Windows 11. The page layouts were checked in a narrow and a wide window, and every control has a name for a screen reader. The live runs of steps 1 to 3 with real agents, a real microphone and a phone are still open. Nothing has been run on Linux yet; there the code is only compiled. See [Hypergravity for Windows and Linux](../windows/README.md).
+The two server commands above pass on Windows 11. The page layouts were checked in a narrow and a wide window, and every control has a name for a screen reader. The live runs of steps 1 to 3 with real agents, a real microphone and a phone are still open. That earlier check only compiled the Linux client. The current DEB, RPM and AppImage have since been launched in a virtual Ubuntu display. See [Hypergravity for Windows and Linux](../windows/README.md).

@@ -115,7 +115,7 @@ The controlled measurements did not overlap with the app build or the regression
 
 ### Signed Mac candidate
 
-`.build/verified-19/Hypergravity.app` is Hypergravity 0.1.0 (19). It passed deep, strict signature verification with Apple Development signing. The seven packaged worker modules matched the tested source after normalizing a trailing blank line in `verification.py`. The focused tests passed again after whitespace cleanup. The installed application in /Applications remains 0.1.0 (17).
+`.build/verified-19/Hypergravity.app` is Hypergravity 0.1.0 build 19. It passed deep, strict signature verification with Apple Development signing. The seven packaged worker modules matched the tested source after normalizing a trailing blank line in `verification.py`. The focused tests passed again after whitespace cleanup. The installed application in /Applications remains 0.1.0 build 17.
 
 Each packaged check used the signed helper's isolated Python environment, production loader, fresh cache, warmup and one measured generation. The Glimmer check used the real assistant and recorded 13 native verification steps including 12 trees. Its output matched the 49-token arithmetic response through 703 and the stop token. Nanbeige matched its first 32 previous Perigee tokens and Flint matched its first 24. The UI, Windows, iPhone and cross-device performance were outside this Mac worker comparison.
 
