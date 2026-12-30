@@ -46,7 +46,12 @@ $dir   = $PSScriptRoot
 $outDir = $OutputDirectory
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
-$optFlags = if ($DebugBuild) { @("-O2", "-g") } else { @("-O3", "-fno-math-errno", "-fno-trapping-math") }
+# Keep the build machine's path out of __FILE__ diagnostics in distributed binaries.
+$optFlags = if ($DebugBuild) {
+    @("-O2", "-g")
+} else {
+    @("-O3", "-fno-math-errno", "-fno-trapping-math", "-ffile-prefix-map=$dir=.", "-Xlinker", "/Brepro")
+}
 $manifest = Join-Path $dir "utf8.manifest"
 $commonFlags = @(
     "-std=c++20",

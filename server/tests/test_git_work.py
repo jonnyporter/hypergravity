@@ -26,6 +26,14 @@ from support.programs import script_program
 KEY = "test-key-of-some-length"
 
 
+def test_old_git_merge_help() -> None:
+    old = "usage: git merge-tree <base-tree> <branch1> <branch2>\n"
+    assert "Git 2.38 or newer" in git_run.in_words(old)
+    modern = "usage: git merge-tree [--write-tree] <branch1> <branch2>\n" + old
+    assert "--write-tree" in git_run.in_words(modern)
+    assert git_run.in_words("fatal: bad revision") == "fatal: bad revision"
+
+
 def git(folder: Path, *args: str) -> str:
     return subprocess.run(
         ["git", *args], cwd=folder, check=True, capture_output=True, text=True

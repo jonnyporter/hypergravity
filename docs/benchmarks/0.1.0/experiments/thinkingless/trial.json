@@ -1,0 +1,42 @@
+{
+  "adapters": {
+    "control": [
+      "thinkingless_control.gguf",
+      "d6730bef0cfcaff44ec802d72f34009a740481dc92a3c24a026b7a8a1d93e884"
+    ],
+    "thinkingless": [
+      "thinkingless_lora.gguf",
+      "8f81671666696cd12a9bd824b2fb6c27560f514ea48788b013195f5e0dd4fe16"
+    ]
+  },
+  "blocks": 6,
+  "configs": [
+    "base",
+    "thinkingless",
+    "control"
+  ],
+  "context": 16384,
+  "count": 144,
+  "dataset_sha256": "3730d312f6e3440559ace48831e51066acaca737f6eabec99bccb9e4b3c39d14",
+  "date": "2026-12-28",
+  "effort": "xhigh",
+  "host_embeddings": true,
+  "idle_mib": 18550,
+  "idle_wait": 180,
+  "limit": 4096,
+  "model": "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+  "no_draft": false,
+  "offset": 16,
+  "prefill_chunk": 1024,
+  "reserve_mib": 1536,
+  "rounds": 1,
+  "seed": 1729,
+  "shuffle_seed": 19770423,
+  "stop_busy_pct": 20,
+  "telemetry": true,
+  "temperature": 0.6,
+  "top_k": 20,
+  "top_p": 0.95,
+  "trial": "4315ae31b26aec07bea736324c78dbf2f0e988992b6d3207387b6dc8bd7112a7",
+  "yield_mib": 8192
+}

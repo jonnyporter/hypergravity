@@ -14,13 +14,13 @@ from pathlib import Path
 
 def python_program(path: Path, script: Path, *arguments: str, plays: Path | None = None) -> Path:
     """Starts `script` with these arguments before its own. Windows only starts real programs, so there it is the
-    small launcher that pip makes for every command it installs. With `plays` the script takes itself for that file."""
+    small console launcher provided by distlib. With `plays` the script takes itself for that file."""
     if sys.platform != "win32":
         words = " ".join(shlex.quote(one) for one in (sys.executable, "-I", "-S", "-B", str(script), *arguments))
         path.write_text(f'#!/bin/sh\nexec {words} "$@"\n')
         path.chmod(0o755)
         return path
-    from pip._vendor import distlib
+    import distlib
 
     code = (
         "import sys\n"

@@ -1,0 +1,8 @@
+# Preserve benchmark digests, release checksums and generated exports across systems.
+docs/benchmarks/**/*.csv text eol=lf
+docs/benchmarks/**/*.json text eol=lf
+docs/releases/**/SHA256SUMS*.txt text eol=lf
+docs/releases/**/downloads.json text eol=lf
+docs/releases/**/appimage-*.csv text eol=lf
+engines/perigee-hip/bench/windows-*.csv text eol=lf
+engines/perigee-hip/bench/results/*.zip binary

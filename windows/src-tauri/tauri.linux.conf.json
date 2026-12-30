@@ -3,8 +3,8 @@
   "bundle": {
     "targets": ["deb", "rpm", "appimage"],
     "linux": {
-      "deb": { "desktopTemplate": "linux/hypergravity.desktop.hbs" },
-      "rpm": { "desktopTemplate": "linux/hypergravity.desktop.hbs" }
+      "deb": { "recommends": ["git (>= 2.38)"], "desktopTemplate": "linux/hypergravity.desktop.hbs" },
+      "rpm": { "recommends": ["git >= 2.38"], "desktopTemplate": "linux/hypergravity.desktop.hbs" }
     }
   }
 }

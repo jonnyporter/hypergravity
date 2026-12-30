@@ -2,7 +2,7 @@
 
 [Reproduce the runs](PERIGEE-BENCH.md) · [Download the measurements](results/perigee-7900xtx.zip) · [Run Perigee](../README.md)
 
-Perigee completed eight exact edits in **23.69 seconds** on this Windows PC. Carnelian took **39.88 seconds**. That is **1.68× the throughput**, or **40.6% less time**, with the same answers in all 16 paired requests. Edits that repeat parts of the input benefit from verifying long stretches of text together. The advantage varies with the work.
+On the RX 7900 XTX, Perigee completed eight exact file edits in **23.45 seconds** on average. The faster tested Carnelian mode took **39.96 seconds**. That is **1.70× the throughput**, or **41.3% less time**, with identical correct answers in all 32 pairs. The gain depends on the task. On 64 math problems, Perigee finished sooner and Carnelian got one more answer right.
 
 These are development measurements from 29–30 December 2026 UTC. The archive records a binary digest for each engine where available. Several builds were tested as the engine changed. The named studies below identify the source of each result. Repeated passes of the same prompts measure repeatability on this computer. They do not measure variation across all possible tasks.
 
@@ -12,18 +12,47 @@ These measurements use Muse Glimmer 1.5 30B Q4_K on one RX 7900 XTX. A queue kee
 
 | Work on this PC | Result | How to read it |
 |---|---:|---|
-| A mix of writing, code, math and data | **131.5 tokens/s** | 32 sampled responses with DFlash, each capped at 320 tokens |
+| A mix of writing, code, math and data | **137.8 tokens/s** | 32 sampled responses with DFlash, each capped at 320 tokens |
 | Prose and Python | **162.9 and 196.5 tokens/s** | Two greedy prompts with DFlash at 32K. The prose is ungraded. |
-| Eight exact edits | **23.69 s** | Two warm passes at 32K. Every answer exact. |
+| Eight exact edits | **23.45 s** | Four warm passes at 32K. Every answer exact. |
 | 32 arithmetic questions | **9.50 s** | Eight active at once, DFlash on. All engines gave the same 31 correct integers and the same one wrong answer. |
 | 256 field extractions | **38.07 s** | Constrained memory, automatic scheduling, all exact in both passes |
 | All 1,319 GSM8K problems | **96.59% correct** | 1,274 exact final numbers, 64 at a time, 287.79 seconds with weights loaded |
 
 The timer for a single response counts generated tokens after the first, including reasoning. Queue time includes processing prompts and all completions with the model already loaded. The comparison tables identify the binary and configuration for each test. There is no one multiplier across workloads.
 
-## Windows 0.1.1 (14) and Carnelian
+## Windows 0.1.0 and Carnelian
 
-The benchmark executable `c11c75f436` uses the engine source included in the Windows build. Both workers used the same input tokens, a 32,768-token context, FP16 cache, greedy decoding and up to 15 draft tokens. Perigee used DFlash, tree verification, text lookup and host embeddings. Carnelian ran with DFlash and suffix prediction off (`car15-pure`). The order reversed after one pass. The timer covers each warm request from submission to the last token, with no prompt reuse. This section measures the engines through their test protocols. The next section measures the packaged service.
+The benchmark executable `c11c75f436` uses the Perigee engine source in Windows 0.1.0. The packaged executable has its own interface and hash. Both engines received the same input token IDs, a 32,768-token context, FP16 cache, greedy decoding and up to 15 draft tokens. Perigee used DFlash, tree verification, text lookup and pinned input tables. Carnelian ran with DFlash alone and with suffix lookup enabled. Each request starts with a warm model and no reusable prompt. Time includes prompt processing, generation and the local exchange of messages.
+
+### Four passes per engine
+
+The two launch orders were reversed, with two repetitions per launch. The table gives mean seconds per complete set. The time saved column uses the quicker of the two Carnelian settings on that set.
+
+| Work | Perigee | Carnelian, DFlash | Carnelian, DFlash + suffix | Time saved | Correct per configuration |
+|---|---:|---:|---:|---:|---:|
+| Eight exact edits | **23.45 s** | 39.96 s | 70.06 s | 41.3% | 32/32 |
+| Six structured tasks | **10.38 s** | 14.84 s | 15.45 s | 30.1% | 24/24 |
+
+The four Perigee edit passes in `study-site-transform` took 23.42, 23.53, 23.38 and 23.46 seconds. Perigee completed all 32 requests sooner than each control, with identical visible answers. Perigee averaged 586.1 generated tokens/s on this copy-heavy task. That rate includes reasoning and is specific to these edits.
+
+In `study-site-outcomes`, all 24 responses per configuration passed the task checks. Perigee finished first on every pair. Twenty visible answers out of 24 were identical to each control. The remaining answers used different formatting. These examples informed development. The [website export](../../../docs/benchmarks/0.1.0/README.md) includes every timed request in these two studies.
+
+### Math at low effort
+
+Each configuration answered the same 64 GSM8K questions twice in `study-site-math`, one request at a time. The time covers the full set with the model loaded. Counts describe a single pass. Both passes had the same scores.
+
+| Engine | Mean time | Correct per pass | Correct per minute |
+|---|---:|---:|---:|
+| Perigee | **56.23 s** | 61/64 | 65.1 |
+| Carnelian, DFlash | 76.45 s | **62/64** | 48.7 |
+| Carnelian, DFlash + suffix | 84.28 s | 61/64 | 43.4 |
+
+Carnelian with DFlash alone got one more answer right. Two passes of the same examples cannot establish a general accuracy difference. See the full test set below for a separate Perigee result.
+
+### Single-prompt and longer-input checks
+
+The next table uses the earlier two-configuration runs with the same trial binary. Carnelian used DFlash with suffix prediction off. In those two-pass checks, Perigee finished 16/16 paired edits and 12/12 structured tasks first. The file edit used here is also a repeated-text workload.
 
 | Work | Perigee | Carnelian | Check |
 |---|---:|---:|---|
@@ -45,13 +74,13 @@ Every paired run passed the activity checks. Peak shared GPU memory reached 1,01
 
 ### What the packaged app returned
 
-[Sixteen local service measurements](windows-0.1.1-14.csv) used the portable Windows app's own Python runtime, service and `perigee.exe` (`95334d5c51`). A disposable profile found the installed target and assistant automatically. It selected Perigee, loaded a 32K context, streamed answers with low reasoning effort and unloaded the model. Each of four short questions ran once per load. The helper setting went on, off, off, on. The second half reversed prompt order.
+[Sixteen local service measurements](windows-0.1.0.csv) used the portable Windows app's own Python runtime, service and `perigee.exe` (`eb7111c6f2`). A disposable profile found the installed target and assistant automatically. It selected Perigee, loaded a 32K context, streamed answers with low reasoning effort and unloaded the model. Each of four short questions ran once per load. The helper setting went on, off, off, on. The second half reversed prompt order.
 
 | Median | Helper on | Helper off |
 |---|---:|---:|
-| Load model, two starts per setting | 3.00 s | 2.67 s |
-| First visible text, eight answers | 221 ms | 994 ms |
-| Completed answer, eight answers | **221 ms** | **1,138 ms** |
+| Load model, two starts per setting | 3.80 s | 3.67 s |
+| First visible text, eight answers | 204 ms | 994 ms |
+| Completed answer, eight answers | **219 ms** | **1,143 ms** |
 | Peak dedicated memory across runs | 17.41 GiB | 15.57 GiB |
 
 Both settings gave eight correct responses. The answer digests agreed for each question across all four loads. The checks require two exact arithmetic results, an exact ticket ID and a Python function with the expected syntax tree. The app could retain common prefixes. Response times exclude model load and UI rendering. This short test covers service integration. Use the longer tests below to estimate everyday speed.
@@ -116,7 +145,9 @@ The same build ran `study-structured-host32` at 32,768 tokens with the tables in
 
 ### Sampled responses
 
-In `study-real-sampling`, we timed 16 prompts twice with different seeds. Each trial generated 320 tokens with top-k 20, top-p 0.95 and temperature 0.6, 0.8 or 1.0. The input and settings for each trial were identical across samplers. This tests sustained generation. All responses reached the cap, so the test gives no completion or accuracy score.
+The 0.1.0 trial binary completed the same schedule in `study-release-sampling` with an 8,192-token context. The default cumulative distribution sampler generated **137.8 tokens/s** over 32 capped replies. Independent Gumbel sampling generated 141.4 tokens/s and coupled sampling generated 145.3. The test includes hidden tokens. A different sampling method changes the seeded stream. These rates carry no grade for answer quality.
+
+The following table is the earlier development run. In `study-real-sampling`, we timed 16 prompts twice with different seeds. Each trial generated 320 tokens with top-k 20, top-p 0.95 and temperature 0.6, 0.8 or 1.0. The input and settings for each trial were identical across samplers. This tests sustained generation. All responses reached the cap, so the test gives no completion or accuracy score.
 
 | Prompt group | Requests per sampler | Median generated tokens/s with the standard sampler |
 |---|---:|---:|
@@ -377,7 +408,7 @@ In a separate development check of complete requests, each implementation won 16
 
 ## Inspect the data
 
-The ZIP contains **132 studies and 142,891 records**, including load records, throughput tests and repeated measurements. Its SHA-256 is `f5c924f18a9b468d612cd3a8b869155dcc546dcb33ee5f75871b5db84297c763`. The [Windows service CSV](windows-0.1.1-14.csv) is separate.
+The ZIP contains **136 studies and 143,557 records**, including load records, throughput tests and repeated measurements. Its SHA-256 is `c38c26575ae8474d219c5e54fd74dc198ac18d85759975bcd4d687ca877febe4`. The [Windows service CSV](windows-0.1.0.csv) and [repeat](windows-0.1.0-repeat.csv) are separate. The repeat used the rebuilt desktop package after a Git compatibility message changed. All 16 answers matched the original run. Median warm completion was 218 ms with the helper and 1,130 ms without it.
 
 Run the following commands from this directory with Python 3.11 or later. No model or GPU is needed.
 

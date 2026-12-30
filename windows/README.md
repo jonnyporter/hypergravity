@@ -4,6 +4,8 @@ The Windows and Linux desktop uses Tauri, React and WebGPU. It runs the shared [
 
 ## Install
 
+Use Git 2.38 or newer to merge changes and check for clashes. Check `git --version` before opening a project. Older Git versions, including 2.34 on Ubuntu 22.04, lack [the merge mode Hypergravity uses](https://git-scm.com/docs/git-merge-tree/2.38.0).
+
 ### Windows
 
 Use the x64 setup program for a normal install. The MSI is an alternative for managed PCs. Choose one. For a portable install, extract the whole ZIP to a writable folder and open `Hypergravity.exe` beside `server` and `bin`. Run `bin\hyg.cmd --version` from that folder. The desktop needs WebView2. Local data is kept in your user profile even with a portable install.

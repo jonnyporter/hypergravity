@@ -1,0 +1,12 @@
+study,build,tasks_per_pass,id,engine,correct,requests,decode_tps,peak_shared_mib,max_other_gpu_pct,passes,mean_seconds,binary_sha256,pass_1_seconds,pass_2_seconds,pass_3_seconds,pass_4_seconds,perigee_throughput_ratio,perigee_time_saved_pct,perigee_faster_pairs,identical_visible_pairs
+study-site-transform,release trial,8,after,Perigee,32,32,586.074,1014.6,4.645,4,23.450613,c11c75f4368dcb23cdf054ac7e786a71d58bd828feda1f33a88a78aca084d556,23.423484,23.532152,23.384309,23.462505,,,,
+study-site-transform,release trial,8,car15-pure,Carnelian · DFlash,32,32,336.084,892.3,2.93,4,39.962848,fa573b63ec25c5542c4a0da2eca88994c3d7ff4600ee52b4c07b1ba308500e15,40.001498,40.039596,39.943953,39.866344,1.7041,41.319,32,32
+study-site-transform,release trial,8,car15,Carnelian · DFlash + suffix,32,32,167.522,900.6,2.245,4,70.061595,fa573b63ec25c5542c4a0da2eca88994c3d7ff4600ee52b4c07b1ba308500e15,71.602928,70.103944,69.15694,69.38257,2.9876,66.529,32,32
+study-site-outcomes,release trial,6,after,Perigee,24,24,351.593,1014.6,5.774,4,10.379245,c11c75f4368dcb23cdf054ac7e786a71d58bd828feda1f33a88a78aca084d556,10.434207,10.299806,10.445027,10.337939,,,,
+study-site-outcomes,release trial,6,car15-pure,Carnelian · DFlash,24,24,249.108,892.3,7.116,4,14.840713,fa573b63ec25c5542c4a0da2eca88994c3d7ff4600ee52b4c07b1ba308500e15,14.821104,14.890629,14.820816,14.830303,1.4298,30.062,24,20
+study-site-outcomes,release trial,6,car15,Carnelian · DFlash + suffix,24,24,219.126,900.6,8.538,4,15.449252,fa573b63ec25c5542c4a0da2eca88994c3d7ff4600ee52b4c07b1ba308500e15,15.730809,15.491387,15.261064,15.313746,1.4885,32.817,24,20
+study-transform,earlier,8,after,Perigee,16,16,506.593,95.8,10.38,2,26.624152,679ed687502cfa10abaaf2194089ad4f9b279e23b5a2ceaf0d34c5255f81a42b,26.514633,26.733671,,,,,,
+study-transform,earlier,8,car15-pure,Carnelian · DFlash,16,16,333.648,892.3,7.727,2,40.258498,fa573b63ec25c5542c4a0da2eca88994c3d7ff4600ee52b4c07b1ba308500e15,40.21862,40.298375,,,1.5121,33.867,15,16
+study-transform,earlier,8,before,Original Perigee,16,16,287.937,16.0,5.474,2,43.938523,71dbe428100af5a0c1f2fb79f8a3a8507ea3f9417448b7d0cdd32df66afe1413,43.704863,44.172183,,,1.6503,39.406,16,16
+study-transform,earlier,8,rdna15,RDNA-FAST 1.2.16,16,16,273.033,83.4,4.786,2,50.61399,ed9b36adf97c541a2ede5982b1ccb643d272f318be3a9d1923f90188af1eaa64,49.567597,51.660382,,,1.9011,47.398,16,16
+study-transform,earlier,8,rocm-new15,llama.cpp b13802 · ROCm,16,16,267.281,379.5,4.335,2,50.977511,cf2ff071a85389487b5fb0963cf40074fe8bd8e09d7466b8e02125df7ceb2e91,48.917613,53.037409,,,1.9147,47.773,16,16

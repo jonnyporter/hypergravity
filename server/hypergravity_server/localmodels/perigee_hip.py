@@ -923,8 +923,8 @@ class PerigeeHipEngine(Engine):
             await child.wait_leader_exit()
         except asyncio.CancelledError:
             return
-        # Leader is already dead; terminate any surviving grandchildren holding stdout/stderr open.
-        child.kill()
+        # Terminate any surviving grandchildren holding stdout/stderr open.
+        child.kill(descendants=True)
 
     async def stop(self) -> None:
         """Graceful shutdown: reject new orders, send quit, close stdin, drain, wait, force kill job."""

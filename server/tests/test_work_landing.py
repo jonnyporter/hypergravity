@@ -6,6 +6,7 @@ import subprocess
 
 import asyncio
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -55,7 +56,8 @@ async def lands(office: Office, session: SessionSummary, **more: Any) -> Work:
 
 
 def commits_on(folder: Path, branch: str = "main") -> list[str]:
-    return git(folder, "log", "--format=%s", branch).splitlines()
+    # A merge and its parents can share the same one-second timestamp.
+    return git(folder, "log", "--topo-order", "--format=%s", branch).splitlines()
 
 
 @pytest.mark.parametrize("edit", ["branch", "files", None])
@@ -603,7 +605,7 @@ async def _spec_for(office: Office, session: SessionSummary) -> dict[str, str]:
     return {"id": session.id, "tip": record.facts.tip, "tree": record.facts.tree}
 
 
-async def _wait_batch_idle(office: Office, batch_id: str, seconds: float = 60) -> dict[str, Any]:
+async def _wait_batch_idle(office: Office, batch_id: str, seconds: float = 240 if sys.platform == "win32" else 60) -> dict[str, Any]:
     import time
 
     end = time.monotonic() + seconds

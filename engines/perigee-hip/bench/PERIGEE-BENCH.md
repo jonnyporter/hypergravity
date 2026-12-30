@@ -149,14 +149,32 @@ python .\perigee_duel.py @appPair --output "$base\study-app-prefill" --repeat 2 
 python .\perigee_duel.py @appPair --output "$base\study-app-outcomes" --repeat 1 --cases extract join ledger events routes patch
 ```
 
+### Repeat the four passes and both Carnelian modes
+
+Use the same inputs. The original edit and data runs used the prompt banks in `pilot-transform` and `study-heldout`. The benchmark archive's `--inputs` option reconstructs the bank used by the commands here. The comparison includes suffix lookup on and off. For math, set `$math` to the pinned GSM8K test file described below.
+
+```powershell
+$site = @('--inputs', $ids, '--current', "$engine\bin\perigee_trial.exe", '--carnelian', $car,
+    '--configs', 'after', 'car15-pure', 'car15', '--context', 32768, '--host-embeddings', '--llama-host-embeddings',
+    '--car-chunk', 2048, '--prefill-chunk', 1024, '--telemetry', '--rounds', 2, '--repeat', 2, '--restarts', 2,
+    '--idle-mib', 20600, '--idle-wait', 150, '--yield-mib', 6144, '--reserve-mib', 1536,
+    '--stop-busy-pct', 20, '--stop-shared-mib', 1024)
+python .\perigee_duel.py @site --output "$base\study-site-transform" --cases timeout rename paths units storage shipping schedule badges
+python .\perigee_duel.py @site --output "$base\study-site-outcomes" --cases extract join ledger events routes patch
+python .\perigee_math.py --file $math --current "$engine\bin\perigee_trial.exe" --carnelian $car --car-chunk 2048 --configs after car15-pure car15 --effort low --rounds 2 --count 64 --limit 1024 --host-embeddings --perigee-context 32768 --telemetry --idle-mib 20600 --idle-wait 120 --yield-mib 6144 --reserve-mib 1536 --stop-busy-pct 20 --output "$base\study-site-math"
+python .\perigee_sampling.py --current "$engine\bin\perigee_trial.exe" --rounds 2 --context 8192 --prefill-chunk 1024 --host-embeddings --telemetry --yield-mib 8192 --idle-mib 18550 --reserve-mib 1536 --stop-busy-pct 20 --idle-wait 130 --output "$base\study-release-sampling"
+```
+
+Run `python publish.py --check` to verify the [website data](../../../docs/benchmarks/0.1.0/README.md) against the checked-in archive and service CSV. It requires only the Python standard library. Run `python publish.py --out PATH` to write another copy. New measurements belong in a separate versioned dataset with the new executable fingerprints.
+
 ### Run the packaged Windows service
 
 The following check uses the final package's own helper, an empty profile in a temporary directory and the existing model library. It leaves the current user's settings alone. It requires Windows GPU counters and checks the selected engine, context fit, model choice, final answers, resource use and clean unload in four fresh loads. It tests the service directly, with no desktop automation or HTTP transport. Start in this benchmark directory. Set `$package` to the portable release folder. For another build, supply its verified engine digest.
 
 ```powershell
-$package = 'C:\Developer\Hypergravity Windows\0.1.1 (14)'
+$package = 'C:\Developer\Hypergravity Windows\0.1.0'
 $smoke = (Resolve-Path .\perigee_windows_smoke.py).ProviderPath
-$digest = '95334d5c515a40f88c42746c810e0fd107f685eb24d29613ae749c6a4b9694a4'
+$digest = 'eb7111c6f28566f0fb763c93847bb99ce7b8587a1f28c5392bd2e2e01250cd43'
 $csv = Join-Path $base 'windows-smoke.csv'
 Push-Location -LiteralPath (Join-Path $package 'server')
 try {
@@ -168,7 +186,7 @@ try {
 Import-Csv $csv | Select-Object pass_id,draft,case,correct,visible,total,ready_ms
 ```
 
-The [recorded CSV](windows-0.1.1-14.csv) uses milliseconds for ready_ms, ttft, visible and total. The engine reports the first generated token in ttft. The service measures first visible text and the complete response separately. The output column contains a digest of the stripped visible response, and n includes hidden tokens. The service may reuse a common prompt prefix.
+The [recorded CSV](windows-0.1.0.csv) uses milliseconds for ready_ms, ttft, visible and total. The engine reports the first generated token in ttft. The service measures first visible text and the complete response separately. The output column contains a digest of the stripped visible response, and n includes hidden tokens. The service may reuse a common prompt prefix.
 
 ### Short and 4,096-token prompts with drafting disabled
 

@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "product": "Hypergravity",
+  "version": "0.1.0",
+  "downloads": [
+    {
+      "platform": "windows",
+      "architecture": "x86_64",
+      "format": "setup",
+      "name": "Hypergravity-0.1.0-windows-x86_64-setup.exe",
+      "size_bytes": 41660395,
+      "sha256": "96cf22697c3061ec1ce1eaf2ec1cd6740f14cec9c17379be9845f6ed13ea94d0",
+      "github_path": "releases/download/0.1.0/Hypergravity-0.1.0-windows-x86_64-setup.exe"
+    },
+    {
+      "platform": "windows",
+      "architecture": "x86_64",
+      "format": "msi",
+      "name": "Hypergravity-0.1.0-windows-x86_64.msi",
+      "size_bytes": 58590839,
+      "sha256": "b54a46e303f96ebfbce88536c743e2b5d82b77db10631203bf0b90ec4d5b6bab",
+      "github_path": "releases/download/0.1.0/Hypergravity-0.1.0-windows-x86_64.msi"
+    },
+    {
+      "platform": "windows",
+      "architecture": "x86_64",
+      "format": "portable",
+      "name": "Hypergravity-0.1.0-windows-x86_64-portable.zip",
+      "size_bytes": 58669282,
+      "sha256": "c96e51cc0722cd80497aba6a9f176374345e4ea5613eb008bfb9cc97cd775f7f",
+      "github_path": "releases/download/0.1.0/Hypergravity-0.1.0-windows-x86_64-portable.zip"
+    },
+    {
+      "platform": "linux",
+      "architecture": "x86_64",
+      "format": "appimage",
+      "name": "Hypergravity-0.1.0-linux-x86_64.AppImage",
+      "size_bytes": 148625912,
+      "sha256": "49413509307c1757315b6c22226dc9ec7a685726248f36b7008a87f70255129a",
+      "github_path": "releases/download/0.1.0/Hypergravity-0.1.0-linux-x86_64.AppImage"
+    },
+    {
+      "platform": "linux",
+      "architecture": "x86_64",
+      "format": "deb",
+      "name": "Hypergravity-0.1.0-linux-x86_64.deb",
+      "size_bytes": 87097722,
+      "sha256": "3466e74ca4465f57ec9bf5f51d8332f74fe600093c18a8bb071c1b866b19bbed",
+      "github_path": "releases/download/0.1.0/Hypergravity-0.1.0-linux-x86_64.deb"
+    },
+    {
+      "platform": "linux",
+      "architecture": "x86_64",
+      "format": "rpm",
+      "name": "Hypergravity-0.1.0-linux-x86_64.rpm",
+      "size_bytes": 87185647,
+      "sha256": "37b8e1a47cc94e556e24acc9941f494b6232bcdf9bf86ceaa75a424caafb9337",
+      "github_path": "releases/download/0.1.0/Hypergravity-0.1.0-linux-x86_64.rpm"
+    }
+  ]
+}

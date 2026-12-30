@@ -145,7 +145,10 @@ async def test_arrives_in_main_and_a_new_piece_begins(office: Office) -> None:
     await office.writes(session)
     await git_work.commit(session.workspace_path, "Say hello")
     git(office.repo, "merge", "-q", "--no-ff", "-m", "Bring it in", git(Path(session.workspace_path), "branch", "--show-current"))
-    work = await office.until(session, lambda work: work.why == "in_main")
+    # The merge can be recorded while its line-by-line verification is still running.
+    work = await office.until(
+        session, lambda work: work.why == "in_main" and work.main is not None and work.main.state != "looking"
+    )
     assert (work.state, work.line) == ("done", words.all_in_main(1, "main"))
     assert work.next is not None and (work.next.do, work.next.quiet) == ("clean_up", True)
     assert work.main is not None and work.main.state == "in_main"

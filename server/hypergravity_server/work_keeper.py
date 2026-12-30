@@ -2668,10 +2668,14 @@ class WorkKeeper:
     ) -> None:
         """After the end of a run, once it is known what its last commands did."""
         live, record = self.live(session_id), self._records[session_id]
+        writing: asyncio.Task[None] | None = None
         if span_data is not None and session_id not in self._paused:
-            await self._record_run_span(span_data)
-        if live.commands:
-            await asyncio.wait(live.commands, timeout=10)
+            writing = self.in_background(self._record_run_span(span_data))
+        # Both of these start Git, which takes a while on some computers. After an error it is said first whether a limit
+        # is used up, or else the session would only seem to have failed until then.
+        commands = set(live.commands)
+        if commands and run.outcome != "error":
+            await asyncio.wait(commands, timeout=10)
         if run_number is not None and run_number != live.run_number:
             return
         record.run_files = len(live.run)
@@ -2710,6 +2714,12 @@ class WorkKeeper:
                     and self.on_auto_handover is not None
                 ):
                     should_auto_handover = True
+                self.tell(session_id)
+            if commands:
+                await asyncio.wait(commands, timeout=10)
+            if self._records.get(session_id) is not record or (run_number is not None and run_number != live.run_number):
+                return
+            record.run_files = len(live.run)
         await self.save(session_id)
         if live.repo_checks:
             self.tell(session_id)
@@ -2729,6 +2739,8 @@ class WorkKeeper:
                 live.auto_fix_eligible = False
                 self._look(session_id)
         self.tell(session_id)
+        if writing is not None:
+            await asyncio.wait([writing])
         if (
             self.on_user_turn is not None and live.user_turn and live.run_number == run_number
             and not self.is_rule_session(session_id) and not self._is_night_tracked(session_id)

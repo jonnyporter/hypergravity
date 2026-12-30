@@ -511,9 +511,20 @@ class Child:
             k32.WaitForSingleObject.restype = ctypes.c_ulong
             await asyncio.to_thread(k32.WaitForSingleObject, ctypes.c_void_p(self._proc_handle), 0xFFFFFFFF)
             return
+        if os.name == "posix":
+            # asyncio's wait() can wait for pipe EOF even after the leader has
+            # exited. A descendant may still have both output pipes open.
+            while self._process.returncode is None:
+                await asyncio.sleep(0.05)
+            return
         await self._process.wait()
 
-    def kill(self) -> None:
+    def kill(self, *, descendants: bool = False) -> None:
+        if descendants and os.name == "posix" and self._process is not None:
+            # Both POSIX launch paths create a private session. Only signal
+            # that group from the exit watcher, once, as the leader exits.
+            with suppress(ProcessLookupError, PermissionError):
+                os.killpg(self._process.pid, signal.SIGKILL)
         if sys.platform == "win32" and self._job_handle:
             _terminate_windows_job(self._job_handle)
         if self.alive and self._process:

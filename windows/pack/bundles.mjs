@@ -2,7 +2,9 @@
 // Give each format an independent copy. Keep the original usable as a portable app.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { rename } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 const windows = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -43,7 +45,17 @@ for (const name of targets) {
     const out = join(target, "release", "bundle", name);
     mkdirSync(out, { recursive: true });
     const path = join(out, products[0].name);
-    copyFileSync(join(folder, products[0].name), path);
+    // A Windows scanner can hold a newly written installer open briefly.
+    // Publish the completed file in one rename on the same filesystem.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await rename(join(folder, products[0].name), path);
+        break;
+      } catch (error) {
+        if (!onWindows || !["EBUSY", "EPERM", "EACCES"].includes(error.code) || attempt >= 7) throw error;
+        await delay(Math.min(2000, 100 * 2 ** attempt));
+      }
+    }
     console.log(`Created ${path}`);
   } finally {
     if (dirname(work) === target) rmSync(work, { recursive: true, force: true, maxRetries: 3 });

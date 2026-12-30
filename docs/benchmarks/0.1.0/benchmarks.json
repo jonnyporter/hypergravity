@@ -1,0 +1,706 @@
+{
+  "schema_version": 1,
+  "version": "0.1.0",
+  "measured_utc": [
+    "2026-12-29",
+    "2026-12-30"
+  ],
+  "machine": {
+    "gpu": "AMD Radeon RX 7900 XTX",
+    "vram_gib": 24,
+    "cpu": "AMD Ryzen 7 5700X3D",
+    "ram_gib": 64,
+    "os": "Windows 11",
+    "os_build": 26300,
+    "driver": "32.0.32031.5009"
+  },
+  "target": "Muse Glimmer 1.5 30B INT4 Q4_K",
+  "draft": "DFlash-2 2.8B Q4_K",
+  "models": [
+    {
+      "name": "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+      "size_bytes": 15686273440,
+      "sha256": "ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91"
+    },
+    {
+      "name": "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+      "size_bytes": 1883980192,
+      "sha256": "f60ab6dee1087d830cea161e8b9aa0190fe4e1dd857a78caa892aa2664f461d2"
+    }
+  ],
+  "engine": {
+    "trial_sha256": "c11c75f4368dcb23cdf054ac7e786a71d58bd828feda1f33a88a78aca084d556",
+    "packaged_sha256": "eb7111c6f28566f0fb763c93847bb99ce7b8587a1f28c5392bd2e2e01250cd43"
+  },
+  "archive": {
+    "name": "perigee-7900xtx.zip",
+    "sha256": "c38c26575ae8474d219c5e54fd74dc198ac18d85759975bcd4d687ca877febe4",
+    "studies": 136,
+    "records": 143557
+  },
+  "paired_method": {
+    "context_tokens": 32768,
+    "temperature": 0,
+    "cache": "FP16",
+    "max_draft_tokens": 15,
+    "carnelian_version": "2026.12.15",
+    "carnelian_commit": "efc077c9c56449efb5ed4a1ab2e0df322d9572dc",
+    "unit": "Mean seconds for the whole warm set. Lower is faster.",
+    "scope": "Single Windows machine. Repeats of the same prompts, with opposite engine order on the second launch.",
+    "caveat": "The five-engine run used an earlier Perigee build. Do not combine timings from different studies."
+  },
+  "suites": [
+    {
+      "study": "study-site-transform",
+      "title": "Eight exact file edits",
+      "cases_per_pass": 8,
+      "build": "release trial",
+      "results": [
+        {
+          "id": "after",
+          "engine": "Perigee",
+          "correct": 32,
+          "requests": 32,
+          "decode_tps": 586.074,
+          "peak_shared_mib": 1014.6,
+          "max_other_gpu_pct": 4.645,
+          "passes": 4,
+          "mean_seconds": 23.450613,
+          "pass_seconds": [
+            23.423484,
+            23.532152,
+            23.384309,
+            23.462505
+          ],
+          "binary_sha256": "c11c75f4368dcb23cdf054ac7e786a71d58bd828feda1f33a88a78aca084d556"
+        },
+        {
+          "id": "car15-pure",
+          "engine": "Carnelian · DFlash",
+          "correct": 32,
+          "requests": 32,
+          "decode_tps": 336.084,
+          "peak_shared_mib": 892.3,
+          "max_other_gpu_pct": 2.93,
+          "passes": 4,
+          "mean_seconds": 39.962848,
+          "pass_seconds": [
+            40.001498,
+            40.039596,
+            39.943953,
+            39.866344
+          ],
+          "perigee_throughput_ratio": 1.7041,
+          "perigee_time_saved_pct": 41.319,
+          "perigee_faster_pairs": 32,
+          "identical_visible_pairs": 32,
+          "binary_sha256": "fa573b63ec25c5542c4a0da2eca88994c3d7ff4600ee52b4c07b1ba308500e15"
+        },
+        {
+          "id": "car15",
+          "engine": "Carnelian · DFlash + suffix",
+          "correct": 32,
+          "requests": 32,
+          "decode_tps": 167.522,
+          "peak_shared_mib": 900.6,
+          "max_other_gpu_pct": 2.245,
+          "passes": 4,
+          "mean_seconds": 70.061595,
+          "pass_seconds": [
+            71.602928,
+            70.103944,
+            69.15694,
+            69.38257
+          ],
+          "perigee_throughput_ratio": 2.9876,
+          "perigee_time_saved_pct": 66.529,
+          "perigee_faster_pairs": 32,
+          "identical_visible_pairs": 32,
+          "binary_sha256": "fa573b63ec25c5542c4a0da2eca88994c3d7ff4600ee52b4c07b1ba308500e15"
+        }
+      ]
+    },
+    {
+      "study": "study-site-outcomes",
+      "title": "Six structured tasks",
+      "cases_per_pass": 6,
+      "build": "release trial",
+      "results": [
+        {
+          "id": "after",
+          "engine": "Perigee",
+          "correct": 24,
+          "requests": 24,
+          "decode_tps": 351.593,
+          "peak_shared_mib": 1014.6,
+          "max_other_gpu_pct": 5.774,
+          "passes": 4,
+          "mean_seconds": 10.379245,
+          "pass_seconds": [
+            10.434207,
+            10.299806,
+            10.445027,
+            10.337939
+          ],
+          "binary_sha256": "c11c75f4368dcb23cdf054ac7e786a71d58bd828feda1f33a88a78aca084d556"
+        },
+        {
+          "id": "car15-pure",
+          "engine": "Carnelian · DFlash",
+          "correct": 24,
+          "requests": 24,
+          "decode_tps": 249.108,
+          "peak_shared_mib": 892.3,
+          "max_other_gpu_pct": 7.116,
+          "passes": 4,
+          "mean_seconds": 14.840713,
+          "pass_seconds": [
+            14.821104,
+            14.890629,
+            14.820816,
+            14.830303
+          ],
+          "perigee_throughput_ratio": 1.4298,
+          "perigee_time_saved_pct": 30.062,
+          "perigee_faster_pairs": 24,
+          "identical_visible_pairs": 20,
+          "binary_sha256": "fa573b63ec25c5542c4a0da2eca88994c3d7ff4600ee52b4c07b1ba308500e15"
+        },
+        {
+          "id": "car15",
+          "engine": "Carnelian · DFlash + suffix",
+          "correct": 24,
+          "requests": 24,
+          "decode_tps": 219.126,
+          "peak_shared_mib": 900.6,
+          "max_other_gpu_pct": 8.538,
+          "passes": 4,
+          "mean_seconds": 15.449252,
+          "pass_seconds": [
+            15.730809,
+            15.491387,
+            15.261064,
+            15.313746
+          ],
+          "perigee_throughput_ratio": 1.4885,
+          "perigee_time_saved_pct": 32.817,
+          "perigee_faster_pairs": 24,
+          "identical_visible_pairs": 20,
+          "binary_sha256": "fa573b63ec25c5542c4a0da2eca88994c3d7ff4600ee52b4c07b1ba308500e15"
+        }
+      ]
+    },
+    {
+      "study": "study-transform",
+      "title": "Earlier five-engine file edits",
+      "cases_per_pass": 8,
+      "build": "earlier",
+      "results": [
+        {
+          "id": "after",
+          "engine": "Perigee",
+          "correct": 16,
+          "requests": 16,
+          "decode_tps": 506.593,
+          "peak_shared_mib": 95.8,
+          "max_other_gpu_pct": 10.38,
+          "passes": 2,
+          "mean_seconds": 26.624152,
+          "pass_seconds": [
+            26.514633,
+            26.733671
+          ],
+          "binary_sha256": "679ed687502cfa10abaaf2194089ad4f9b279e23b5a2ceaf0d34c5255f81a42b"
+        },
+        {
+          "id": "car15-pure",
+          "engine": "Carnelian · DFlash",
+          "correct": 16,
+          "requests": 16,
+          "decode_tps": 333.648,
+          "peak_shared_mib": 892.3,
+          "max_other_gpu_pct": 7.727,
+          "passes": 2,
+          "mean_seconds": 40.258498,
+          "pass_seconds": [
+            40.21862,
+            40.298375
+          ],
+          "perigee_throughput_ratio": 1.5121,
+          "perigee_time_saved_pct": 33.867,
+          "perigee_faster_pairs": 15,
+          "identical_visible_pairs": 16,
+          "binary_sha256": "fa573b63ec25c5542c4a0da2eca88994c3d7ff4600ee52b4c07b1ba308500e15"
+        },
+        {
+          "id": "before",
+          "engine": "Original Perigee",
+          "correct": 16,
+          "requests": 16,
+          "decode_tps": 287.937,
+          "peak_shared_mib": 16.0,
+          "max_other_gpu_pct": 5.474,
+          "passes": 2,
+          "mean_seconds": 43.938523,
+          "pass_seconds": [
+            43.704863,
+            44.172183
+          ],
+          "perigee_throughput_ratio": 1.6503,
+          "perigee_time_saved_pct": 39.406,
+          "perigee_faster_pairs": 16,
+          "identical_visible_pairs": 16,
+          "binary_sha256": "71dbe428100af5a0c1f2fb79f8a3a8507ea3f9417448b7d0cdd32df66afe1413"
+        },
+        {
+          "id": "rdna15",
+          "engine": "RDNA-FAST 1.2.16",
+          "correct": 16,
+          "requests": 16,
+          "decode_tps": 273.033,
+          "peak_shared_mib": 83.4,
+          "max_other_gpu_pct": 4.786,
+          "passes": 2,
+          "mean_seconds": 50.61399,
+          "pass_seconds": [
+            49.567597,
+            51.660382
+          ],
+          "perigee_throughput_ratio": 1.9011,
+          "perigee_time_saved_pct": 47.398,
+          "perigee_faster_pairs": 16,
+          "identical_visible_pairs": 16,
+          "binary_sha256": "ed9b36adf97c541a2ede5982b1ccb643d272f318be3a9d1923f90188af1eaa64"
+        },
+        {
+          "id": "rocm-new15",
+          "engine": "llama.cpp b13802 · ROCm",
+          "correct": 16,
+          "requests": 16,
+          "decode_tps": 267.281,
+          "peak_shared_mib": 379.5,
+          "max_other_gpu_pct": 4.335,
+          "passes": 2,
+          "mean_seconds": 50.977511,
+          "pass_seconds": [
+            48.917613,
+            53.037409
+          ],
+          "perigee_throughput_ratio": 1.9147,
+          "perigee_time_saved_pct": 47.773,
+          "perigee_faster_pairs": 16,
+          "identical_visible_pairs": 16,
+          "binary_sha256": "cf2ff071a85389487b5fb0963cf40074fe8bd8e09d7466b8e02125df7ceb2e91"
+        }
+      ]
+    }
+  ],
+  "single_prompt": [
+    {
+      "study": "study-app-decode",
+      "case": "code",
+      "engine": "Perigee",
+      "id": "after",
+      "grade": "syntax+signature",
+      "requests": 4,
+      "median_output_tokens": 305.0,
+      "median_complete_ms": 1707.206,
+      "median_prompt_ms": 160.464,
+      "median_decode_tps": 196.494,
+      "peak_shared_mib": 1014.6,
+      "max_other_gpu_pct": 1.527
+    },
+    {
+      "study": "study-app-decode",
+      "case": "fixed128",
+      "engine": "Perigee",
+      "id": "after",
+      "grade": "capped",
+      "requests": 4,
+      "median_output_tokens": 128.0,
+      "median_complete_ms": 760.033,
+      "median_prompt_ms": 157.252,
+      "median_decode_tps": 210.772,
+      "peak_shared_mib": 1014.6,
+      "max_other_gpu_pct": 1.336
+    },
+    {
+      "study": "study-app-decode",
+      "case": "client",
+      "engine": "Perigee",
+      "id": "after",
+      "grade": "exact",
+      "requests": 4,
+      "median_output_tokens": 1611.0,
+      "median_complete_ms": 3869.786,
+      "median_prompt_ms": 941.961,
+      "median_decode_tps": 551.966,
+      "peak_shared_mib": 1014.6,
+      "max_other_gpu_pct": 4.744
+    },
+    {
+      "study": "study-app-decode",
+      "case": "edit",
+      "engine": "Perigee",
+      "id": "after",
+      "grade": "exact",
+      "requests": 4,
+      "median_output_tokens": 345.0,
+      "median_complete_ms": 1023.228,
+      "median_prompt_ms": 247.812,
+      "median_decode_tps": 443.158,
+      "peak_shared_mib": 1014.6,
+      "max_other_gpu_pct": 4.035
+    },
+    {
+      "study": "study-app-decode",
+      "case": "prose",
+      "engine": "Perigee",
+      "id": "after",
+      "grade": "review",
+      "requests": 4,
+      "median_output_tokens": 341.0,
+      "median_complete_ms": 2246.813,
+      "median_prompt_ms": 160.797,
+      "median_decode_tps": 162.895,
+      "peak_shared_mib": 1014.6,
+      "max_other_gpu_pct": 1.729
+    },
+    {
+      "study": "study-app-decode",
+      "case": "code",
+      "engine": "Carnelian · DFlash",
+      "id": "car15-pure",
+      "grade": "syntax+signature",
+      "requests": 4,
+      "median_output_tokens": 290.0,
+      "median_complete_ms": 2421.693,
+      "median_prompt_ms": 314.025,
+      "median_decode_tps": 137.108,
+      "peak_shared_mib": 892.3,
+      "max_other_gpu_pct": 3.247
+    },
+    {
+      "study": "study-app-decode",
+      "case": "fixed128",
+      "engine": "Carnelian · DFlash",
+      "id": "car15-pure",
+      "grade": "capped",
+      "requests": 4,
+      "median_output_tokens": 128.0,
+      "median_complete_ms": 1024.666,
+      "median_prompt_ms": 295.952,
+      "median_decode_tps": 174.438,
+      "peak_shared_mib": 892.3,
+      "max_other_gpu_pct": 1.893
+    },
+    {
+      "study": "study-app-decode",
+      "case": "client",
+      "engine": "Carnelian · DFlash",
+      "id": "car15-pure",
+      "grade": "exact",
+      "requests": 4,
+      "median_output_tokens": 1609.0,
+      "median_complete_ms": 6541.77,
+      "median_prompt_ms": 960.479,
+      "median_decode_tps": 287.288,
+      "peak_shared_mib": 892.3,
+      "max_other_gpu_pct": 2.769
+    },
+    {
+      "study": "study-app-decode",
+      "case": "edit",
+      "engine": "Carnelian · DFlash",
+      "id": "car15-pure",
+      "grade": "exact",
+      "requests": 4,
+      "median_output_tokens": 413.0,
+      "median_complete_ms": 1990.338,
+      "median_prompt_ms": 397.942,
+      "median_decode_tps": 259.346,
+      "peak_shared_mib": 892.3,
+      "max_other_gpu_pct": 3.964
+    },
+    {
+      "study": "study-app-decode",
+      "case": "prose",
+      "engine": "Carnelian · DFlash",
+      "id": "car15-pure",
+      "grade": "review",
+      "requests": 4,
+      "median_output_tokens": 445.0,
+      "median_complete_ms": 4149.86,
+      "median_prompt_ms": 309.175,
+      "median_decode_tps": 115.434,
+      "peak_shared_mib": 892.3,
+      "max_other_gpu_pct": 2.268
+    },
+    {
+      "study": "study-app-prefill",
+      "case": "rate4k",
+      "engine": "Perigee",
+      "id": "after",
+      "grade": "capped",
+      "requests": 4,
+      "median_output_tokens": 128.0,
+      "median_complete_ms": 3494.619,
+      "median_prompt_ms": 2811.18,
+      "median_decode_tps": 185.9,
+      "peak_shared_mib": 1014.6,
+      "max_other_gpu_pct": 8.805
+    },
+    {
+      "study": "study-app-prefill",
+      "case": "rate16k",
+      "engine": "Perigee",
+      "id": "after",
+      "grade": "capped",
+      "requests": 4,
+      "median_output_tokens": 128.0,
+      "median_complete_ms": 11810.226,
+      "median_prompt_ms": 11204.634,
+      "median_decode_tps": 212.081,
+      "peak_shared_mib": 1014.6,
+      "max_other_gpu_pct": 8.994
+    },
+    {
+      "study": "study-app-prefill",
+      "case": "rate4k",
+      "engine": "Carnelian · DFlash",
+      "id": "car15-pure",
+      "grade": "capped",
+      "requests": 4,
+      "median_output_tokens": 128.0,
+      "median_complete_ms": 3885.789,
+      "median_prompt_ms": 2868.87,
+      "median_decode_tps": 124.955,
+      "peak_shared_mib": 892.3,
+      "max_other_gpu_pct": 9.786
+    },
+    {
+      "study": "study-app-prefill",
+      "case": "rate16k",
+      "engine": "Carnelian · DFlash",
+      "id": "car15-pure",
+      "grade": "capped",
+      "requests": 4,
+      "median_output_tokens": 128.0,
+      "median_complete_ms": 13720.591,
+      "median_prompt_ms": 12112.101,
+      "median_decode_tps": 79.031,
+      "peak_shared_mib": 892.3,
+      "max_other_gpu_pct": 15.617
+    }
+  ],
+  "math": {
+    "study": "study-site-math",
+    "corpus": "GSM8K",
+    "effort": "low",
+    "token_limit": 1024,
+    "results": [
+      {
+        "id": "after",
+        "engine": "Perigee",
+        "problems_per_pass": 64,
+        "correct_by_pass": [
+          61,
+          61
+        ],
+        "correct_per_minute": 65.084,
+        "peak_shared_mib": 1014.6,
+        "max_other_gpu_pct": 1.928,
+        "passes": 2,
+        "mean_seconds": 56.234653,
+        "pass_seconds": [
+          56.18133,
+          56.287976
+        ]
+      },
+      {
+        "id": "car15-pure",
+        "engine": "Carnelian · DFlash",
+        "problems_per_pass": 64,
+        "correct_by_pass": [
+          62,
+          62
+        ],
+        "correct_per_minute": 48.658,
+        "peak_shared_mib": 892.3,
+        "max_other_gpu_pct": 1.964,
+        "passes": 2,
+        "mean_seconds": 76.452178,
+        "pass_seconds": [
+          76.623159,
+          76.281196
+        ]
+      },
+      {
+        "id": "car15",
+        "engine": "Carnelian · DFlash + suffix",
+        "problems_per_pass": 64,
+        "correct_by_pass": [
+          61,
+          61
+        ],
+        "correct_per_minute": 43.425,
+        "peak_shared_mib": 900.6,
+        "max_other_gpu_pct": 1.558,
+        "passes": 2,
+        "mean_seconds": 84.282703,
+        "pass_seconds": [
+          84.318061,
+          84.247346
+        ]
+      }
+    ]
+  },
+  "sampling": {
+    "study": "study-release-sampling",
+    "context_tokens": 8192,
+    "default_mode": "cdf",
+    "note": "16 prompts with two seeds. Capped output, ungraded. Rate includes reasoning tokens.",
+    "results": [
+      {
+        "mode": "cdf",
+        "requests": 32,
+        "tokens_per_request": 320,
+        "decode_tps": 137.824,
+        "total_seconds": 80.2527,
+        "peak_shared_mib": 1014.6,
+        "max_other_gpu_pct": 3.575
+      },
+      {
+        "mode": "coupled",
+        "requests": 32,
+        "tokens_per_request": 320,
+        "decode_tps": 145.34,
+        "total_seconds": 76.4295,
+        "peak_shared_mib": 1014.6,
+        "max_other_gpu_pct": 5.926
+      },
+      {
+        "mode": "independent",
+        "requests": 32,
+        "tokens_per_request": 320,
+        "decode_tps": 141.412,
+        "total_seconds": 78.369,
+        "peak_shared_mib": 1014.6,
+        "max_other_gpu_pct": 4.398
+      }
+    ]
+  },
+  "windows_service": {
+    "source": "windows-0.1.0.csv",
+    "sha256": "aeae3525c6555aa9aa38d4b3ff3702885acb1ac43a2e5977faa97f71d4c0bad8",
+    "results": [
+      {
+        "helper": true,
+        "correct": 8,
+        "requests": 8,
+        "median_load_ms": 3802.387,
+        "median_first_token_ms": 31.1,
+        "median_first_visible_ms": 204.482,
+        "median_complete_ms": 219.12,
+        "peak_dedicated_gib": 17.413,
+        "peak_shared_mib": 133.5,
+        "max_other_gpu_pct": 3.342
+      },
+      {
+        "helper": false,
+        "correct": 8,
+        "requests": 8,
+        "median_load_ms": 3668.904,
+        "median_first_token_ms": 31.75,
+        "median_first_visible_ms": 993.838,
+        "median_complete_ms": 1142.593,
+        "peak_dedicated_gib": 15.572,
+        "peak_shared_mib": 123.0,
+        "max_other_gpu_pct": 1.72
+      }
+    ],
+    "repeat": {
+      "source": "windows-0.1.0-repeat.csv",
+      "sha256": "a375b1d9208d82b58523dc9f0f0df9d3127411057272e720ec8130072c51f3f4",
+      "results": [
+        {
+          "helper": true,
+          "correct": 8,
+          "requests": 8,
+          "median_load_ms": 2902.373,
+          "median_first_token_ms": 30.6,
+          "median_first_visible_ms": 203.474,
+          "median_complete_ms": 218.092,
+          "peak_dedicated_gib": 17.413,
+          "peak_shared_mib": 133.5,
+          "max_other_gpu_pct": 3.069
+        },
+        {
+          "helper": false,
+          "correct": 8,
+          "requests": 8,
+          "median_load_ms": 3012.021,
+          "median_first_token_ms": 28.85,
+          "median_first_visible_ms": 983.838,
+          "median_complete_ms": 1129.693,
+          "peak_dedicated_gib": 15.572,
+          "peak_shared_mib": 123.0,
+          "max_other_gpu_pct": 2.019
+        }
+      ]
+    }
+  },
+  "different_hardware": {
+    "study": "study-basalt-q8",
+    "comparable_as_engines": false,
+    "note": "Individual system reports. Hardware, OS, weights, cache and measurement methods differ.",
+    "local": "Perigee · Windows · Q4_K · Q8 cache",
+    "community": {
+      "RTX 5080": {
+        "source": "https://github.com/jesdga95/basalt/blob/d9dec2364a243bd201a44deaf15a6493f5c48374/docs/community/runs/muse-glimmer-1.5-30b/c56da8e3f9e5.json",
+        "runtime": "Basalt 0.12.0 · Linux · STQ_PAIR1 · INT8"
+      },
+      "RTX 5090": {
+        "source": "https://github.com/jesdga95/basalt/blob/d9dec2364a243bd201a44deaf15a6493f5c48374/docs/community/runs/muse-glimmer-1.5-30b/6c6304b0154f.json",
+        "runtime": "Basalt 0.11.0 · Linux · NVFP4 · INT8"
+      }
+    },
+    "results": [
+      {
+        "case": "conv",
+        "metric": "decode_tps",
+        "RX 7900 XTX": 134.255,
+        "RTX 5080": 204.5,
+        "RTX 5090": 366.9
+      },
+      {
+        "case": "struct",
+        "metric": "decode_tps",
+        "RX 7900 XTX": 1131.182,
+        "RTX 5080": 1016.7,
+        "RTX 5090": 2047.9
+      },
+      {
+        "case": "prose",
+        "metric": "decode_tps",
+        "RX 7900 XTX": 97.077,
+        "RTX 5080": 148.7,
+        "RTX 5090": 263.2
+      },
+      {
+        "case": "pp16",
+        "metric": "prefill_tps",
+        "RX 7900 XTX": 1339.735,
+        "RTX 5080": 4228.5,
+        "RTX 5090": 13048.9
+      },
+      {
+        "case": "pp64",
+        "metric": "prefill_tps",
+        "RX 7900 XTX": 1222.372,
+        "RTX 5080": 3593.0,
+        "RTX 5090": 9791.1
+      }
+    ]
+  }
+}

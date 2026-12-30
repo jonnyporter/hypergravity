@@ -223,6 +223,9 @@ def in_words(text: str) -> str:
     """The lines that say what was wrong, without the hints around them."""
     lines = [line.strip() for line in text.strip().splitlines() if line.strip()]
     low = text.lower()
+    # Old Git prints only the three-commit usage instead of a merge result.
+    if "git merge-tree <base-tree> <branch1> <branch2>" in low and "--write-tree" not in low:
+        return "Update to Git 2.38 or newer and try the merge again."
     if "could not read username" in low or "permission denied (publickey" in low or "authentication failed" in low:
         return "Git couldn’t sign in to the remote. Run `git push` once in Terminal to sign in."
     if "[rejected]" in low or "non-fast-forward" in low:
