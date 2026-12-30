@@ -2200,6 +2200,60 @@ def test_project_icon(home: Home) -> None:
     assert home.api("POST", route, params=query, json={"image": encoded}) == expected
 
 
+def test_project_icon_refresh_and_choice(home: Home) -> None:
+    import base64
+    import sqlite3
+
+    blue = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPgUMoGAADLAJbUldPAAAAAAElFTkSuQmCC"
+    orange = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4n8YAAAPNAWbDbP9aAAAAAElFTkSuQmCC"
+    prefix = "data:image/png;base64,"
+    folder = home.folder("orbit")
+    path = str(folder)
+    home.api("POST", "/api/sessions", json={"workspace_path": path})
+    route = "/api/project/icon"
+    query = {"path": path}
+
+    def view(known: str = "") -> dict:
+        return home.api("GET", route, params={**query, "known": known})
+
+    def change(**body: str) -> dict:
+        return home.api("POST", route, params=query, json=body)
+
+    mark = folder / "logo.png"
+    mark.write_bytes(base64.b64decode(blue))
+    assert home.api("GET", route, params=query) == {"image": prefix + blue}
+    mark.write_bytes(base64.b64decode(orange))
+    assert home.api("GET", route, params=query) == {"image": prefix + orange}
+    first = view()
+    assert first["source"] == "automatic"
+    assert "image" not in view(first["revision"])
+    assert change(image=blue) == {"image": prefix + blue}
+    assert view(first["revision"])["image"] == prefix + blue
+    assert view()["source"] == "custom"
+    assert change(source="automatic") == {"image": prefix + orange}
+    assert change(image="") == {"image": ""}
+    assert view()["source"] == "hidden"
+    assert "detail" in change(source="automatic", image=blue)
+    assert "detail" in change()
+    assert view()["image"] == ""
+    assert change(source="automatic") == {"image": prefix + orange}
+    mark.unlink()
+    assert view()["image"] == prefix + orange
+
+    # Old records didn't distinguish project art from a chosen file.
+    with sqlite3.connect(home.root / "helper.db") as db:
+        db.execute("INSERT OR REPLACE INTO project_icons(path, picture) VALUES (?, ?)", (path, prefix + blue))
+    mark.write_bytes(base64.b64decode(orange))
+    assert view()["image"] == prefix + orange
+    assert view()["can_restore"]
+    assert change(source="saved") == {"image": prefix + blue}
+    assert view()["source"] == "custom" and view()["image"] == prefix + blue
+    with sqlite3.connect(home.root / "helper.db") as db:
+        db.execute("INSERT OR REPLACE INTO project_icons(path, picture) VALUES (?, '')", (path,))
+    assert view()["image"] == ""
+    assert not view()["can_restore"]
+
+
 def test_doctor(home: Home) -> None:
     folder = home.folder("doctor")
     for flags in ([], ["--fix"]):

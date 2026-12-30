@@ -2727,9 +2727,18 @@ enum Copy {
         static var missingFolder: String { tr("Project.missingFolder", "Folder not found") } // words: draft
         static var findFolder: String { tr("Project.findFolder", "Find folder") } // words: draft
         static var archiveMissing: String { tr("Project.archiveMissing", "Remove from list and keep sessions") } // words: draft
-        static var chooseIcon: String { tr("Project.chooseIcon", "Choose project image") } // words: draft
-        static var removeIcon: String { tr("Project.removeIcon", "Remove project image") } // words: draft
-        static var badIcon: String { tr("Project.badIcon", "Choose a PNG or JPEG up to 256 KB and 2,048 pixels per side.") } // words: draft
+        static var changeIcon: String { tr("Project.changeIcon", "Change icon") } // words: draft
+        static var chooseIcon: String { tr("Project.chooseIcon", "Choose image…") } // words: draft
+        static var automaticIcon: String { tr("Project.automaticIcon", "Use project icon") } // words: draft
+        static var savedIcon: String { tr("Project.savedIcon", "Use saved icon") } // words: draft
+        static var refreshIcon: String { tr("Project.refreshIcon", "Refresh icon") } // words: draft
+        static var fromProject: String { tr("Project.fromProject", "Updates with the project") } // words: draft
+        static var noIcon: String { tr("Project.noIcon", "No project icon found") } // words: draft
+        static var customIcon: String { tr("Project.customIcon", "Custom icon") } // words: draft
+        static var initialIcon: String { tr("Project.initialIcon", "Showing the initial") } // words: draft
+        static var hideIcon: String { tr("Project.hideIcon", "Show initial") } // words: draft
+        static var removeIcon: String { tr("Project.removeIcon", "Remove this icon?") } // words: draft
+        static var badIcon: String { tr("Project.badIcon", "Choose a PNG, JPEG or HEIC up to 16 MB and 8,192 pixels per side.") } // words: draft
         static var ignoredMissing: String { tr("Project.ignoredMissing", "Can’t restore these ignored files") }  // words: draft
         static var checkpointLimit: String { tr("Project.checkpointLimit", "Private files and ignored files outside the checkpoint can’t be restored.") }  // words: draft
         static var ignoredHint: String { tr("Project.ignoredHint", "One path per line, inside this project. Saved for future checkpoints. Leave out private files.") }  // words: draft

@@ -643,6 +643,10 @@ private struct BusyHome: View {
     @ViewBuilder
     private func groupHeading(_ group: SessionGroups.Group, isProject: Bool, isCollapsed: Bool) -> some View {
         if isProject {
+            let projectPath: String? = {
+                guard case let .project(path) = group.kind, !WithoutProject.covers(path) else { return nil }
+                return path
+            }()
             Button {
                 freeze.touch()
                 if isCollapsed {
@@ -654,7 +658,7 @@ private struct BusyHome: View {
                 HStack(alignment: .center, spacing: 8) {
                     Chevron(direction: isCollapsed ? .forward : .down, width: 6, lineWidth: 1.4)
                         .foregroundStyle(HG.dim)
-                    if case let .project(path) = group.kind, !WithoutProject.covers(path) {
+                    if let path = projectPath {
                         ProjectIcon(path: path, name: group.title, client: appState.apiClient)
                     }
                     SectionLabel(group.title, trailing: CountWords.number(group.count))
@@ -666,7 +670,8 @@ private struct BusyHome: View {
             .accessibilityLabel(group.title)
             .accessibilityValue([Copy.Rules.sessionsCount(group.count), isCollapsed ? Copy.Files.isClosed : Copy.Files.isOpen].joined(separator: ", "))
             .accessibilityHint(isCollapsed ? Copy.Screen.labelShowsSessions : Copy.Screen.labelHidesSessions) // words: draft
-            if case let .project(path) = group.kind,
+            .projectMenu(path: projectPath, name: group.title, client: appState.apiClient) { EmptyView() }
+            if let path = projectPath,
                let project = appState.projects.first(where: { $0.path == path && $0.missing }) {
                 MissingPhoneProject(project: project)
             }

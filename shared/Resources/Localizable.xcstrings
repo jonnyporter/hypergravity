@@ -30734,6 +30734,17 @@
         }
       }
     },
+    "Project.automaticIcon": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use project icon"
+          }
+        }
+      }
+    },
     "Project.back": {
       "extractionState": "manual",
       "localizations": {
@@ -30752,7 +30763,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose a PNG or JPEG up to 256 KB and 2,048 pixels per side."
+            "value": "Choose a PNG, JPEG or HEIC up to 16 MB and 8,192 pixels per side."
           }
         }
       }
@@ -30788,6 +30799,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Restores deleted file"
+          }
+        }
+      }
+    },
+    "Project.changeIcon": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change icon"
           }
         }
       }
@@ -30946,7 +30968,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose project image"
+            "value": "Choose image…"
           }
         }
       }
@@ -30974,6 +30996,17 @@
         }
       },
       "comment": "Where: clash note when no file names were returned. Longest: 60."
+    },
+    "Project.customIcon": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom icon"
+          }
+        }
+      }
     },
     "Project.fetchProject": {
       "extractionState": "manual",
@@ -31065,6 +31098,17 @@
         }
       }
     },
+    "Project.fromProject": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updates with the project"
+          }
+        }
+      }
+    },
     "Project.graphLabel": {
       "extractionState": "manual",
       "localizations": {
@@ -31076,6 +31120,17 @@
         }
       },
       "comment": "Where: VoiceOver container label for the main-branch picture."
+    },
+    "Project.hideIcon": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show initial"
+          }
+        }
+      }
     },
     "Project.ignoredFiles": {
       "extractionState": "manual",
@@ -31132,6 +31187,17 @@
         }
       },
       "comment": "Where: note in piece detail when a scan did not finish. Longest: 80."
+    },
+    "Project.initialIcon": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Showing the initial"
+          }
+        }
+      }
     },
     "Project.landsByMerge": {
       "extractionState": "manual",
@@ -31342,6 +31408,17 @@
       },
       "comment": "Where: empty state in piece detail with no commits, missing lines, or clashes. Longest: 40."
     },
+    "Project.noIcon": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No project icon found"
+          }
+        }
+      }
+    },
     "Project.noMatches": {
       "extractionState": "manual",
       "localizations": {
@@ -31541,6 +31618,17 @@
         }
       }
     },
+    "Project.refreshIcon": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh icon"
+          }
+        }
+      }
+    },
     "Project.removeAllowed": {
       "extractionState": "manual",
       "localizations": {
@@ -31570,7 +31658,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Remove project image"
+            "value": "Remove this icon?"
           }
         }
       }
@@ -31746,6 +31834,17 @@
         }
       },
       "comment": "Where: save button in the inline project checks picker. Longest: 16."
+    },
+    "Project.savedIcon": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use saved icon"
+          }
+        }
+      }
     },
     "Project.saving": {
       "extractionState": "manual",

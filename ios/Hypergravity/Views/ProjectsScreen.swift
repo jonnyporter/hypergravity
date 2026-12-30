@@ -85,8 +85,9 @@ struct ProjectsScreen: View {
         ProjectListRow(project: project, hasRule: true) {
             navigator.open(.project(project.path))
         }
-        .contextMenu { ProjectMoveMenu(project: project) { await appState.organize(project, $0) } }
-        .accessibilityActions { ProjectMoveMenu(project: project) { await appState.organize(project, $0) } }
+        .projectMenu(path: project.missing ? nil : project.path, name: project.name, client: appState.apiClient) {
+            ProjectMoveMenu(project: project) { await appState.organize(project, $0) }
+        }
     }
 
     private var content: some View {

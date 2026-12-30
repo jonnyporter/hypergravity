@@ -268,7 +268,9 @@ struct Sidebar: View {
                 ) {
                     window.showProject(project.path)
                 }
-                .contextMenu { ProjectMoveMenu(project: project) { await app.organize(project, $0) } }
+                .projectMenu(path: project.missing ? nil : project.path, name: project.name, client: app.client) {
+                    ProjectMoveMenu(project: project) { await app.organize(project, $0) }
+                }
                 .padding(.horizontal, 10)
             }
             if !archived.isEmpty {
@@ -277,7 +279,9 @@ struct Sidebar: View {
                         SidebarProjectRow(project: project, isOpen: window.projectPath == project.path) {
                             window.showProject(project.path)
                         }
-                        .contextMenu { ProjectMoveMenu(project: project) { await app.organize(project, $0) } }
+                        .projectMenu(path: project.missing ? nil : project.path, name: project.name, client: app.client) {
+                            ProjectMoveMenu(project: project) { await app.organize(project, $0) }
+                        }
                     }
                 }
                 .padding(.horizontal, 20)
@@ -564,7 +568,7 @@ struct Sidebar: View {
                 .accessibilityLabel(group.title)
                 .accessibilityHint(Copy.Project.openProject)
                 .help(Copy.Project.openProject)
-                .contextMenu {
+                .projectMenu(path: projectPath(of: group), name: group.title, client: app.client) {
                     if let path = projectPath(of: group), let project = app.projects.first(where: { $0.path == path }) {
                         ProjectMoveMenu(project: project) { await app.organize(project, $0) }
                     }

@@ -21,7 +21,7 @@ from typing import Any, Literal, TypeVar
 import aiosqlite
 from pydantic import ValidationError
 
-from . import disk_space, git_run, packing
+from . import disk_space, git_run, packing, project_icons
 from . import i18n
 from .config import get_db_path, is_config_file
 from .delivery import Delivery
@@ -1548,6 +1548,8 @@ class Database:
 
                 # Safely add new columns if upgrading an existing database.
                 for table, column, kind in (
+                    ("project_icons", "source", "TEXT NOT NULL DEFAULT 'legacy'"),
+                    ("project_icons", "original", "TEXT"),
                     ("device_push", "locale", "TEXT NOT NULL DEFAULT 'en'"),
                     ("questions", "purpose", "TEXT"),
                     ("rule_runs", "summary_json", "TEXT"),
@@ -2590,17 +2592,30 @@ class Database:
 
         await self._run_write(_op)
 
-    async def project_icon(self, path: str) -> str | None:
+    async def project_icon(self, path: str) -> project_icons.Icon:
         async with self._connect() as conn:
             await self._configure_conn(conn)
-            async with conn.execute("SELECT picture FROM project_icons WHERE path=?", (path,)) as cur:
+            async with conn.execute("SELECT picture, source, original FROM project_icons WHERE path=?", (path,)) as cur:
                 row = await cur.fetchone()
-                return str(row[0]) if row else None
+                if not row:
+                    return project_icons.Icon()
+                if row[1] == "legacy":
+                    # Older helpers stored only the bytes. Empty meant an explicit removal.
+                    return project_icons.Icon(row[0], "automatic" if row[0] else "hidden", row[0])
+                return project_icons.Icon(row[0], row[1], row[2] or "")
 
-    async def save_icon(self, path: str, picture: str, *, automatic: bool = False) -> None:
-        statement = ("INSERT OR IGNORE INTO project_icons VALUES (?, ?)" if automatic
-                     else "INSERT OR REPLACE INTO project_icons VALUES (?, ?)")
-        await self._save_pair(statement, (path, picture))
+    async def remember_icon(self, path: str, picture: str) -> None:
+        # A scan that finished after an edit must never overwrite the user's choice.
+        await self._save_pair("""
+            INSERT INTO project_icons(path, picture, source) VALUES (?, ?, 'automatic')
+            ON CONFLICT(path) DO UPDATE SET picture=excluded.picture, source='automatic',
+                original=CASE WHEN source='legacy' THEN picture ELSE original END
+            WHERE source='automatic' OR (source='legacy' AND picture!='')
+        """, (path, picture))
+
+    async def save_icon(self, path: str, icon: project_icons.Icon) -> None:
+        await self._save_pair("INSERT OR REPLACE INTO project_icons(path, picture, source) VALUES (?, ?, ?)",
+                              (path, icon.picture, icon.source))
 
     async def snippets(self) -> dict[str, str]:
         return await self._load_pairs("SELECT name, body FROM snippets ORDER BY name COLLATE NOCASE")

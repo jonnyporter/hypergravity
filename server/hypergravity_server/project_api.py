@@ -30,7 +30,8 @@ from .work_why import NOTE_MISSING, WhyLine
 
 
 class IconChange(BaseModel, extra="forbid"):
-    image: str = Field(max_length=350000)
+    image: str | None = Field(default=None, max_length=350000)
+    source: Literal["automatic", "saved"] | None = None
 
 
 class Snippet(BaseModel, extra="forbid"):
@@ -116,27 +117,38 @@ def register_project_routes(app: FastAPI, require_auth: Callable[..., Any]) -> N
             raise HTTPException(404, words.NO_KNOWN_PROJECT)
 
     @app.get("/api/project/icon", dependencies=look)
-    async def get_icon(path: ProjectFolder) -> dict[str, str]:
+    async def get_icon(path: ProjectFolder, known: str | None = Query(None, max_length=64)) -> dict[str, str | bool]:
         await known_folder(path)
         db = app.state.db
-        saved = await db.project_icon(path)
-        if saved is None:
-            saved = await asyncio.to_thread(project_icons.discover, path)
-            if saved:
-                await db.save_icon(path, saved, automatic=True)
-                saved = await db.project_icon(path)
-        return {"image": saved or ""}
+        icon = await db.project_icon(path)
+        if icon.source == "automatic":
+            current = await asyncio.to_thread(project_icons.discover, path)
+            if current and current != icon.picture:
+                await db.remember_icon(path, current)
+                icon = await db.project_icon(path)
+        return icon.response(known)
 
     @app.post("/api/project/icon", dependencies=change)
     async def choose_icon(path: ProjectFolder, body: IconChange) -> dict[str, str]:
         await known_folder(path)
-        try:
-            picture = project_icons.picture(base64.b64decode(body.image, validate=True))
-        except ValueError:
-            picture = ""
-        if body.image and not picture:
+        db = app.state.db
+        if (body.source is None) == (body.image is None):
             raise HTTPException(422, words.DOC_UNREADABLE)
-        await app.state.db.save_icon(path, picture)
+        if body.source == "automatic":
+            picture = await asyncio.to_thread(project_icons.discover, path)
+        elif body.source == "saved":
+            picture = (await db.project_icon(path)).original
+            if not picture:
+                raise HTTPException(422, words.DOC_UNREADABLE)
+        else:
+            try:
+                picture = project_icons.picture(base64.b64decode(body.image or "", validate=True))
+            except ValueError:
+                picture = ""
+            if body.image and not picture:
+                raise HTTPException(422, words.DOC_UNREADABLE)
+        source = "automatic" if body.source == "automatic" else "custom" if picture else "hidden"
+        await db.save_icon(path, project_icons.Icon(picture, source))
         return {"image": picture}
 
     @app.get("/api/snippets", dependencies=change)

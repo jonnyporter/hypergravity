@@ -58,6 +58,44 @@ final class PairingTests: XCTestCase {
         XCTAssertEqual(known, phones)
     }
 
+    func testProjectIconsAcrossThePairedConnection() async throws {
+        _ = try await mac.newSession("Orbit")
+        let app = open()
+        try await scan(try await mac.code(), with: app)
+        let phone = try XCTUnwrap(app.apiClient)
+        let desktop = mac.client
+        let path = mac.project.path
+        let file = mac.project.appendingPathComponent("logo.png")
+        let blue = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPgUMoGAADLAJbUldPAAAAAAElFTkSuQmCC"
+        let orange = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4n8YAAAPNAWbDbP9aAAAAAElFTkSuQmCC"
+        try XCTUnwrap(Data(base64Encoded: blue)).write(to: file)
+        let original = try await ProjectArtwork().updated(path: path, client: phone)
+        XCTAssertNotNil(original.image)
+        XCTAssertEqual(original.source, "automatic")
+        let same = try await original.updated(path: path, client: phone)
+        XCTAssertTrue(same.image === original.image)
+        try XCTUnwrap(Data(base64Encoded: orange)).write(to: file)
+        let changed = try await same.updated(path: path, client: phone)
+        XCTAssertNotEqual(changed.revision, original.revision)
+
+        func choose(_ body: [String: String]) async throws {
+            let _: [String: String] = try await phone.send(method: "POST", path: "/api/project/icon",
+                queryItems: [URLQueryItem(name: "path", value: path)], body: body)
+        }
+        try await choose(["image": blue])
+        let picked = try await changed.updated(path: path, client: desktop)
+        XCTAssertEqual(picked.source, "custom")
+        XCTAssertEqual(picked.revision, original.revision)
+        try await choose(["image": ""])
+        let hidden = try await picked.updated(path: path, client: desktop)
+        XCTAssertNil(hidden.image)
+        XCTAssertEqual(hidden.source, "hidden")
+        try await choose(["source": "automatic"])
+        let reset = try await hidden.updated(path: path, client: desktop)
+        XCTAssertEqual(reset.source, "automatic")
+        XCTAssertEqual(reset.revision, changed.revision)
+    }
+
     func testTheSameCodeTwice() async throws {
         let app = open(), link = try await mac.code()
         try await scan(link, with: app)

@@ -1,11 +1,33 @@
 """Bounded, local project art. Never follow links or interpret markup."""
 
 import base64
+import hashlib
+import json
 import os
 import stat
+from dataclasses import dataclass
 from itertools import islice
 
 LIMIT = 256 * 1024
+
+
+@dataclass(frozen=True)
+class Icon:
+    picture: str = ""
+    source: str = "automatic"
+    original: str = ""
+
+    def response(self, known: str | None) -> dict[str, str | bool]:
+        if known is None:
+            return {"image": self.picture}
+        revision = hashlib.sha256(self.picture.encode("ascii")).hexdigest()
+        reply: dict[str, str | bool] = {
+            "revision": revision, "source": self.source,
+            "can_restore": bool(self.original and self.original != self.picture),
+        }
+        if known != revision:
+            reply["image"] = self.picture
+        return reply
 
 
 def picture(data: bytes) -> str:
@@ -24,54 +46,96 @@ def picture(data: bytes) -> str:
     return f"data:image/{kind};base64," + base64.b64encode(data).decode("ascii")
 
 
+def _read(folder: int, name: str, limit: int) -> tuple[int, bytes] | None:
+    """Open only a single directory entry, checking the opened file again after stat."""
+    try:
+        info = os.stat(name, dir_fd=folder, follow_symlinks=False)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            return None
+        fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=folder)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(fd)
+            if stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= limit:
+                return info.st_mtime_ns, stream.read(limit + 1)
+    except OSError:
+        pass
+    return None
+
+
+def _catalog(folder: int) -> set[str] | None:
+    entry = _read(folder, "Contents.json", 65536)
+    if not entry:
+        return None
+    try:
+        images = json.loads(entry[1])["images"]
+        # Only filter directory entries. Never open a path supplied by a manifest.
+        return {row["filename"] for row in images if isinstance(row, dict)
+                and isinstance(row.get("filename"), str) and not row.get("appearances")}
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return None
+
+
 def discover(root: str) -> str:
     remaining = 48
     files = 16
+    best = (0, 0)
+    found = ""
+    names = {"appicon": 5, "appicon-default": 5, "apple-touch-icon": 4, "icon": 4, "logo": 3, "favicon": 2}
+    special = (".xcassets", ".appiconset", "iconpictures")
+    skip = {"node_modules", "vendor", "build", "dist", "pods", "deriveddata"}
 
-    def visit(parent: int | None, name: str, depth: int) -> str:
-        nonlocal remaining, files
+    def visit(parent: int | None, name: str, depth: int) -> None:
+        nonlocal remaining, files, best, found
         if remaining <= 0 or files <= 0:
-            return ""
+            return
         remaining -= 1
         folder = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
         try:
+            catalog = name.lower().endswith(".appiconset")
+            active = _catalog(folder) if catalog else None
+            children: list[str] = []
+            candidates: list[tuple[int, str]] = []
             with os.scandir(folder) as entries:
-                names = sorted(entry.name for entry in islice(entries, 256) if not entry.name.startswith("."))
-            for child in names:
-                stem, _, suffix = child.lower().rpartition(".")
-                if suffix not in {"png", "jpg", "jpeg", "ico"} or files <= 0:
-                    continue
-                if not name.lower().endswith(".appiconset") and stem not in {"logo", "favicon", "apple-touch-icon"}:
-                    continue
-                files -= 1
-                try:
-                    info = os.stat(child, dir_fd=folder, follow_symlinks=False)
-                    if not stat.S_ISREG(info.st_mode) or info.st_size > LIMIT:
+                for entry in islice(entries, 256):
+                    child = entry.name
+                    lower = child.lower()
+                    if child.startswith(".") or lower in skip:
                         continue
-                    fd = os.open(child, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=folder)
-                    with os.fdopen(fd, "rb") as stream:
-                        info = os.fstat(fd)
-                        if stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= LIMIT:
-                            if value := picture(stream.read(LIMIT + 1)):
-                                return value
-                except OSError:
-                    continue
-            for child in sorted(names, key=lambda n: not n.lower().endswith((".xcassets", ".appiconset"))):
-                if child in {"node_modules", "vendor", "build", "dist", "Pods"}:
-                    continue
-                if depth >= 2 and not child.lower().endswith((".xcassets", ".appiconset")):
-                    continue
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if depth < 2 or (depth < 4 and lower.endswith(special)):
+                                children.append(child)
+                            continue
+                    except OSError:
+                        continue
+                    stem, _, suffix = lower.rpartition(".")
+                    if suffix not in {"png", "jpg", "jpeg", "ico"}:
+                        continue
+                    if catalog:
+                        if active is not None and child not in active:
+                            continue
+                        rank = 6 if name.lower() == "appicon.appiconset" else 1
+                    else:
+                        rank = names.get(stem, 0)
+                    if rank:
+                        candidates.append((rank, child))
+            for rank, child in sorted(candidates, key=lambda pair: (-pair[0], pair[1])):
+                if files <= 0 or rank < best[0]:
+                    break
+                files -= 1
+                entry = _read(folder, child, LIMIT)
+                if entry and (rank, entry[0]) > best and (value := picture(entry[1])):
+                    best, found = (rank, entry[0]), value
+            for child in sorted(children, key=lambda n: (not n.lower().endswith(special), n)):
                 try:
-                    if depth < 4 and stat.S_ISDIR(os.stat(child, dir_fd=folder, follow_symlinks=False).st_mode):
-                        if value := visit(folder, child, depth + 1):
-                            return value
+                    visit(folder, child, depth + 1)
                 except OSError:
                     continue
-            return ""
         finally:
             os.close(folder)
 
     try:
-        return visit(None, root, 0)
+        visit(None, root, 0)
     except OSError:
-        return ""
+        pass
+    return found
