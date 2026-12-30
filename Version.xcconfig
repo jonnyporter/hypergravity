@@ -1,4 +1,4 @@
 // Release writes the values for both apps here after it verifies the archives.
 MARKETING_VERSION = 0.1.0
-CURRENT_PROJECT_VERSION = 18
+CURRENT_PROJECT_VERSION = 19
 #include? "build/Version.xcconfig"

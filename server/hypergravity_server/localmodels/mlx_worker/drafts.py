@@ -411,6 +411,7 @@ class Guesser:
         self.lookup, self.costs, self._on = lookup, costs, on
         self.project = project
         self._helper_most = helper_most
+        self._strong_blocks = 0
         self._luck = {"helper": Luck(0.85), "text": Luck(0.85), "project": Luck(0.85)}
         # Steps without the helper that are still to come, how many it will be the next time, and
         # whether it has been tried since.
@@ -453,6 +454,16 @@ class Guesser:
                 if speed > best_speed:
                     best, best_speed = Plan("project", tuple(found[:count]), count, signs[:count]), speed
         return best
+
+    def widen(self, plan: Plan, room: int) -> Plan:
+        """Try a longer run after three nearly complete blocks if the device can afford it."""
+        if (
+            plan.source == "helper" and plan.count == 7 and self._strong_blocks >= 3
+            and min(self._helper_most, room) >= 15 and not self.costs.mixture
+            and self.costs.of(16, True) < 1.8 * self.costs.of(8, True)
+        ):
+            return Plan("helper", (), 15, (1.0,) * 15)
+        return plan
 
     def _helper(self, room: int) -> tuple[Plan, float]:
         minimum = (1.10 if self.costs.mixture else 1.03) / self.costs.of(1)
@@ -520,6 +531,8 @@ class Guesser:
         return best, best_speed
 
     def learn(self, plan: Plan, right: int, seconds: float) -> None:
+        strong = plan.source == "helper" and plan.count >= 7 and right >= plan.count - 1
+        self._strong_blocks = self._strong_blocks + 1 if strong else 0
         if plan.signs:
             self._luck[plan.source].learn(plan.signs, right)
         if plan.source == "project" and self.project is not None:

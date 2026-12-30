@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 import mlx.core as mx
 
-from . import experts, mixture, muse, pair
+from . import experts, mixture, muse, pair, verification
 from .drafts import Costs
 from .helper import Helper
 from .long import Long
@@ -21,7 +21,7 @@ from .pictures import Eyes
 from .prompt import whole
 from .state import State
 from .watch import Watch
-from .window import teach_attention
+from .window import Window, teach_attention
 from .writing import Writer
 
 if TYPE_CHECKING:
@@ -57,6 +57,7 @@ class Machine:
         # The same for a few tokens at once, and for the experts when a long text is read.
         self._few = mixture.QuickMixture(self.words) if mixture.fits(self.words) else None
         self.mixture = self._few is not None
+        self.verification = "auto"
         teach_attention(mixture=self.mixture)
         experts.teach(holder["layers"])
         self.helper: Helper | None = None
@@ -141,6 +142,25 @@ class Machine:
         logits = self._pass(state, rows[None])[0]
         state.length += rows.size
         return logits
+
+    def can_branch(self, state: State) -> bool:
+        from mlx_vlm.models import cache as storage
+
+        # An attention sink also inherits KVCache, but the last row belongs to
+        # the sink. Only these single-sequence layouts have a plain writable tail.
+        layouts = (Window, storage.KVCache, getattr(storage, "RaggedKVCache", None))
+        return bool(
+            self._quick and self.helper and self.helper.can_branch()
+            and all(type(cache) in layouts for cache in state.caches)
+        )
+
+    def step_tree(self, state: State, tree: verification.Tree) -> mx.array:
+        assert self._quick is not None
+        self._quick.tree = tree
+        try:
+            return self.step(state, tree.tokens)
+        finally:
+            self._quick.tree = None
 
     def measure(self, state: State, tokens: Sequence[int], halt: Callable[[], bool]) -> list[tuple[int, float, float]]:
         """For each number of tokens how long a step takes here, and the helper's guesses for it. `tokens` is what

@@ -181,6 +181,22 @@ class State:
         self._tries = []
         self.length -= count - kept
 
+    def keep_path(self, path: list[int], rows: int, seen: list[mx.array]) -> list[mx.array]:
+        """Keep only the selected ancestors, including the anchor, in every target and helper layer."""
+        count = len(path)
+        if path == list(range(count)):
+            self.keep_rows(count, rows)
+            return [layer[:, :count] for layer in seen]
+        indices = mx.array(path)
+        for cache in self.caches:
+            end = cache._idx if isinstance(cache, Window) else cache.offset
+            start = end - rows
+            for buffer in (cache.keys, cache.values):
+                tail = buffer[..., start:end, :]
+                buffer[..., start : start + count, :] = mx.take(tail, indices, axis=2)
+        self.keep_rows(count, rows)
+        return [mx.take(layer, indices, axis=1) for layer in seen]
+
     def place(self) -> Mark:
         """The place now, for coming back to it very soon. Costs nothing."""
         return Mark(self.length, [

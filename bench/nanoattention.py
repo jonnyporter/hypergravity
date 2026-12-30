@@ -34,6 +34,24 @@ TASKS = {
         "Give the order count and calculate the total.\n"
         + "".join(f"Section {i}: {i % 7} orders outstanding.\n" for i in range(1, 98))
     ),
+    # Separate raw prompts for checking target parity after tuning the original four.
+    "swift": (
+        "Write a Swift function to remove duplicate strings from an array while preserving order. "
+        "Include an example using four strings and an edge case."
+    ),
+    "spanish": (
+        "Translate the following into Spanish and then French. We moved the meeting from the library to the garden. "
+        "Bring an umbrella in case it rains. Each guest can bring a friend."
+    ),
+    "data": (
+        "For each month from January through December, output one line of CSV with month, quarter and number of days "
+        "in a non-leap year. Include a header."
+    ),
+    "log": (
+        "Find what broke in this log and suggest one fix and one regression test.\n02:14 build 87 success\n"
+        "02:15 deployment started\n02:15 retry 1 assets/today.csv HTTP 404\n02:16 retry 2 assets/today.csv HTTP 404\n"
+        "02:16 deploy aborted"
+    ),
 }
 CHECKS = {
     "product": "What is 37 multiplied by 19? Return only the integer, with no other text.",
@@ -91,6 +109,7 @@ def perigee(args: argparse.Namespace, tokens: list[int]) -> tuple[list[dict[str,
         model = Machine(args.model, lambda _: None, 2048)
         if args.draft:
             model.add_helper(args.draft)
+    model.verification = getattr(args, "verification", "auto")
     results = []
     previous = None
     for _ in range(args.repeats + 1):
@@ -116,7 +135,11 @@ def perigee(args: argparse.Namespace, tokens: list[int]) -> tuple[list[dict[str,
         if previous is not None and output != previous:
             raise ValueError("Repeated Perigee answers differ")
         previous = output
-        results.append(dict(prefill_ms=(first - start) * 1000, decode_ms=(end - first) * 1000, steps=writer.steps))
+        results.append(dict(
+            prefill_ms=(first - start) * 1000, decode_ms=(end - first) * 1000, steps=writer.steps,
+            metal_steps=getattr(writer, "metal_steps", 0), tree_steps=getattr(writer, "tree_steps", 0),
+            compactions=getattr(writer, "compactions", 0),
+        ))
     return results[1:], output
 
 
@@ -171,10 +194,16 @@ def main() -> None:
     parser.add_argument("--tokenizer", type=Path, help="Use this reference model folder to prepare inputs for both engines")
     parser.add_argument("--nano", type=Path, help="Path to the nanoattention executable. Omit for Perigee.")
     parser.add_argument("--worker-load", action="store_true", help="Use the app's tokenizer, grammar and memory setup")
+    parser.add_argument(
+        "--verification", choices=("auto", "metal", "tree", "reference"), default="auto",
+        help="Perigee only. Force trees on eligible blocks, use linear Metal, or use the original sampler.",
+    )
     parser.add_argument("--family", choices=["glimmer", "nanbeige"], default="glimmer")
     parser.add_argument("--length", type=int, default=128)
     parser.add_argument("--repeats", type=int, default=3, help="Measured runs after one warmup")
     args = parser.parse_args()
+    if args.nano and args.verification != "auto":
+        parser.error("--verification applies to Perigee only")
     if args.nano and args.worker_load:
         parser.error("The worker loader belongs to Perigee")
     if args.length < 2 or args.repeats < 1:
@@ -194,7 +223,7 @@ def main() -> None:
     print(json.dumps(dict(
         task=args.task, engine="nanoattention" if args.nano else "perigee", model=args.model.name,
         draft=args.draft.name if args.draft else None, heat=[heat, mac.heat()], input_ids=tokens, output_ids=ids,
-        worker_load=args.worker_load, rows=rows,
+        worker_load=args.worker_load, verification=None if args.nano else args.verification, rows=rows,
         decode_tok_s=(args.length - 1) * 1000 / statistics.median(row["decode_ms"] for row in rows),
         total_ms=statistics.median(row["prefill_ms"] + row["decode_ms"] for row in rows),
     )))

@@ -16,6 +16,7 @@ import mlx.core as mx
 import mlx.nn as nn
 from mlx.utils import tree_map
 
+from . import verification
 from .best import best
 from .state import State
 from .window import Window
@@ -123,19 +124,41 @@ class Helper:
 
     def guess(self, state: State, token: mx.array, count: int) -> mx.array:
         """The `count` tokens after this one, which was written but not read yet."""
+        hidden = self._hidden(state, token, count)
+        return self._path(hidden, self._net._logits(hidden), token.reshape(1)).astype(token.dtype)
+
+    def can_branch(self) -> bool:
+        return self.most >= verification.ROWS - 1 and self._net.candidate_selector.top_k == 16
+
+    def tree(self, state: State, token: mx.array) -> verification.Tree:
+        hidden = self._hidden(state, token, verification.ROWS - 1)
+        return verification.expand(token, *self._candidates(hidden, self._net._logits(hidden), token))
+
+    def _hidden(self, state: State, token: mx.array, count: int) -> mx.array:
         net, config = self._net, self._config
         block = mx.concatenate([token.reshape(1), mx.full((count,), config.mask_token_id, token.dtype)])[None]
         hidden = net._embed_input_tokens(block)
         for layer, cache in zip(net.layers, state.helper, strict=True):
             hidden = layer._forward(hidden, lambda x, layer=layer, cache=cache: self._attend(layer, x, cache))
-        hidden = net.norm(hidden)[:, 1:]
-        return self._path(hidden, net._logits(hidden), token.reshape(1)).astype(token.dtype)
+        return net.norm(hidden)[:, 1:]
 
     def _path(self, hidden: mx.array, logits: mx.array, token: mx.array) -> mx.array:
         """The best words for each place, and of those the ones that go well behind each other."""
         selector = self._net.candidate_selector
         if mx.default_device() != mx.gpu:
             return selector.select(hidden, logits, token, lambda scores: mx.argmax(scores, axis=-1))[0]
+        words, alone, first, pairs = self._candidates(hidden, logits, token)
+        places, choices = words.shape
+        steps = _walk(
+            inputs=[alone, first, pairs], template=[("CHOICES", choices)],
+            grid=(1, 1, 1), threadgroup=(1, 1, 1), output_shapes=[(places,)], output_dtypes=[mx.uint32],
+        )[0]
+        return mx.take_along_axis(words, steps[:, None], axis=-1)[:, 0]
+
+    def _candidates(
+        self, hidden: mx.array, logits: mx.array, token: mx.array,
+    ) -> tuple[mx.array, mx.array, mx.array, mx.array]:
+        selector = self._net.candidate_selector
         words, alone = best(logits[0], selector.top_k)
         places, choices = words.shape
         about = selector.hidden_projection(hidden)[0]
@@ -143,11 +166,7 @@ class Helper:
         before = selector.predecessor_codebook(mx.concatenate([token.astype(words.dtype), words[:-1].reshape(-1)]))
         first = (after[0] @ before[0]).astype(mx.float32)
         pairs = before[1:].reshape(places - 1, choices, -1) @ after[1:].swapaxes(-1, -2) if places > 1 else mx.zeros((1, 1, 1))
-        steps = _walk(
-            inputs=[alone.astype(mx.float32), first, pairs.astype(mx.float32)], template=[("CHOICES", choices)],
-            grid=(1, 1, 1), threadgroup=(1, 1, 1), output_shapes=[(places,)], output_dtypes=[mx.uint32],
-        )[0]
-        return mx.take_along_axis(words, steps[:, None], axis=-1)[:, 0]
+        return words, alone.astype(mx.float32), first, pairs.astype(mx.float32)
 
     def _attend(self, layer: Any, x: mx.array, cache: Window) -> mx.array:
         """Each token of the block looks at what was said before, and at the whole block."""
