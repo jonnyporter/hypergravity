@@ -59,15 +59,13 @@ class PublishTests(unittest.TestCase):
             release.assets(self.folder, self.version)
 
     def test_publish_refuses_non_main_or_existing_version(self):
-        with patch.dict(os.environ, GITHUB_REPOSITORY=release.REPO, GITHUB_SHA="abc",
-                        GITHUB_REF="refs/heads/other", GITHUB_EVENT_NAME="push"), \
-                patch.object(release, "run", return_value="abc"), \
+        with patch.dict(os.environ, GITHUB_ACTIONS=""), patch.object(release, "run", return_value="main"), \
+                patch.object(release, "remote_head", return_value="main"), \
                 patch.object(release, "latest", return_value=self.version):
             with self.assertRaisesRegex(ValueError, "main"):
-                release.guard(self.version)
-            os.environ["GITHUB_REF"] = "refs/heads/main"
+                release.guard(self.version, "other")
             with self.assertRaisesRegex(ValueError, "supersedes"):
-                release.guard(self.version)
+                release.guard(self.version, "main")
 
     def test_publish_checks_before_exposing_any_files(self):
         expected = self.stage()
@@ -80,13 +78,64 @@ class PublishTests(unittest.TestCase):
         with patch.object(release, "guard", return_value="abc"), patch.object(release, "run", return_value=""), \
                 patch.object(release, "upload") as upload, patch.object(release, "api") as api:
             api.side_effect = [draft, draft, live]
-            release.publish(self.folder, self.version)
+            release.publish(self.folder, self.version, "abc")
             self.assertEqual(upload.call_count, 10)
             self.assertIn("draft=false", api.call_args.args)
             files[-1]["digest"] = "wrong"
             api.reset_mock()
             api.side_effect = [draft, draft]
             with self.assertRaisesRegex(ValueError, "assets"):
-                release.publish(self.folder, self.version)
+                release.publish(self.folder, self.version, "abc")
             self.assertEqual(api.call_count, 2)
             self.assertNotIn("PATCH", api.call_args.args)
+
+
+class LocalReleaseTests(unittest.TestCase):
+    def test_download_requires_exact_repository_branch_commit_and_event(self):
+        import ship
+        job = dict(head_sha="abc", head_branch="main", event="push",
+                   head_repository={"full_name": release.REPO}, id=7)
+        for replacement in ({"head_sha": "def"}, {"head_branch": "branch"}, {"event": "pull_request"},
+                            {"head_repository": {"full_name": "another/repo"}}):
+            self.assertIsNone(ship.matching_run({"workflow_runs": [dict(job, **replacement)]}, "abc"))
+        self.assertEqual(ship.matching_run({"workflow_runs": [job]}, "abc"), job)
+
+    def test_failed_build_prevents_download(self):
+        import ship
+        job = dict(head_sha="abc", head_branch="main", event="workflow_dispatch", status="completed",
+                   conclusion="failure", head_repository={"full_name": release.REPO}, id=7)
+        with patch.object(ship, "api", return_value={"workflow_runs": [job]}), patch.object(ship, "download") as download:
+            with self.assertRaisesRegex(ValueError, "incomplete"):
+                ship.collect("abc", Path("unreachable"), "0.8.0")
+            download.assert_not_called()
+
+    def test_only_explicit_release_uses_github(self):
+        import ship
+        from contextlib import ExitStack
+        with ExitStack() as stack:
+            stack.enter_context(patch.dict(os.environ, GITHUB_ACTIONS=""))
+            stack.enter_context(patch.object(ship.platform, "system", return_value="Darwin"))
+            stack.enter_context(patch.object(ship.platform, "machine", return_value="arm64"))
+            stack.enter_context(patch.object(ship, "app_version", return_value="0.8.0"))
+            stack.enter_context(patch.object(ship, "run", side_effect=["abc", "", "abc", "", "main", "abc"]))
+            stack.enter_context(patch.object(ship, "api", return_value={"permissions": {"push": True}}))
+            stack.enter_context(patch.object(release, "latest", return_value="0.7.0"))
+            stack.enter_context(patch.object(release, "remote_head", return_value="abc"))
+            checked = stack.enter_context(patch.object(ship, "checked_call"))
+            def build(commit, folder):
+                (folder / "Hypergravity-0.8.0-macos-arm64.dmg").write_bytes(b"disk")
+            stack.enter_context(patch.object(ship, "apple_build", side_effect=build))
+            collect = stack.enter_context(patch.object(ship, "collect"))
+            stage = stack.enter_context(patch.object(release, "stage"))
+            publish = stack.enter_context(patch.object(release, "publish"))
+            verify = stack.enter_context(patch.object(release, "verify"))
+            ship.main("rehearse")
+            self.assertEqual(checked.call_count, 1)
+            collect.assert_not_called()
+            publish.assert_not_called()
+            ship.main("push")
+            self.assertEqual(checked.call_args.args[:2], ("git", "push"))
+            self.assertEqual(collect.call_args.args[0], "abc")
+            self.assertEqual(stage.call_args.args[2], "abc")
+            self.assertEqual(publish.call_args.args[2], "abc")
+            verify.assert_called_once()

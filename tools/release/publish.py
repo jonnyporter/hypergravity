@@ -1,4 +1,4 @@
-"""Gate and publish desktop releases. Only the publish subcommand can write to GitHub."""
+"""Gate and publish desktop releases. Publication is called locally from ship.py after the native checks."""
 import argparse
 import http.client
 import json
@@ -40,21 +40,18 @@ def changed(old: str, current: str, live: str) -> bool:
 
 def plan(version: str) -> None:
     mode = os.environ["MODE"]
-    require(mode in ("push", "rehearse", "publish"), "Unknown release mode")
+    require(mode in ("push", "rehearse"), "Unknown release mode")
     if mode == "rehearse":
         build = True
     else:
         require(os.environ["GITHUB_REF"] == "refs/heads/main", "Only main can release")
         live = latest()
-        if mode == "push":
-            before = os.environ["BEFORE"]
-            require(bool(re.fullmatch("[a-f0-9]{40}", before)), "Missing previous commit")
-            config = run("git", "show", before + ":Version.xcconfig")
-            old = re.search(r"^MARKETING_VERSION = (.+)$", config, re.MULTILINE)[1]
-            require(number(version) >= number(old), "Version moved backwards")
-            build = changed(old, version, live)
-        else:
-            build = number(version) > number(live)
+        before = os.environ["BEFORE"]
+        require(bool(re.fullmatch("[a-f0-9]{40}", before)), "Missing previous commit")
+        config = run("git", "show", before + ":Version.xcconfig")
+        old = re.search(r"^MARKETING_VERSION = (.+)$", config, re.MULTILINE)[1]
+        require(number(version) >= number(old), "Version moved backwards")
+        build = changed(old, version, live)
         print(f"Live {live}, checkout {version}")
     print("Build and validate" if build else "No new version. Keeping the existing release.")
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
@@ -77,7 +74,7 @@ def checksums(folder: Path, files: list[str]) -> str:
     return "".join(f"{digest(folder / name)}  {name}\n" for name in files)
 
 
-def stage(folder: Path, version: str) -> None:
+def stage(folder: Path, version: str, commit: str = "HEAD") -> None:
     packages = package_names(version)
     validate(folder, packages)
     for name in packages:
@@ -90,7 +87,7 @@ def stage(folder: Path, version: str) -> None:
                 require(file.read(8).startswith(MAGIC[path.suffix]), f"Wrong file type for {name}")
     source = f"Hypergravity-{version}-source.tar.gz"
     run("git", "archive", "--format=tar.gz", f"--prefix=Hypergravity-{version}/",
-        "-o", str(folder / source), "HEAD")
+        "-o", str(folder / source), commit)
     for kind, files in (("desktop", packages), ("source", [source])):
         (folder / f"SHA256SUMS-{kind}.txt").write_text(checksums(folder, files), "utf-8")
     print(f"Validated seven packages and generated source and checksums for {version}")
@@ -131,16 +128,17 @@ against SHA256SUMS-desktop.txt. Updates require manual installation.
 """
 
 
-def guard(version: str) -> str:
-    env = os.environ
-    commit = run("git", "rev-parse", "HEAD")
-    require(env["GITHUB_REPOSITORY"] == REPO and env["GITHUB_SHA"] == commit
-            and env["GITHUB_REF"] == "refs/heads/main"
-            and env["GITHUB_EVENT_NAME"] in ("push", "workflow_dispatch"), "Expected a main build")
+def remote_head() -> str:
+    return api(f"repos/{REPO}/branches/main")["commit"]["sha"]
+
+
+def guard(version: str, commit: str) -> None:
+    require(not os.environ.get("GITHUB_ACTIONS"), "Publish from the local Mac")
+    require(run("git", "branch", "--show-current") == "main"
+            and run("git", "rev-parse", "HEAD") == commit == remote_head(), "Expected the verified main commit")
     require(number(version) > number(latest()), "A release already supersedes this build")
     require(not run("gh", "api", f"repos/{REPO}/git/matching-refs/tags/{version}",
                     "--jq", f'.[] | select(.ref=="refs/tags/{version}") | .ref'), "Tag already exists")
-    return commit
 
 
 def upload(endpoint: str, file: Path) -> None:
@@ -149,7 +147,7 @@ def upload(endpoint: str, file: Path) -> None:
         with file.open("rb") as data:
             connection.request("POST", f"/{endpoint}/assets?name={file.name}", body=data, headers={
                 "User-Agent": "Hypergravity-Release",
-                "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                "Authorization": "Bearer " + run("gh", "auth", "token", "--hostname", "github.com"),
                 "Content-Type": "application/octet-stream",
                 "Content-Length": str(file.stat().st_size),
             })
@@ -159,9 +157,9 @@ def upload(endpoint: str, file: Path) -> None:
         connection.close()
 
 
-def publish(folder: Path, version: str) -> None:
+def publish(folder: Path, version: str, commit: str) -> None:
     expected = assets(folder, version)
-    commit = guard(version)
+    guard(version, commit)
     require(not run("gh", "api", "--paginate", API, "--jq",
                     f'.[] | select(.tag_name=="{version}" or .name=="{version}") | .id'),
             "Review the existing draft or release first")
@@ -174,7 +172,7 @@ def publish(folder: Path, version: str) -> None:
         print("Uploading", name, flush=True)
         upload(endpoint, folder / name)
     check_upload(api(endpoint), version, commit, expected, True)
-    guard(version)
+    guard(version, commit)
     published = api(endpoint, "-X", "PATCH", "-F", "draft=false", "-f", "make_latest=true")
     check_upload(published, version, commit, expected, False)
     print(published["html_url"])
@@ -202,7 +200,7 @@ def verify(folder: Path, version: str) -> None:
 
 
 if __name__ == "__main__":
-    commands = {"stage": stage, "publish": publish, "verify": verify}
+    commands = {"stage": stage, "verify": verify}
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["plan", *commands])
     parser.add_argument("--folder", type=Path)

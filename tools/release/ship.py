@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 import publish
-from desktop import ROOT, app_version, require
+from desktop import ROOT, app_version, names, require
 from publish import REPO, api, run
 from set_version import number
 
@@ -32,10 +32,6 @@ def apple_build(commit: str, packages: Path) -> None:
         checked_call(str(checkout / "tools/release/apple-local.sh"), str(packages), env=env)
 
 
-def remote_head() -> str:
-    return api(f"repos/{REPO}/branches/main")["commit"]["sha"]
-
-
 def matching_run(data: dict, commit: str) -> dict | None:
     for job in data["workflow_runs"]:
         if (job["head_sha"] == commit and job["head_branch"] == "main"
@@ -55,11 +51,15 @@ def collect(commit: str, packages: Path, version: str) -> None:
         print("Waiting for", job["html_url"], flush=True)
         time.sleep(30)
     require(job["conclusion"] == "success", "Windows or Linux build incomplete. Check GitHub Actions.")
+    download(int(job["id"]), packages, version)
+
+
+def download(run_id: int, packages: Path, version: str) -> None:
     for platform_name, system in (("Windows", "windows"), ("Linux", "linux")):
         with tempfile.TemporaryDirectory(dir=packages.parent) as tmp:
-            checked_call("gh", "run", "download", str(int(job["id"])), "-R", REPO,
+            checked_call("gh", "run", "download", str(run_id), "-R", REPO,
                          "--name", "desktop-" + platform_name, "--dir", tmp)
-            files = list(publish.names(version)[system].values())
+            files = list(names(version)[system].values())
             publish.validate(Path(tmp), files)
             for name in files:
                 (Path(tmp) / name).rename(packages / name)
@@ -77,9 +77,10 @@ def main(mode: str) -> None:
     if mode != "rehearse":
         require(run("git", "branch", "--show-current") == "main", "Release from main")
         require(number(version) > number(publish.latest()), "Already released or superseded")
+        require(api(f"repos/{REPO}")["permissions"]["push"], "Sign in with repository write access")
         if mode == "push":
             checked_call("git", "push", f"https://github.com/{REPO}.git", "HEAD:refs/heads/main")
-        require(remote_head() == commit, "Push this exact commit to main before publishing")
+        require(publish.remote_head() == commit, "Push this exact commit to main before publishing")
     with tempfile.TemporaryDirectory(prefix="hypergravity-ship-") as tmp:
         packages = Path(tmp) / "packages"
         packages.mkdir()
@@ -90,7 +91,7 @@ def main(mode: str) -> None:
             return
         collect(commit, packages, version)
         require(run("git", "rev-parse", "HEAD") == commit, "Local commit changed")
-        publish.stage(packages, version)
+        publish.stage(packages, version, commit)
         publish.publish(packages, version, commit)
         publish.verify(packages, version)
 
