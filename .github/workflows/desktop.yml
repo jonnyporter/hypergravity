@@ -1,9 +1,7 @@
 name: Desktop packages
 on:
   workflow_dispatch:
-  push:
-    branches: [release/desktop-downloads]
-    paths: ['windows/**', 'server/**', 'engine/rust/**', 'hands/rust/**', 'Version.xcconfig', '.github/workflows/desktop.yml']
+  workflow_call:
 permissions:
   contents: read
 jobs:
@@ -80,10 +78,97 @@ jobs:
             cli=$(find "$root" -type f -name hyg -path '*/bin/hyg' -print -quit)
             "$cli" --version
           done
-      - uses: actions/upload-artifact@v4
+      - name: Save versioned installers
+        uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ runner.os }}
           path: ${{ runner.temp }}/packages/Hypergravity-*
           if-no-files-found: error
           retention-days: 5
           compression-level: 0
+  inspect:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-${{ runner.os }}
+          path: packages
+      - name: Launch the Linux packages with a virtual display
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-0 libayatana-appindicator3-1 libxdo3 libasound2 xdotool xvfb rpm cpio dbus-x11
+          dpkg-deb -x packages/*.deb deb
+          mkdir rpm
+          (cd rpm && rpm2cpio ../packages/*.rpm | cpio -idm)
+          chmod +x packages/*.AppImage
+          packages/*.AppImage --appimage-extract >/dev/null
+          export LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1
+          cat > run.sh <<'TEST'
+          set -eu
+          export HOME=$(mktemp -d)
+          "$1" >"$HOME/log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for i in {1..40}; do
+            sleep 1
+            if xdotool search --onlyvisible --name Hypergravity >/dev/null && pgrep -f '[/]hypergravity-helper' >/dev/null; then
+              sleep 3
+              kill -0 "$pid"
+              echo "Found window and helper for $1"
+              exit 0
+            fi
+          done
+          tail -20 "$HOME/log"
+          exit 1
+          TEST
+          for root in deb rpm squashfs-root; do
+            "$root/usr/lib/Hypergravity/bin/hyg" --version
+            if [ "$root" = squashfs-root ]; then exe="$root/AppRun"; else exe="$root/usr/bin/Hypergravity"; fi
+            xvfb-run -a dbus-run-session -- bash run.sh "$PWD/$exe"
+          done
+      - name: Inspect both installers and run the portable app
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $zip = (Get-Item packages/*.zip).FullName
+          7z x $zip -oportable -bso0
+          if ($LASTEXITCODE) { throw 'Portable extraction failed' }
+          $folder = (Get-Item portable/Hypergravity-*).FullName
+          $msi = (Get-Item packages/*.msi).FullName
+          $setup = (Get-Item packages/*setup.exe).FullName
+          7z x $setup -osetup -bso0
+          if ($LASTEXITCODE) { throw 'Setup extraction failed' }
+          $result = Start-Process msiexec.exe -ArgumentList "/a `"$msi`" /qn TARGETDIR=`"$PWD\msi`"" -Wait -PassThru
+          if ($result.ExitCode) { throw "MSI extraction failed $($result.ExitCode)" }
+          foreach ($format in @("setup","msi")) {
+            $installed = (Get-ChildItem $format -Recurse -Filter Hypergravity.exe | Select-Object -First 1).Directory.FullName
+            if (!$installed) { throw "Missing app in $format" }
+            $count = 0
+            Get-ChildItem "$folder/server","$folder/bin" -Recurse -File | ForEach-Object {
+              $target = Join-Path $installed $_.FullName.Substring($folder.Length+1)
+              if ((Get-FileHash $_.FullName).Hash -ne (Get-FileHash -LiteralPath $target).Hash) { throw "Different $target" }
+              $count++
+            }
+            Write-Host "$format verified $count files"
+          }
+          & "$folder/bin/hyg.cmd" --version
+          $app = Start-Process "$folder/Hypergravity.exe" -PassThru
+          try {
+            for ($i=0; $i -lt 45; $i++) {
+              Start-Sleep 1
+              $app.Refresh()
+              if ($app.HasExited) { throw 'Exited early' }
+              if ($app.MainWindowHandle -and (Get-Process hypergravity-helper -ErrorAction SilentlyContinue)) {
+                Write-Host "Portable window and helper running"
+                exit 0
+              }
+            }
+            throw 'Missing window or helper'
+          } finally { if (!$app.HasExited) { $app.Kill($true) } }
