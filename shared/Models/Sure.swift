@@ -107,8 +107,9 @@ struct Sure: Decodable, Equatable, Sendable {
         let names = ["model_id", "name", "path", "target", "visibility", "rights", "label", "port"]
         var facts = names.compactMap { values[$0] as? String }.filter { !$0.isEmpty }
         if facts.isEmpty {
-            facts = zip(match.key.split(separator: "/"), parts).compactMap {
-                $0 == "{}" || $0 == "**" ? String($1) : nil
+            let fields = match.key.split(separator: "/")
+            for (field, value) in zip(fields, parts) where field == "{}" || field == "**" {
+                facts.append(String(value))
             }
         }
         return Sure(title: Copy.Sure.question(choice.action), action: choice.action, facts: facts,
