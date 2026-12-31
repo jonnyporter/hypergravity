@@ -280,10 +280,12 @@ private struct WindowReader: ViewModifier {
                 Color.clear
                     .onGeometryChange(for: Room.self) { place in
                         var room = Room(size: place.size)
+                        #if compiler(>=6.4)
                         if #available(iOS 27.1, *) {
                             // Only a partly closed display has one.
                             room.fold = place.reservedRegions(kind: .division).first?.frame
                         }
+                        #endif
                         return room
                     } action: { room = $0 }
                     .ignoresSafeArea(.keyboard)
