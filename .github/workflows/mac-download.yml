@@ -6,10 +6,9 @@ permissions:
   contents: read
 jobs:
   mac:
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 95
     env:
-      UV_PYTHON_PREFERENCE: only-managed
       HOMEBREW_NO_AUTO_UPDATE: '1'
       JOBS: '3'
     steps:
@@ -26,10 +25,10 @@ jobs:
           command -v xcodegen || brew install xcodegen
           command -v cmake || brew install cmake
           uv python install 3.13
-          uv sync --directory server --locked --python 3.13
+          uv sync --directory server --locked --managed-python --python 3.13
           ./vendor/get.sh
       - name: Build local inference and dictation
-        run: ./mac/engines/build.sh
+        run: ./mac/engines/build.sh mlx whisper llama
       - name: Test update discovery and Mac integration
         run: |
           swift test --package-path updater -j 3 --filter DesktopReleaseTests
