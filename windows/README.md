@@ -4,7 +4,7 @@ The Windows and Linux desktop uses Tauri, React and WebGPU. It runs the shared [
 
 ## Install
 
-Choose a [desktop download on GitHub](https://github.com/jonnyporter/hypergravity/releases/tag/0.1.0) or [build from source](#build-it). The packages are unsigned. Windows may warn or prevent installation. Check the file against SHA256SUMS-desktop.txt on the release page.
+Choose a [desktop download on GitHub](https://github.com/jonnyporter/hypergravity/releases/latest) or [build from source](#build-it). The packages are unsigned. Windows may warn or prevent installation. Check the file against SHA256SUMS-desktop.txt on the release page.
 
 Use Git 2.38 or newer to merge changes and check for clashes. Check `git --version` before opening a project. Older Git versions, including 2.34 on Ubuntu 22.04, lack [the merge mode Hypergravity uses](https://git-scm.com/docs/git-merge-tree/2.38.0).
 

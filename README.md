@@ -12,11 +12,11 @@ Hypergravity runs coding agents on your computer and lets you direct the same wo
 - **See what made it into main.** The [Git engine](engine/) follows changes through a merge and can flag lines that go missing in later commits.
 - **Answer from your phone.** Review a change or answer an agent’s question while you’re away from your desk. The [relay](WORMHOLE.md) carries encrypted messages.
 
-## Get Hypergravity 0.1.0
+## Get Hypergravity
 
-[Download for your computer](https://hypergravity.oovra.net/) or [choose a file on GitHub](https://github.com/jonnyporter/hypergravity/releases/tag/0.1.0). Hypergravity is open source under the [Apache License 2.0](LICENSE).
+[Download for your computer](https://hypergravity.oovra.net/) or [choose a file on GitHub](https://github.com/jonnyporter/hypergravity/releases/latest). Hypergravity is open source under the [Apache License 2.0](LICENSE).
 
-**These desktop downloads have no verified publisher signature.** The Mac app has an ad hoc signature and is not notarized. Windows and macOS may warn or prevent installation. Compare the file with [SHA256SUMS-desktop.txt](https://github.com/jonnyporter/hypergravity/releases/download/0.1.0/SHA256SUMS-desktop.txt). A checksum verifies file contents, not publisher identity.
+**These desktop downloads have no verified publisher signature.** The Mac app has an ad hoc signature and is not notarized. Windows and macOS may warn or prevent installation. Compare the file with [SHA256SUMS-desktop.txt](https://github.com/jonnyporter/hypergravity/releases/latest/download/SHA256SUMS-desktop.txt). A checksum verifies file contents, not publisher identity.
 
 | Platform | Get started |
 | --- | --- |
@@ -138,3 +138,5 @@ See [contributing](CONTRIBUTING.md) and [the contracts](docs/contracts.md).
 
 Hypergravity is open source under the [Apache License 2.0](LICENSE). Copyright 2026 Oovra Corp.
 Parts made by others keep their own licenses. [NOTICE](NOTICE) names them.
+
+[How to publish a version](docs/releases/automation.md)

@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 
 from support.programs import script_program
 from support.rights import has_rights, is_private
+from hypergravity_server import __version__
 from hypergravity_server.agent import (
     build_system_prompt,
     parse_atem_fallback_tool_calls,
@@ -305,7 +306,7 @@ def test_memory_telemetry_parsers_and_status(tmp_path: Path, workspace: Path) ->
         assert health.status_code == 200
         assert health.json()["status"] == "ok"
         assert health.json()["app"] == "Hypergravity"
-        assert health.json()["version"] == "0.1.0"
+        assert health.json()["version"] == __version__
 
         # Unauthorized rejected
         assert client.get("/api/status").status_code == 401

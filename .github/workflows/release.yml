@@ -1,0 +1,95 @@
+name: Release Hypergravity
+on:
+  push:
+    branches: [main]
+    paths: [Version.xcconfig]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Rehearse without publishing, or recover a missed version increase on main
+        required: true
+        default: rehearse
+        type: choice
+        options: [rehearse, publish]
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        env:
+          MODE: ${{ inputs.mode || 'push' }}
+          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/release/publish.py plan
+      - name: Check release logic, source privacy and the pinned Radeon engine
+        if: steps.plan.outputs.build == 'true'
+        run: |
+          python3 -m unittest discover -s tools/release/tests -p 'test_*desktop*.py'
+          python3 server/tests/source_privacy.py
+          if [ "$(git rev-parse HEAD:engines/perigee-hip)" != 5e1bcace1ba561d846ced8b538d9980cabd9a534 ]; then
+            echo "::error::The Radeon sources changed. Test the new engine and refresh both engine pins before shipping."
+            exit 1
+          fi
+  desktop:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    uses: ./.github/workflows/desktop.yml
+  apple:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    uses: ./.github/workflows/mac-download.yml
+  phone:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    uses: ./.github/workflows/phone.yml
+  rehearse:
+    needs: [desktop, apple, phone]
+    if: inputs.mode == 'rehearse'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          path: ${{ runner.temp }}/packages
+          merge-multiple: true
+      - run: python3 tools/release/publish.py stage --folder "$RUNNER_TEMP/packages"
+  publish:
+    needs: [desktop, apple, phone]
+    if: github.repository == 'jonnyporter/hypergravity' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.mode == 'publish')
+    concurrency:
+      group: hypergravity-stable-publication
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          path: ${{ runner.temp }}/packages
+          merge-multiple: true
+      - name: Assemble exact source and checksums
+        run: python3 tools/release/publish.py stage --folder "$RUNNER_TEMP/packages"
+      - name: Upload, compare every digest and publish the complete draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/release/publish.py publish --folder "$RUNNER_TEMP/packages"
+      - name: Check anonymous downloads and the public website
+        run: python3 tools/release/publish.py verify --folder "$RUNNER_TEMP/packages"
