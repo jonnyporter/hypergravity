@@ -144,6 +144,7 @@ function makeEnv(overrides: Partial<Env> = {}): Env {
   let env!: Env;
   const { namespace } = makeRoomNamespace(() => env);
   env = {
+    RELAY_MODE: "public",
     WORMHOLE_ROOM: namespace,
     ...overrides,
   };
@@ -787,6 +788,7 @@ describe("relay push endpoint", () => {
     let env!: Env;
     const { namespace, states } = makeRoomNamespace(() => env);
     env = {
+      RELAY_MODE: "public",
       WORMHOLE_ROOM: namespace,
       APNS_MOCK_URL: apnsUrl,
       APNS_BUNDLE_ID: DEFAULT_BUNDLE,

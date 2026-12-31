@@ -11,6 +11,7 @@
   "devDependencies": {
     "@cloudflare/workers-types": "^4.0.0",
     "@types/node": "^26.6.12",
+    "miniflare": "5.20261217.1",
     "typescript": "^5.7.0",
     "wrangler": "^4.177.0"
   }

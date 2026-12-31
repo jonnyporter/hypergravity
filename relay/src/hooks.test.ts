@@ -169,7 +169,7 @@ function makeEnv(): {
 } {
   let env!: Env;
   const created = makeRoomNamespace(() => env);
-  env = { WORMHOLE_ROOM: created.namespace };
+  env = { RELAY_MODE: "public", WORMHOLE_ROOM: created.namespace };
   return { env, rooms: created.rooms, states: created.states };
 }
 

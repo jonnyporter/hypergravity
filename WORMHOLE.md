@@ -67,7 +67,7 @@ in wrangler.jsonc. Account selection stays in your shell. Deploy from this folde
 with the following command, replacing the placeholder with your dashboard account ID.
 
 ```sh
-CLOUDFLARE_ACCOUNT_ID="your-account-id" npm run deploy
+CLOUDFLARE_ACCOUNT_ID="your-account-id" npm run deploy -- --var RELAY_MODE:public
 ```
 
 Use the HTTPS origin printed by Wrangler, without a path. The Pages proxy is optional.
@@ -81,3 +81,21 @@ which carries the address and room proof. Test away from Wi-Fi.
 Notifications are optional. Set APNS_BUNDLE_ID in wrangler.jsonc to your phone
 app's bundle ID. Use `npx wrangler secret put` once for each of APNS_KEY_P8
 (the entire Apple key), APNS_KEY_ID and APNS_TEAM_ID. Keep them out of Git.
+
+## Control relay access
+
+Set the text variable `RELAY_MODE` on the Worker under Settings > Variables and Secrets.
+Choose Deploy after editing it. Check `/health` for the active mode. This affects every
+address connected to this Worker. Clients cannot change the setting.
+
+| Value | Effect |
+| --- | --- |
+| `public` | Computers may register new rooms. Existing rooms still require their credentials. |
+| `restricted` | Allow established rooms with matching proofs. New registrations get a temporary refusal. A phone may still pair with a registered computer. |
+| `disabled` | Stop relaying, including new connections and restored sockets. The health endpoint stays available. |
+
+Missing or invalid values disable service. Room expiry still applies. A change may
+interrupt active connections as Cloudflare rolls it out. Direct LAN traffic is independent.
+For later deployments, omit the initial `--var RELAY_MODE:public` override so the existing
+mode is preserved. Local development can use `npm run dev -- --var RELAY_MODE:public`.
+Service pauses do not stop incoming requests, retries or storage charges.

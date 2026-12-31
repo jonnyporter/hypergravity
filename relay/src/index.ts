@@ -73,7 +73,10 @@ import {
 } from "./push.ts";
 import type { ApnsEnv, ApnsSink } from "./push.ts";
 
+import { closeForPause, paused, relayMode } from "./mode.ts";
+
 export interface Env extends ApnsEnv {
+  RELAY_MODE?: string;
   WORMHOLE_ROOM: DurableObjectNamespace;
 }
 
@@ -139,14 +142,17 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
 
+    const mode = relayMode(env);
     if (url.pathname === "/health") {
       return Response.json({
-        status: "ok",
+        status: mode === "disabled" ? "disabled" : "ok",
+        mode,
         service: "hypergravity-wormhole",
         version: "0.1.0",
         apns_configured: isApnsConfigured(env),
-      });
+      }, { headers: { "Cache-Control": "no-store" } });
     }
+    if (mode === "disabled") return paused();
 
     if (url.pathname === GUEST_VIEWER_PATH) {
       return serveGuestViewer(request, url);
@@ -310,6 +316,11 @@ export class WormholeRoom implements DurableObject {
   constructor(state: DurableObjectState, env: Env) {
     this.state = state;
     this.env = env;
+    if (relayMode(env) === "disabled") {
+      this.state.setWebSocketAutoResponse();
+      for (const socket of state.getWebSockets()) closeForPause(socket);
+      return;
+    }
     // Answer 25s keepalive pings without waking the Durable Object from hibernation.
     this.state.setWebSocketAutoResponse(
       new WebSocketRequestResponsePair(
@@ -320,6 +331,7 @@ export class WormholeRoom implements DurableObject {
   }
 
   async fetch(request: Request): Promise<Response> {
+    if (relayMode(this.env) === "disabled") return paused();
     const url = new URL(request.url);
     if (PUSH_PATH_RE.test(url.pathname)) {
       if (request.method !== "POST") {
@@ -675,6 +687,10 @@ export class WormholeRoom implements DurableObject {
         return new Response("Unauthorized for room", { status: 403 });
       }
     } else {
+      // Existing rooms must still match both proofs. Never enroll a new
+      // computer or write its room metadata while registration is closed.
+      // 403 is reserved for bad credentials. A paused registration can retry.
+      if (relayMode(this.env) !== "public") return paused("registration_closed");
       const legacyHash = await this.state.storage.get<string>(LEGACY_AUTH_HASH_STORAGE_KEY);
       if (legacyHash) {
         return new Response("Legacy room requires rotation for Wormhole v2", { status: 403 });
@@ -1172,6 +1188,7 @@ export class WormholeRoom implements DurableObject {
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    if (relayMode(this.env) === "disabled") return closeForPause(ws);
     const meta = ws.deserializeAttachment() as SocketAttachment | null;
     if (!meta) {
       ws.close(1008, "Missing session metadata");
@@ -1328,7 +1345,12 @@ export class WormholeRoom implements DurableObject {
   }
 
   async webSocketClose(ws: WebSocket): Promise<void> {
-    await this.handleDisconnect(ws);
+    // Explicitly acknowledge a peer close even on runtimes without an auto-reply.
+    try {
+      ws.close(1000, "Closed");
+    } finally {
+      await this.handleDisconnect(ws);
+    }
   }
 
   async webSocketError(ws: WebSocket): Promise<void> {

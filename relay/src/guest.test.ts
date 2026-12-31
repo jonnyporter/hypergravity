@@ -152,7 +152,7 @@ function makeHarness(): TestHarness {
     },
   } as unknown as DurableObjectNamespace;
 
-  env = { WORMHOLE_ROOM: namespace };
+  env = { RELAY_MODE: "public", WORMHOLE_ROOM: namespace };
 
   return {
     env,
