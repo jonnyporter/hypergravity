@@ -16,7 +16,11 @@ for slice in macos-* ios-*; do
     parts=()
     for processor in $(lipo -archs "$library"); do
         lipo "$library" -thin "$processor" -output "$made/thin.a" 2>/dev/null || cp "$library" "$made/thin.a"
-        xcrun ld -r -arch "$processor" -platform_version "${platform[@]}" -all_load "$made/thin.a" -exported_symbol '_ghostty_*' -o "$made/$processor.o"
+        # Xcode 26 rejects attempts to re-export Ghostty's private SIMD helpers.
+        # Intersect the prefix with the actual public symbols for this slice.
+        xcrun nm -m -gU "$made/thin.a" | awk '!/private external/ && $NF ~ /^_ghostty_/ {print $NF}' | sort -u > "$made/public"
+        grep -Fxq _ghostty_terminal_new "$made/public"
+        xcrun ld -r -arch "$processor" -platform_version "${platform[@]}" -all_load "$made/thin.a" -exported_symbols_list "$made/public" -o "$made/$processor.o"
         xcrun libtool -static -no_warning_for_no_symbols -o "$made/$slice-$processor.a" "$made/$processor.o"
         parts+=("$made/$slice-$processor.a")
     done
