@@ -27,12 +27,12 @@ jobs:
           uv python install 3.13
           uv sync --directory server --locked --managed-python --python 3.13
           ./vendor/get.sh
-      - name: Build local inference and dictation
-        run: ./mac/engines/build.sh mlx whisper llama
       - name: Test update discovery and Mac integration
         run: |
           swift test --package-path updater -j 3 --filter DesktopReleaseTests
           ./mac/run-tests.sh UpdateTests
+      - name: Build local inference and dictation
+        run: ./mac/engines/build.sh mlx whisper llama
       - name: Package and verify the app
         run: ./tools/release/mac-download.sh "$RUNNER_TEMP/packages"
       - name: Show compiler diagnostics
