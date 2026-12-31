@@ -61,12 +61,12 @@ for module in UpdateKit UpdateDelivery; do
   if [[ ! -f "$made/$module.o" || -n $(find "updater/Sources/$module" -name '*.swift' -newer "$made/$module.o" -print -quit) ||
       ( "$module" == UpdateDelivery && "$made/UpdateKit.o" -nt "$made/UpdateDelivery.o" ) ]]; then
     xcrun --sdk macosx swiftc -disable-sandbox -parse-as-library -swift-version 6 -package-name updater \
-      -module-name "$module" -whole-module-optimization -emit-module -emit-object -I "$made" \
+      -module-name "$module" -whole-module-optimization -emit-module -emit-object -I "$made" -I updater/Sources/Removal \
       -emit-module-path "$made/$module.swiftmodule" -o "$made/$module.o" -target arm64-apple-macos14.0 \
       -module-cache-path "$made/cache" updater/Sources/"$module"/*.swift || exit 1
   fi
 done
-flags+=(-I "$made" "$made/UpdateKit.o" "$made/UpdateDelivery.o")
+flags+=(-I "$made" -I updater/Sources/Removal "$made/UpdateKit.o" "$made/UpdateDelivery.o")
 if ! xcrun --sdk macosx swiftc -disable-sandbox -emit-library -parse-as-library -Onone -swift-version 5 \
   -incremental -enable-batch-mode -j 8 -output-file-map "$made/parts/map.json" -emit-module-path "$made/parts/HypergravityTests.swiftmodule" \
   "${flags[@]}" -module-name HypergravityTests -D DEBUG -D HG_TESTING -D HG_SWIFTMATH -target arm64-apple-macos14.0 -module-cache-path "$made/cache" \

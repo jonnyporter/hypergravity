@@ -1,0 +1,4 @@
+module Removal [system] {
+    header "Removal.h"
+    export *
+}

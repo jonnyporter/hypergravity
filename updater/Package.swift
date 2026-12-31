@@ -11,7 +11,8 @@ let package = Package(
         .executable(name: "update-check", targets: ["update-check"]),
     ],
     targets: [
-        .target(name: "UpdateKit"),
+        .systemLibrary(name: "Removal"),
+        .target(name: "UpdateKit", dependencies: ["Removal"]),
         .executableTarget(name: "update-check", dependencies: ["UpdateKit"]),
         .target(name: "UpdateDelivery", dependencies: ["UpdateKit"]),
         .executableTarget(name: "hypergravity-update", dependencies: ["UpdateKit"]),

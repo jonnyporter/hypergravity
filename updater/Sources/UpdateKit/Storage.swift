@@ -1,6 +1,9 @@
 import CryptoKit
 import Darwin
 import Foundation
+#if compiler(<6.4)
+import Removal
+#endif
 
 public enum UpdateFault: Error, Equatable, Sendable {
     case recovering, exchanging, bundleBusy
