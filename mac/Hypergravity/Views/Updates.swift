@@ -5,11 +5,32 @@ struct UpdateSettings: View {
     let updates: MacUpdates
 
     var body: some View {
-        UpdatePanel(phase: updates.phase, line: updates.line, automatic: updates.saved.automatic,
-                    available: updates.ready != nil, working: updates.working, previous: updates.backLine,
-                    toggle: updates.automatic, check: { updates.check(manual: true) },
-                    review: { updates.review() }, stop: updates.cancel, install: updates.install,
-                    goBack: { updates.review(back: true) })
+        if let browser = updates.browser {
+            MacLabel(Copy.Updates.updates).padding(.top, 24).padding(.bottom, 6)
+            SwitchRow(title: "Check for updates automatically", note: "Checks GitHub daily. Downloads only when you choose.",
+                      hasRule: false, isOn: Binding(get: { browser.automatic }, set: { browser.automatic = $0 }))
+            HStack(spacing: 12) {
+                MacRowText(title: Copy.Screen.labelVersion(AboutView.version), note: browser.message, noteLines: nil)
+                Button("Check now", action: browser.check).buttonStyle(.macPill(isFilled: false, height: 28))
+                    .disabled(browser.checking)
+            }.padding(.vertical, 10).overlay(alignment: .top) { Rule() }
+            if let offer = browser.offer {
+                HStack {
+                    Link("Release notes", destination: offer.notes)
+                    Spacer()
+                    if browser.visible != nil {
+                        Button("Remind me later", action: browser.later).buttonStyle(.macPill(isFilled: false, height: 28))
+                    }
+                    Link("Download update", destination: offer.download).buttonStyle(.macPill(height: 28))
+                }
+            }
+        } else {
+            UpdatePanel(phase: updates.phase, line: updates.line, automatic: updates.saved.automatic,
+                        available: updates.ready != nil, working: updates.working, previous: updates.backLine,
+                        toggle: updates.automatic, check: { updates.check(manual: true) },
+                        review: { updates.review() }, stop: updates.cancel, install: updates.install,
+                        goBack: { updates.review(back: true) })
+        }
     }
 }
 
@@ -101,7 +122,11 @@ struct UpdateLine: View {
     let updates: MacUpdates
 
     var body: some View {
-        if let progress = updates.phase.sidebar {
+        if let offer = updates.browser?.visible {
+            UpdateBar(text: "Hypergravity " + offer.version + " is available", icon: .download) {
+                Desk.shared.openSettings(.general)
+            }
+        } else if let progress = updates.phase.sidebar {
             if updates.phase.stoppable {
                 UpdateBar(text: progress, icon: .stop, action: updates.cancel)
             } else {

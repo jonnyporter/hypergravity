@@ -92,8 +92,8 @@ def version() -> str:
         if offer:
             line += "\n" + words.update_ready(_version(offer))
     except (OSError, ValueError):
-        if build := packaged_build():
-            line += "\n" + words.app_version(words.plain(build, strict=True))
+        if packaged_build():
+            line += "\n" + words.app_version(__version__)
     return line
 
 

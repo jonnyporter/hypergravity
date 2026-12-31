@@ -77,3 +77,10 @@ async def test_terminal_requests_only_a_review(app: Path) -> None:
     finally:
         os.close(folder)
     assert "Fixes a bug" in err.getvalue() and "2.2 (12)" in err.getvalue()
+
+
+def test_bundled_mac_version_without_signed_feed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(updates, "packaged_build", lambda: "12345")
+    assert "Hypergravity " + updates.__version__ in updates.version()
+    assert "12345" not in updates.version()

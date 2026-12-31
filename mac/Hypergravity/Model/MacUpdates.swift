@@ -15,6 +15,7 @@ final class MacUpdates {
     static let shared = MacUpdates()
     private let log = Logger(subsystem: "net.oovra.hypergravity", category: "updates")
 
+    private(set) var browser: BrowserUpdates?
     private(set) var phase = UpdatePhase.manual
     private(set) var saved = UpdateState()
     private(set) var ready: UpdateRelease?
@@ -59,7 +60,13 @@ final class MacUpdates {
                 let storage = try UpdateStorage()
                 return try UpdateSession(source, storage: storage)
             }.value
-            guard let claimed else { return true }
+            guard let claimed else {
+                if Bundle.main.object(forInfoDictionaryKey: "HGUpdateURL") == nil {
+                    browser = BrowserUpdates()
+                    browser?.start()
+                }
+                return true
+            }
             running = claimed.source.running
             session = claimed
             if claimed.startingUpdate {
@@ -188,6 +195,7 @@ final class MacUpdates {
     }
 
     func stop() {
+        browser?.stop()
         requests = nil
         if let wake { NSWorkspace.shared.notificationCenter.removeObserver(wake) }
         wake = nil
@@ -251,6 +259,7 @@ final class MacUpdates {
     }
 
     func check(manual: Bool) {
+        if let browser { browser.check(); return }
         guard phase.canReview else { return }
         perform { claimed in
             self.phase = .checking
