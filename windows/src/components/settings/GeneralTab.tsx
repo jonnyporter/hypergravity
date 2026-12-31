@@ -1,3 +1,4 @@
+import { DesktopUpdates } from "../DesktopUpdates";
 import { useCallback, useEffect, useState } from "react";
 import { api, pickFolder } from "../../api/client";
 import {
@@ -304,6 +305,7 @@ export function GeneralTab() {
         </Row>
       )}
 
+      <DesktopUpdates />
       <TerminalRow />
 
       {settings && (

@@ -11,6 +11,7 @@ export interface AppPreferences {
   suggestNextMessage: boolean;
   /** Stays in the system tray when the last window closes. */
   stayInTray: boolean;
+  checkReleases: boolean;
   /** This PC stays awake while an agent works. */
   keepAwake: boolean;
   awakeForPhone: boolean;
@@ -41,6 +42,7 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
   defaultMode: "auto",
   suggestNextMessage: true,
   stayInTray: true,
+  checkReleases: true,
   keepAwake: true,
   awakeForPhone: false,
   notificationsMode: "needs_you",

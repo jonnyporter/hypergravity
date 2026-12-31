@@ -1,3 +1,4 @@
+import { DesktopUpdates } from "./DesktopUpdates";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { WaitingList } from "./conversation/WaitingMessages";
 import { openWindow } from "../api/native";
@@ -243,6 +244,7 @@ export function Sidebar() {
         </div>
       )}
 
+      <DesktopUpdates sidebar />
       <footer className="hg-sidebar-foot">
         <HGIconButton icon="search" label="Search and open a session" shortcut={searchKeys} onClick={() => win.set({ isSearching: true })} />
         <span />

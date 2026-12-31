@@ -18,7 +18,7 @@
         "main"
       ],
       "dangerousDisableAssetCspModification": false,
-      "csp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-src http://hg-page.localhost hg-page: http://hg-sandbox.localhost hg-sandbox: blob: http://localhost:* http://127.0.0.1:*; frame-ancestors 'none'; form-action 'none'; worker-src 'self'; media-src 'self' blob:"
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src ipc: http://ipc.localhost https://api.github.com/repos/jonnyporter/hypergravity/releases/latest; object-src 'none'; base-uri 'none'; frame-src http://hg-page.localhost hg-page: http://hg-sandbox.localhost hg-sandbox: blob: http://localhost:* http://127.0.0.1:*; frame-ancestors 'none'; form-action 'none'; worker-src 'self'; media-src 'self' blob:"
     }
   },
   "plugins": {

@@ -16,6 +16,7 @@ const versions = Object.fromEntries(
 export default defineConfig({
   plugins: [inLinuxWords((process.env.TAURI_ENV_PLATFORM ?? process.platform) === "linux"), react()],
   define: {
+    __HG_LINUX__: (process.env.TAURI_ENV_PLATFORM ?? process.platform) === "linux",
     __HG_VERSION__: JSON.stringify(versions.MARKETING_VERSION),
   },
   clearScreen: false,

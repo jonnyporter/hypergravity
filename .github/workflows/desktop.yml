@@ -1,0 +1,89 @@
+name: Desktop packages
+on:
+  workflow_dispatch:
+  push:
+    branches: [release/desktop-downloads]
+    paths: ['windows/**', 'server/**', 'engine/rust/**', 'hands/rust/**', 'Version.xcconfig', '.github/workflows/desktop.yml']
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 65
+    env:
+      APPIMAGE_EXTRACT_AND_RUN: "1"
+      UV_PYTHON_PREFERENCE: only-managed
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: false
+      - name: Install Linux development libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev libssl-dev libxdo-dev librsvg2-dev libdbus-1-dev libasound2-dev file patchelf rpm dpkg-dev squashfs-tools xz-utils curl xvfb
+      - name: Stage the published Radeon engine
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dir = New-Item -ItemType Directory -Force engines/perigee-hip/bin
+          $exe = Join-Path $dir.FullName perigee.exe
+          Invoke-WebRequest https://github.com/jonnyporter/hypergravity/releases/download/perigee-0.1.0/Perigee-0.1.0-windows-x86_64.exe -OutFile $exe
+          if ((Get-FileHash $exe).Hash -ne 'eb7111c6f28566f0fb763c93847bb99ce7b8587a1f28c5392bd2e2e01250cd43') { throw 'Unexpected engine checksum' }
+      - name: Prepare locked dependencies and run interface tests
+        shell: bash
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          uv python install 3.12
+          uv sync --directory server --locked --python 3.12
+          cargo fetch --locked --manifest-path windows/src-tauri/Cargo.toml
+          cd windows
+          npm ci
+          npm test
+      - name: Build packages
+        shell: bash
+        working-directory: windows
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            npm run pack -- --perigee
+          else
+            npm run pack
+          fi
+      - name: Check portable Windows files and helper
+        if: runner.os == 'Windows'
+        run: |
+          server/.venv/Scripts/python.exe tools/release/desktop.py windows --release windows/src-tauri/target/release --out "$env:RUNNER_TEMP/packages" --portable "$env:RUNNER_TEMP/portable"
+          if ($LASTEXITCODE) { exit 1 }
+          & "$env:RUNNER_TEMP/portable/bin/hyg.cmd" --version
+      - name: Check Linux packages and helper
+        if: runner.os == 'Linux'
+        run: |
+          server/.venv/bin/python tools/release/desktop.py linux --release windows/src-tauri/target/release --out "$RUNNER_TEMP/packages"
+          cd "$RUNNER_TEMP/packages"
+          dpkg-deb -x *.deb ../deb
+          rpm -qp *.rpm
+          ./*.AppImage --appimage-extract > /dev/null
+          for root in ../deb squashfs-root; do
+            cli=$(find "$root" -type f -name hyg -path '*/bin/hyg' -print -quit)
+            "$cli" --version
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ runner.os }}
+          path: ${{ runner.temp }}/packages/Hypergravity-*
+          if-no-files-found: error
+          retention-days: 5
+          compression-level: 0
