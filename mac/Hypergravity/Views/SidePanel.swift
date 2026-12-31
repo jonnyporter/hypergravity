@@ -2715,7 +2715,6 @@ private struct ChildAgentChatView: View {
     @StateObject private var socket: SessionSocket
     @State private var draft = ""
     @State private var isSending = false
-    @State private var isAtBottom = true
 
     init(sessionID: String, client: APIClient, onOpenInMain: @escaping () -> Void) {
         self.sessionID = sessionID
@@ -2742,70 +2741,7 @@ private struct ChildAgentChatView: View {
                 .background(HG.accentSoft)
                 Rule()
             }
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 10) {
-                        if socket.messages.isEmpty, socket.agentState.isActive {
-                            HStack(spacing: 8) {
-                                StatusMark(kind: .working)
-                                Text(Copy.Helpers.working).type(.small).foregroundStyle(HG.muted)
-                            }
-                            .padding(.vertical, 8)
-                        }
-                        ForEach(socket.messages) { msg in
-                            let body = msg.content.trimmingCharacters(in: .whitespacesAndNewlines)
-                            if !body.isEmpty || !msg.toolCalls.isEmpty {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text(msg.role == .user ? Copy.Helpers.you : Copy.Helpers.agent)
-                                        .type(.label)
-                                        .foregroundStyle(HG.dim)
-                                    if !body.isEmpty {
-                                        if msg.role == .assistant {
-                                            MessageText(text: body)
-                                                .equatable()
-                                        } else {
-                                            Text(verbatim: body)
-                                                .type(.small)
-                                                .foregroundStyle(HG.ink)
-                                                .textSelection(.enabled)
-                                                .fixedSize(horizontal: false, vertical: true)
-                                        }
-                                    }
-                                    if !msg.toolCalls.isEmpty {
-                                        Text(Copy.Helpers.steps(msg.toolCalls.count))
-                                            .type(.label)
-                                            .foregroundStyle(HG.muted)
-                                    }
-                                }
-                                .padding(10)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(msg.role == .user ? HG.accentSoft : HG.raised, in: RoundedRectangle(cornerRadius: 8))
-                            }
-                        }
-                        if let error = socket.lastError, !error.isEmpty {
-                            Text(error).type(.small).foregroundStyle(HG.bad)
-                        }
-                        Color.clear
-                            .frame(height: 1)
-                            .id("bottom")
-                    }
-                    .padding(14)
-                    .onGeometryChange(for: Bool.self) { geo in
-                        guard let seen = geo.bounds(of: .scrollView(axis: .vertical)) else { return true }
-                        return geo.size.height - seen.maxY < 60
-                    } action: { isAtBottom = $0 }
-                }
-                .onChange(of: socket.streamRevision) { _, _ in
-                    if isAtBottom {
-                        proxy.scrollTo("bottom", anchor: .bottom)
-                    }
-                }
-                .onChange(of: socket.messages.count) { _, _ in
-                    if isAtBottom {
-                        proxy.scrollTo("bottom", anchor: .bottom)
-                    }
-                }
-            }
+            ChildAgentTranscript(socket: socket)
             Rule()
             HStack(spacing: 8) {
                 TextField(Copy.Helpers.chat, text: $draft)
@@ -2845,5 +2781,81 @@ private struct ChildAgentChatView: View {
                 _ = await socket.sendMessage(content: text, images: [])
             }
         }
+    }
+}
+
+/// Measure the visible messages at their actual heights. Estimating the height of
+/// a streaming Markdown reply can leave the last lines below the scroll range.
+struct ChildAgentTranscript: View {
+    @ObservedObject var socket: SessionSocket
+    @State private var end = PageEnd()
+    @State private var earlier = TranscriptWindow()
+
+    var body: some View {
+        let messages = socket.messages.filter {
+            !$0.toolCalls.isEmpty || !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        let hidden = earlier.hidden(of: messages.count)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                if messages.isEmpty, socket.agentState.isActive {
+                    HStack(spacing: 8) {
+                        StatusMark(kind: .working)
+                        Text(Copy.Helpers.working).type(.small).foregroundStyle(HG.muted)
+                    }
+                    .padding(.vertical, 8)
+                }
+                if hidden > 0 {
+                    EarlierMessages(count: hidden) {
+                        end.keepPlace()
+                        earlier.showEarlier(of: messages.count)
+                    }
+                }
+                ForEach(messages.dropFirst(hidden)) { msg in
+                    message(msg)
+                }
+                if let error = socket.lastError, !error.isEmpty {
+                    Text(error).type(.small).foregroundStyle(HG.bad)
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .standsAt(end)
+        }
+        // PageEnd owns the offset. A second bottom anchor can pull a reader
+        // away from earlier text when the last message changes height.
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in end.heightChanged() }
+        .onChange(of: messages.count, initial: true) { _, count in
+            earlier.changed(count: count, isAtEnd: end.isAtEnd)
+        }
+    }
+
+    private func message(_ msg: ChatMessage) -> some View {
+        let body = msg.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(msg.role == .user ? Copy.Helpers.you : Copy.Helpers.agent)
+                .type(.label)
+                .foregroundStyle(HG.dim)
+            if !body.isEmpty {
+                if msg.role == .assistant {
+                    MessageText(text: body)
+                        .equatable()
+                } else {
+                    Text(verbatim: body)
+                        .type(.small)
+                        .foregroundStyle(HG.ink)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if !msg.toolCalls.isEmpty {
+                Text(Copy.Helpers.steps(msg.toolCalls.count))
+                    .type(.label)
+                    .foregroundStyle(HG.muted)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(msg.role == .user ? HG.accentSoft : HG.raised, in: RoundedRectangle(cornerRadius: 8))
     }
 }

@@ -26,6 +26,17 @@ _DIRECT = re.compile(
     r"(?:(?:a|an|the) )?(?P<names>[^?!;\n]{1,150}?)"
     r"(?: (?:to|on) |: )(?P<task>.+)$", re.I,
 )
+# A partner is the object of an explicit invitation. "And" can also join
+# two model names, so split only immediately before a concrete action.
+_ACTION = (r"audit|review|test|check|inspect|investigate|improve|build|make|implement|"
+           r"fix|add|create|update|refactor|design|write|code|debug|develop|plan|compare|research")
+_PARTNER = re.compile(
+    r"(?:(?:can|could|would|will) you |please )?(?:please )?"
+    r"(?:(?:work|collaborate|team up|partner) with|bring in|have|ask) "
+    r"(?P<names>[\w.:-]+(?: [\w.:-]+){0,5}?)"
+    r"(?:,? and (?:help (?:me|us|you) (?:to )?)?| (?:to )?(?:help|assist)(?: me| us| you)? (?:to )?|, )"
+    rf"(?P<task>(?:{_ACTION}) [^;\n]+)", re.I,
+)
 _MENTION = re.compile(r"^@([\w.-]+(?::[\w.-]+)?)(?:\s+|,\s*|$)")
 _CONTEXT = re.compile(
     r"\b(?:collaborate|collaboration|delegate|sub-?agents?|swarm|other agents?|available (?:models|agents)|"
@@ -33,7 +44,7 @@ _CONTEXT = re.compile(
     r"(?:cloud|installed) (?:agents?|models?)|orchestrat(?:e|ing|ion))\b", re.I,
 )
 _CONDITIONAL = re.compile(
-    r"\b(?:unless|only if|if (?:you|it|needed|necessary|possible)|(?:do not|never|don['’]t) (?:ask|call|use|open|delegate|start|spawn)|"
+    r"\b(?:unless|only (?:if|after)|if (?:you|it|needed|necessary|possible)|(?:do not|never|don['’]t) (?:ask|call|use|open|delegate|start|spawn|work with|collaborate|team up)|"
     r"never mind|nevermind|cancel that|what if|how (?:do|can) i)\b", re.I,
 )
 _SEPARATE = re.compile(r"\s+(?:and|&|\+)\s+|,\s*(?:and )?", re.I)
@@ -103,6 +114,8 @@ def request(text: str) -> Request | None:
             return Request(tuple(addresses) * int(sized[1]), body.strip(),
                            sized[2].lower() if sized[2] else None, True)
         return Request(tuple(addresses), text)
+    if partner := _PARTNER.fullmatch(text):
+        return _named(partner["names"], partner["task"].strip(), False)
     if trailing := _TRAILING.fullmatch(text):
         return _named(trailing["model"].rstrip("."), trailing["task"].strip(), True)
     if "\n" in text:
@@ -120,14 +133,14 @@ def request(text: str) -> Request | None:
 
 _ASSIST = re.compile(
     r"(?:(?:no[,!]|actually,?|i mean,?)\s+|(?P<no>no)\s+)?(?:please |can you |could you )?"
-    r"(?:use|ask|get|have|bring in|work with|collaborate with) (?P<name>[\w.:-]+(?: [\w.:-]+){0,5}?)"
-    r"(?: (?:to )?(?:help|assist)(?: you| us| me)?(?: with (?:this|that|it))?)?"
+    r"(?:use|ask|get|have|bring in|work with|collaborate with|team up with) (?P<name>[\w.:-]+(?: [\w.:-]+){0,5}?)"
+    r"(?: (?:to )?(?:help|assist)(?: you| us| me)?(?: with (?:this|that|it))?| (?:to )?work with (?:you|me|us))?"
     r"(?P<mean>,? i mean)?[.!?]*", re.I,
 )
 _WITH_HELP = re.compile(
     r"(?P<task>(?:(?:can|could|would) you |please )?(?:build|make|review|test|check|inspect|investigate|improve|"
     r"implement|fix|add|create|update|refactor|design|write) [^?!;\n]{1,1500}?)"
-    r"(?:,? (?:and )?(?:use|using|with help from|with the help of|ask) )"
+    r"(?:,? (?:and )?(?:use|using|with help from|with the help of|ask|work with|collaborate with|team up with) )"
     r"(?P<name>[\w.:-]+(?: [\w.:-]+){0,5}?)(?: to help(?: you| me| us)?)?[.?!]*", re.I,
 )
 
@@ -136,6 +149,8 @@ def for_turn(text: str, previous: str | None) -> str:
     """Only the new message can name a helper. An earlier plain request may supply its task."""
     text = text.strip()
     if not text or len(text) > 8000 or _CONDITIONAL.search(text) or "\n" in text:
+        return text
+    if _PARTNER.fullmatch(text):
         return text
     if match := _WITH_HELP.fullmatch(text):
         name = match["name"].rstrip(".")
@@ -164,7 +179,11 @@ def unparsed_swarm(text: str) -> bool:
 
 
 def interested(text: str) -> bool:
-    return bool(_CONTEXT.search(text) or (is_collaboration(text) and request(text)))
+    # A named partner without a task should get the roster and a clarification,
+    # never an unsolicited handoff or a search for account credentials.
+    return bool(_CONTEXT.search(text) or (
+        is_collaboration(text) and (request(text) or (not declined(text) and _ASSIST.fullmatch(text.strip())))
+    ))
 
 
 def declined(text: str) -> bool:

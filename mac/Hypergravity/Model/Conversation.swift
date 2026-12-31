@@ -173,6 +173,17 @@ final class Conversation: Identifiable {
         if socket.connectionState.isConnected { Task { await loadChanges() } }
     }
 
+    /// Do not read, clear or send anything staged in the session's composer.
+    func sendFromSlingshot(_ text: String) async -> Bool {
+        guard !sendingDraft, !voice.isBusy, pendingComments.isEmpty, socket.connectionState.isConnected,
+              socket.pendingApprovals.isEmpty, socket.pendingQuestions.isEmpty,
+              !socket.isSettling, socket.turnWorker == nil, socket.waiting.isEmpty else { return false }
+        if socket.agentState.canSteer {
+            return await socket.sendSteer(content: text, mode: .queue)
+        }
+        return await socket.sendMessage(content: text, images: [])
+    }
+
     /// Notes when tools begin and end. Only the last messages can still change.
     func watchSteps(now: Date = Date()) {
         for message in socket.messages.suffix(3) {

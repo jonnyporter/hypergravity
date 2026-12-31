@@ -305,3 +305,35 @@ final class RealHelperTests: XCTestCase {
         await app.stop()
     }
 }
+
+extension RealHelperTests {
+    func testSlingshotSendsOnlySpokenWords() async throws {
+        let supervisor = make()
+        supervisor.start(newPort: port)
+        try await wait(for: "running") { supervisor.running != nil }
+        let settings = try XCTUnwrap(supervisor.readSettings())
+        let client = APIClient(config: settings.connection(port: port))
+        let id = try await client.createSession(CreateSessionRequest(
+            title: "Review", workspacePath: folder.path, modelID: "coder", reasoningEffort: .medium,
+            agentMode: .ask, sandboxPolicy: .workspace, contextLength: 32768, autoApprove: false
+        )).id
+        let conversation = Conversation(id: id, client: client, startedAt: nil)
+        let words = "Check the mobile layout."
+        let draft = "Unsent notes for later."
+        conversation.draft = draft
+        defer {
+            conversation.draft = ""
+            conversation.socket.disconnect()
+        }
+        let offline = await conversation.sendFromSlingshot(words)
+        XCTAssertFalse(offline)
+        conversation.socket.start()
+        try await wait(for: "socket connected") { conversation.socket.connectionState.isConnected }
+        let sent = await conversation.sendFromSlingshot(words)
+        XCTAssertTrue(sent)
+        try await wait(for: "spoken words") { conversation.socket.messages.contains { $0.content == words } }
+        let detail = try await client.fetchSessionDetail(id: id)
+        XCTAssertEqual(detail.messages.filter { $0.role == .user }.map(\.content), [words])
+        XCTAssertEqual(conversation.draft, draft)
+    }
+}

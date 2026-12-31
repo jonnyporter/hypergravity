@@ -53,6 +53,20 @@ final class Desk: NSObject {
 
     // MARK: - Opening
 
+    /// Slingshot cannot use the screen-control tools on its own host. Address
+    /// the visible session directly, never a background window or another app.
+    func slingshotTarget() -> Slingshot.ChatTarget? {
+        guard let shown = lastFocused, shown.window.isVisible, !shown.window.isMiniaturized,
+              shown.window.attachedSheet == nil, let model = shown.model, model === current,
+              let id = model.sessionID, let session = app.session(id), session.archivedAt == nil,
+              session.helperOf == nil, let conversation = app.conversation(id) else { return nil }
+        return Slingshot.ChatTarget(id: id, title: session.title) { [weak self, weak conversation] text in
+            guard let self, let conversation, self.slingshotTarget()?.id == id,
+                  self.app.conversation(id) === conversation else { return false }
+            return await conversation.sendFromSlingshot(text)
+        }
+    }
+
     /// A return from another app should restore the same session, file or settings window.
     func returnToApp() {
         guard let lastFocused, windows.contains(where: { $0 === lastFocused }) else {

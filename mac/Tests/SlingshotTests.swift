@@ -266,6 +266,106 @@ final class SlingshotTests: XCTestCase {
         sling.stop()
     }
 
+    func testSteerTheChatNeverAsksTheDesktopAgentToFindAChat() async throws {
+        let helper = Helper(), mic = TestMicrophone()
+        var opened = 0
+        let sling = try make(mic, helper) { opened += 1 }
+        sling.chatTarget = { nil }
+        await mic.ready(sling.ear)
+        mic.onSegment?("Steer the chat", true)
+        mic.pause(0.9)
+        await sling.session.settled()
+        XCTAssertTrue(helper.operations.isEmpty)
+        XCTAssertEqual(opened, 1)
+        XCTAssertEqual(sling.notice, Copy.Slingshot.selectSession)
+        sling.stop()
+    }
+
+    func testVoiceSteeringStaysInTheSelectedSession() async throws {
+        let helper = Helper(), mic = TestMicrophone()
+        var opened = 0
+        let sling = try make(mic, helper) { opened += 1 }
+        var selected = "cat", sent: [String] = []
+        sling.chatTarget = {
+            .init(id: selected, title: "Cat page") { text in sent.append(text); return true }
+        }
+        await mic.ready(sling.ear)
+        mic.onSegment?("Steer the chat", true)
+        mic.pause(0.9)
+        XCTAssertEqual(sling.waitingForChat, "cat")
+        XCTAssertTrue(sent.isEmpty)
+        XCTAssertEqual(sling.notice, Copy.Slingshot.askSession("Cat page"))
+        mic.onSegment?("Work with Gemini Helium and fix the CSS.", true)
+        mic.pause(0.9)
+        await sling.sendingToChat?.value
+        XCTAssertEqual(sent, ["Work with Gemini Helium and fix the CSS."])
+        XCTAssertNil(sling.waitingForChat)
+        XCTAssertEqual(sling.notice, Copy.Slingshot.sentSession("Cat page"))
+        sling.text = "Steer this session: Keep the README.md file."
+        sling.submit()
+        await sling.sendingToChat?.value
+        XCTAssertEqual(sent.last, "Keep the README.md file.")
+        sling.text = "steer the chat"
+        sling.submit()
+        selected = "other"
+        sling.text = "Don't send this"
+        sling.submit()
+        await sling.sendingToChat?.value
+        XCTAssertEqual(sent.count, 2)
+        XCTAssertEqual(sling.drafts, ["Don't send this"])
+        XCTAssertTrue(helper.operations.isEmpty)
+        XCTAssertGreaterThan(opened, 0)
+        sling.stop()
+    }
+
+    func testSteeringReplyExpiresAndPreservesLiteralText() async throws {
+        let helper = Helper(), mic = TestMicrophone()
+        let sling = try make(mic, helper) {}
+        var sent: [String] = []
+        sling.chatTarget = { .init(id: "a", title: "A") { sent.append($0); return true } }
+        func submit(_ words: String) {
+            sling.text = words
+            sling.submit()
+        }
+        submit("Steer the chat")
+        submit("Ask the agent to explain the result.")
+        await sling.sendingToChat?.value
+        submit("Steer the chat")
+        mic.time += 60
+        submit("Late reply")
+        submit("Steer the chat")
+        sling.focused(9001)
+        submit("Other app")
+        submit("Steer the chat")
+        submit("Never mind")
+        XCTAssertNil(sling.waitingForChat)
+        XCTAssertEqual(sent, ["Ask the agent to explain the result."])
+        XCTAssertEqual(sling.drafts, ["Late reply", "Other app"])
+        XCTAssertTrue(helper.operations.isEmpty)
+        sling.stop()
+    }
+
+    func testSessionSteeringDeclinesUnrelatedCommandsAndKeepsFailures() async throws {
+        for text in ["Open Chrome", "Search for steer the chat", "Tell the chat in Slack to check", "Don't steer the chat"] {
+            XCTAssertNil(Slingshot.chatCommand(text))
+        }
+        XCTAssertEqual(Slingshot.chatCommand("Please steer the Hypergravity chat, say Fix it."), "Fix it.")
+        let helper = Helper(), mic = TestMicrophone()
+        let sling = try make(mic, helper) {}
+        sling.chatTarget = { .init(id: "cat", title: "Cat") { _ in false } }
+        sling.text = "Steer the chat: Fix the slider."
+        sling.submit()
+        await sling.sendingToChat?.value
+        XCTAssertEqual(sling.drafts, ["Fix the slider."])
+        sling.text = "Steer the chat"
+        sling.submit()
+        sling.text = "Never mind"
+        sling.submit()
+        XCTAssertNil(sling.waitingForChat)
+        XCTAssertTrue(helper.operations.isEmpty)
+        sling.stop()
+    }
+
     func testSpokenReturnAfterOpeningChromeUsesOurWindowAndProtectsTheNextClose() async throws {
         let helper = Helper()
         let mic = TestMicrophone()

@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 
 @MainActor
@@ -122,5 +123,77 @@ final class AgentBoardTests: XCTestCase {
         let item = try XCTUnwrap(team.first?.team)
         XCTAssertEqual(item.result, report)
         XCTAssertEqual(item.summary, "Added a check for negative trips.")
+    }
+}
+
+extension AgentBoardTests {
+    func testLongReplyInSidebarRemainsReachable() async throws {
+        _ = NSApplication.shared
+        let client = APIClient(config: .init(macName: "Test", lanURL: "http://127.0.0.1:9", token: "test"))
+        let socket = SessionSocket(sessionID: "test", apiClient: client)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 438, height: 600),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = NSHostingView(rootView: VStack(spacing: 0) {
+            ChildAgentTranscript(socket: socket)
+            Rule()
+            Text(Copy.Helpers.chat).frame(height: 44)
+        }.background(Color.black).environment(\.colorScheme, .dark))
+        window.contentView = host
+        func settle() async throws {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(180))
+            host.layoutSubtreeIfNeeded()
+        }
+        func findScroll(_ view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView { return scroll }
+            for subview in view.subviews {
+                if let scroll = findScroll(subview) { return scroll }
+            }
+            return nil
+        }
+        socket.messages = (0..<8).map {
+            ChatMessage(id: String($0), sessionID: "test", role: .assistant, content: "Reviewing section \($0)")
+        }
+        try await settle()
+        let scroll = try XCTUnwrap(findScroll(host))
+        let document = try XCTUnwrap(scroll.documentView)
+        func gap() -> CGFloat { document.frame.height - scroll.contentView.bounds.maxY }
+        let review = (1...24).map {
+            "### Section \($0)\n\n* **Layout.** Check the mobile stage at narrower widths and make sure every label fits.\n\n"
+        }.joined()
+        socket.messages[7].content = review + "Final line of the review."
+        try await settle()
+        XCTAssertGreaterThan(document.frame.height, 2400)
+        XCTAssertEqual(gap(), 0, accuracy: 2, "A growing last message should follow the bottom.")
+        window.setContentSize(NSSize(width: 325, height: 410))
+        try await settle()
+        XCTAssertEqual(gap(), 0, accuracy: 2, "The final line should stay above the composer after reflow.")
+        if let output = ProcessInfo.processInfo.environment["HG_BOARD_PROOF"],
+           let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: output))
+        }
+        func scrollByHand(to position: CGFloat) {
+            NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+            let clip = scroll.contentView
+            let start = clip.bounds.minY
+            for step in 1...5 {
+                clip.scroll(to: NSPoint(x: 0, y: start + (position - start) * CGFloat(step) / 5))
+                scroll.reflectScrolledClipView(clip)
+            }
+            NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
+        }
+        scrollByHand(to: 120)
+        try await settle()
+        let offset = scroll.contentView.bounds.minY
+        XCTAssertGreaterThan(gap(), 400)
+        socket.messages[7].content += "\n\nOne more finding."
+        try await settle()
+        XCTAssertEqual(scroll.contentView.bounds.minY, offset, accuracy: 2, "Keep the reader’s place.")
+        scrollByHand(to: document.frame.height - scroll.contentView.bounds.height)
+        try await settle()
+        XCTAssertEqual(gap(), 0, accuracy: 2)
     }
 }

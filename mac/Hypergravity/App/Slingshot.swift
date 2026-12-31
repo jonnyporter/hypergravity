@@ -43,6 +43,11 @@ final class Slingshot {
     @ObservationIgnored private let readyClient: (any ReadyClient)?
     @ObservationIgnored private let openPermission: @MainActor (String) -> Void
     @ObservationIgnored private let openMain: @MainActor () -> Void
+    @ObservationIgnored var chatTarget: @MainActor () -> ChatTarget? = { Desk.shared.slingshotTarget() }
+    @ObservationIgnored private let now: () -> TimeInterval
+    @ObservationIgnored private var replyDeadline: TimeInterval = 0
+    private(set) var waitingForChat: String?
+    private(set) var sendingToChat: Task<Void, Never>?
     @ObservationIgnored private var needsNamedClose = false
     @ObservationIgnored private var looking: Task<Void, Never>?
     @ObservationIgnored private var observing: AnyCancellable?
@@ -69,6 +74,7 @@ final class Slingshot {
         now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.app = app
+        self.now = now
         self.readyClient = readyClient
         self.openPermission = openPermission ?? { Outside.openComputerPermission($0) }
         self.openMain = openMain ?? { Desk.shared.returnToApp() }
@@ -199,7 +205,10 @@ final class Slingshot {
     /// Only the immediately preceding app counts. Opening a tab does not change apps.
     func focused(_ pid: pid_t) {
         guard active, pid != foreground else { return }
-        if pid != ProcessInfo.processInfo.processIdentifier { needsNamedClose = false }
+        if pid != ProcessInfo.processInfo.processIdentifier {
+            needsNamedClose = false
+            if waitingForChat != nil { replyDeadline = 0 }
+        }
         previous = foreground
         foreground = pid
     }
@@ -253,6 +262,7 @@ final class Slingshot {
     }
 
     private func suspend() {
+        clearSteering()
         looking?.cancel()
         activeObserver = nil
         forgetFocus()
@@ -447,7 +457,7 @@ final class Slingshot {
     }
 
     func prepare(speaking: Bool = false) {
-        guard ready, session.id == nil, !session.sending else { return }
+        guard ready, waitingForChat == nil, sendingToChat == nil, session.id == nil, !session.sending else { return }
         preparation.tell(coming, text: text, speaking: speaking, client: readyClient ?? app.client)
     }
 
@@ -578,6 +588,86 @@ final class Slingshot {
         return SlingshotPause.words(text).range(of: command, options: .regularExpression) != nil
     }
 
+    struct ChatTarget {
+        let id: String
+        let title: String
+        let deliver: @MainActor (String) async -> Bool
+    }
+
+    /// Match a command prefix only. Preserve the original spelling and punctuation of the payload.
+    nonisolated static func chatCommand(_ text: String) -> String? {
+        let prefix = #"(?i)^(?:(?:hey[, ]+)?sling ?shot[, ]+)?(?:(?:can|could|would|will) you |please )?(?:steer|message|tell|ask|send (?:a message |this )?to) (?:the |this |my |current |the current |the open )?(?:hyper[ -]?gravity )?(?:chat|session|conversation|agent)\b"#
+        let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let match = input.range(of: prefix, options: .regularExpression) else { return nil }
+        let tail = String(input[match.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if tail.isEmpty || [".", "?", "!"].contains(tail) { return "" }
+        // Leave explicit references to another application's chat with that application.
+        if tail.range(of: #"(?i)^(?:in|on|inside|from) (?!hyper[ -]?gravity\b)"#, options: .regularExpression) != nil { return nil }
+        let stripped = tail.replacingOccurrences(
+            of: #"(?i)^(?:(?:in|on|inside|from) hyper[ -]?gravity\b\s*)?(?:[:,.!\-]\s*)?(?:(?:and )?(?:say|tell (?:it|them)|to|saying|with)[: ,]+)?"#,
+            with: "", options: .regularExpression)
+        return stripped.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func clearSteering() {
+        waitingForChat = nil
+        sendingToChat?.cancel()
+        sendingToChat = nil
+    }
+
+    private func steerChat(_ words: String) -> Bool {
+        let command = Self.chatCommand(words)
+        guard command != nil || waitingForChat != nil else { return false }
+        preparation.close()
+        pointedAt = ""
+        confirmed = false
+        if session.live || session.sending { session.halt(release: true) }
+        working = false
+        action = ""
+        thinking = ""
+        let expected = waitingForChat
+        waitingForChat = nil
+        if expected != nil && ["cancel", "never mind", "nevermind"].contains(SlingshotPause.words(words)) {
+            return true
+        }
+        let payload = expected == nil ? (command ?? words) : words
+        guard let target = chatTarget(), target.id != session.id,
+              expected == nil || (expected == target.id && now() < replyDeadline) else {
+            if expected == nil { openMain() }
+            if !payload.isEmpty { keepDraft(payload) }
+            notice = Copy.Slingshot.selectSession
+            return true
+        }
+        guard sendingToChat == nil else {
+            keepDraft(payload)
+            notice = Copy.Slingshot.checkSession
+            return true
+        }
+        openMain()
+        if payload.isEmpty || command == "" {
+            replyDeadline = now() + 45
+            waitingForChat = target.id
+            notice = Copy.Slingshot.askSession(target.title)
+            return true
+        }
+        notice = Copy.Slingshot.sendingSession(target.title)
+        sendingToChat = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            let canSend = ready && chatTarget()?.id == target.id
+            var delivered = false
+            if canSend { delivered = await target.deliver(payload) }
+            guard !Task.isCancelled else { return }
+            sendingToChat = nil
+            if delivered {
+                notice = Copy.Slingshot.sentSession(target.title)
+            } else {
+                keepDraft(payload)
+                notice = Copy.Slingshot.checkSession
+            }
+        }
+        return true
+    }
+
     private func send(_ words: String, speech: TimeInterval? = nil) {
         guard ready else { return }
         reader.cancel()
@@ -586,6 +676,7 @@ final class Slingshot {
         if Self.opensMainWindow(words) || (speech != nil && spokenReturn(words)) {
             preparation.close()
             pointedAt = ""
+            clearSteering()
             // Revoke the old target even if Chrome's first turn is still starting.
             // Keep this conversation available for the next explicit request.
             confirmed = false
@@ -597,6 +688,7 @@ final class Slingshot {
             openMain()
             return
         }
+        if steerChat(words) { return }
         if needsNamedClose && Self.unnamedClose(words) {
             preparation.close()
             notice = Copy.Slingshot.nameAppToClose
@@ -700,11 +792,13 @@ final class Slingshot {
         preparation.close()
         reader.cancel()
         session.halt(release: false)
+        clearSteering()
         notice = nil
     }
 
     func stop() {
         guard active else { return }
+        clearSteering()
         active = false
         app.slingshotIsOn = false
         looking?.cancel()

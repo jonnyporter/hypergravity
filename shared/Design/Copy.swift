@@ -5599,6 +5599,11 @@ enum Copy {
     // MARK: - Work in other apps
 
     enum Slingshot {
+        static var selectSession: String { tr("Slingshot.selectSession", "Open the session in Hypergravity, then say “Steer the chat” again.") }
+        static var checkSession: String { tr("Slingshot.checkSession", "Couldn’t send. Check the session in Hypergravity.") }
+        static func askSession(_ title: String) -> String { tr("Slingshot.askSession", "What should I send to “{1}”?", title) }
+        static func sendingSession(_ title: String) -> String { tr("Slingshot.sendingSession", "Sending to “{1}”…", title) }
+        static func sentSession(_ title: String) -> String { tr("Slingshot.sentSession", "Sent to “{1}”.", title) }
         static var nameAppToClose: String { tr("Slingshot.nameAppToClose", "Which app do you want to close?") }
         // words: draft
         static var scroll: String { tr("Slingshot.scroll", "Scroll to review details") }

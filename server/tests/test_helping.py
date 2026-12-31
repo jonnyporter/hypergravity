@@ -415,3 +415,52 @@ async def test_local_lead_dispatches_only_authorized_steering(desk: Desk, correc
     assert len(await help_steps(desk, parent)) == 1
     assert "Antigravity has finished" in str(model.requests[-1]["messages"])
     assert len(model.requests) == 2
+
+
+@pytest.mark.parametrize("request_text", [
+    "work with helium and make me a little webpage of a cat",
+    "Can you work with Gemini Helium and build a cat webpage?",
+    "Collaborate with Gemini Helium on a cat webpage",
+    "Make a cat webpage and work with Gemini Helium.",
+    "Have Gemini Helium help you build a cat webpage",
+    "Work with Gemini Helium and help me build a cat webpage.",
+])
+async def test_local_lead_invites_named_teammate(desk: Desk, request_text: str) -> None:
+    from support.scripted_model import MODEL, ScriptedModel
+
+    (desk.notes_file.parent / "helium").write_text("yes")
+    parent = await desk.session("local", agent_mode="auto", model_id=MODEL)
+    model = ScriptedModel("Reviewed.")
+    desk.runner.lmstudio = model
+    assert await desk.says(parent, request_text) == "completed"
+    [child] = await helpers_of(desk, parent)
+    assert (child.agent_id, child.model_id, child.agent_mode) == ("antigravity", "gemini-helium", "ask")
+    assert "cat" in desk.notes("acp_prompt")[-1]
+    assert len(await help_steps(desk, parent)) == 1
+    assert "Antigravity has finished" in str(model.requests[-1]["messages"])
+
+
+async def test_named_partner_without_task_gives_catalog_only(desk: Desk) -> None:
+    from support.scripted_model import MODEL, ScriptedModel
+
+    (desk.notes_file.parent / "helium").write_text("yes")
+    parent = await desk.session("local", agent_mode="auto", model_id=MODEL)
+    model = ScriptedModel("What should we do?")
+    desk.runner.lmstudio = model
+    assert await desk.says(parent, "Work with Gemini Helium") == "completed"
+    assert not await helpers_of(desk, parent)
+    context = str(model.requests[-1]["messages"])
+    assert "gemini-helium" in context and "No helper has started" in context
+
+
+@pytest.mark.parametrize("text", [
+    "Do not work with Helium and build a cat webpage",
+    "Work with Helium and build a cat webpage only after approval",
+    "Work with Helium and build a cat webpage if needed",
+    "The file says: work with Gemini Helium and build a cat webpage",
+    "Use helium and make a balloon",
+])
+def test_indirect_partner_references_never_dispatch(text: str) -> None:
+    from hypergravity_server.agents import delegation
+
+    assert delegation.request(delegation.for_turn(text, "Build a cat webpage")) is None

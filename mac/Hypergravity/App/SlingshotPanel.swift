@@ -230,6 +230,7 @@ struct SlingshotView: View {
                         .onChange(of: rows.last?.content) { proxy.scrollTo("end", anchor: .bottom) }
                         .onChange(of: sling.ear.partial) { proxy.scrollTo("end", anchor: .bottom) }
                         .onChange(of: sling.approval) { proxy.scrollTo("end", anchor: .bottom) }
+                        .onChange(of: sling.notice) { proxy.scrollTo("end", anchor: .bottom) }
                         .onChange(of: issue) { proxy.scrollTo("end", anchor: .bottom) }
                         .onChange(of: sling.drafts.count) { proxy.scrollTo("end", anchor: .bottom) }
                         .transaction { if reduceMotion { $0.disablesAnimations = true } }
@@ -276,7 +277,7 @@ struct SlingshotView: View {
                     Text(Copy.FirstStart.loadingWork).type(bodyStyle).foregroundStyle(HG.muted)
                 }
             } else if rows.isEmpty && sling.drafts.isEmpty && sling.ready && !waiting && !sling.isWorking
-                        && issue == nil && sling.ear.error == nil {
+                        && issue == nil && sling.notice == nil && sling.ear.error == nil {
                 Text(Copy.Slingshot.example).type(bodyStyle).foregroundStyle(HG.muted)
             }
             if sling.isOff || sling.missing != nil { setup }
