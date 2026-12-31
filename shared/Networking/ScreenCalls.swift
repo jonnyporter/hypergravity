@@ -116,6 +116,28 @@ extension APIClient {
         try await send(method: "PATCH", path: "/api/screen/\(phoneID)", body: ["mode": mode])
     }
 
+    #if os(macOS)
+    func prepareScreenAccess(device: String, mode: String) async throws -> Sure.Decision {
+        guard mode == "see" || mode == "control",
+              let review = try await prepare(method: "PATCH", path: "/api/screen/\(device)", body: ["mode": mode]),
+              review.facts.code?.isEmpty == false else { throw APIError.notConfigured }
+        return review
+    }
+
+    func applyScreenAccess(_ review: Sure.Decision, device: String, mode: String) async throws -> ScreenAccess {
+        guard mode == "see" || mode == "control", review.facts.code?.isEmpty == false else {
+            throw APIError.notConfigured
+        }
+        // The transport checks the client, connection epoch, method, path and payload.
+        let result = try await Sure.$approval.withValue(review) {
+            try await setScreenAccess(device: device, mode: mode)
+        }
+        guard result.prepared == true, result.mode == mode, result.decision?.device == device,
+              result.decision?.mode == mode else { throw APIError.notConfigured }
+        return result
+    }
+    #endif
+
     func restoreScreen(_ decision: ScreenDecision) async throws -> Bool {
         struct Reply: Decodable { let kept: Bool }
         let reply: Reply = try await send(method: "POST", path: "/api/screen/restore", body: decision)

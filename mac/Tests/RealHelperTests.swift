@@ -1,3 +1,5 @@
+import SwiftUI
+import CryptoKit
 import XCTest
 
 /// The supervisor with the real helper from server/, on a port, settings and database of its
@@ -335,5 +337,92 @@ extension RealHelperTests {
         let detail = try await client.fetchSessionDetail(id: id)
         XCTAssertEqual(detail.messages.filter { $0.role == .user }.map(\.content), [words])
         XCTAssertEqual(conversation.draft, draft)
+    }
+}
+
+extension RealHelperTests {
+    func testPhoneScreenReview() async throws {
+        host = "0:0:0:0:0:0:0:1"
+        let supervisor = make()
+        supervisor.start(newPort: port)
+        try await wait(for: "running") { supervisor.running != nil }
+        let settings = try XCTUnwrap(supervisor.readSettings())
+        let mac = APIClient(config: settings.connection(port: port))
+        let link = try await mac.makePairingCode().link
+        let phone = try await comeIn(link, at: "http://[::1]:\(port)")
+        let devices = try await mac.fetchPhones()
+        let id = try XCTUnwrap(devices.phones.first?.id)
+        let registered = try await phone.offerScreenKey(P256.Signing.PrivateKey().publicKey.x963Representation)
+        XCTAssertEqual(registered.prepared, true)
+        // No global key-window presenter is available during a Touch ID transition.
+        let before = SurePrompt.presenter
+        SurePrompt.presenter = { _ in XCTFail("Unexpected second review"); throw CancellationError() }
+        defer { SurePrompt.presenter = before }
+        for mode in ["see", "control"] {
+            let review = try await mac.prepareScreenAccess(device: id, mode: mode)
+            let prior = try await mac.screenAccess(device: id)
+            XCTAssertEqual(prior.mode, mode == "see" ? "off" : "see")
+            do {
+                _ = try await mac.applyScreenAccess(review, device: id, mode: mode == "see" ? "control" : "see")
+                XCTFail("A decision must never change scope")
+            } catch is CancellationError {}
+            let changed = try await mac.applyScreenAccess(review, device: id, mode: mode)
+            XCTAssertEqual(changed.mode, mode)
+            let saved = try await mac.screenAccess(device: id)
+            XCTAssertEqual(saved.mode, mode)
+        }
+        let revoked = try await mac.setScreenAccess(device: id, mode: "off")
+        XCTAssertEqual(revoked.mode, "off")
+    }
+}
+
+extension RealHelperTests {
+    func testScreenReviewStaysWithItsWindow() async throws {
+        host = "0:0:0:0:0:0:0:1"
+        let supervisor = make()
+        supervisor.start(newPort: port)
+        try await wait(for: "running") { supervisor.running != nil }
+        let keeper = LoginItem.Keeper(read: { .off }, add: {}, remove: {}, openSettings: {})
+        let defaults = try TestDefaults.make(in: self)
+        let app = AppModel(supervisor: supervisor, preferences: Preferences(defaults: defaults), login: LoginItem(keeper: keeper))
+        app.start()
+        try await wait(for: "connected") { app.isConnected }
+        let client = try XCTUnwrap(app.client)
+        let link = try await client.makePairingCode().link
+        let phone = try await comeIn(link, at: "http://[::1]:\(port)")
+        _ = try await phone.offerScreenKey(P256.Signing.PrivateKey().publicKey.x963Representation)
+        await app.lookForPhones()
+        let id = try XCTUnwrap(app.phones.first?.id)
+        let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 512, height: 170),
+                             styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let hostView = NSHostingView(rootView: ScreenSetting(device: id).environment(app)
+            .frame(width: 512, height: 170, alignment: .bottom))
+        window.contentView = hostView
+        window.alphaValue = 0.01
+        window.orderFront(nil)
+        defer { window.close() }
+        try await Task.sleep(for: .milliseconds(550))
+        hostView.layoutSubtreeIfNeeded()
+        for kind in [NSEvent.EventType.leftMouseUp, .leftMouseDown] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: kind, location: NSPoint(x: 420, y: 19), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            NSApp.postEvent(event, atStart: true)
+        }
+        while let event = NSApp.nextEvent(matching: [.leftMouseDown, .leftMouseUp], until: .distantPast,
+                                          inMode: .default, dequeue: true) {
+            NSApp.sendEvent(event)
+        }
+        for _ in 0..<30 where window.attachedSheet == nil {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let sheet = try XCTUnwrap(window.attachedSheet)
+        XCTAssertGreaterThan(sheet.frame.width, 400)
+        window.endSheet(sheet, returnCode: .cancel)
+        try await Task.sleep(for: .milliseconds(300))
+        let saved = try await client.screenAccess(device: id)
+        XCTAssertEqual(saved.mode, "off")
+        await app.stop()
     }
 }

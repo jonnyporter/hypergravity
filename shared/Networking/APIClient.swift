@@ -837,9 +837,10 @@ actor APIClient {
         return try Sure.decode(data)
     }
 
-    func prepare<Body: Encodable & Sendable>(path: String, body proposed: Body) async throws -> Sure.Decision? {
+    func prepare<Body: Encodable & Sendable>(
+        method: String = "POST", path: String, body proposed: Body
+    ) async throws -> Sure.Decision? {
         let body = try encoder.encode(proposed)
-        let method = "POST"
         guard let draft = Sure.draft(method: method, path: path, body: body) else { return nil }
         var route = config.activeRoute
         if !(await isVerified(route)) { (route, _) = try await probeFastestRoute(timeout: 3.5) }

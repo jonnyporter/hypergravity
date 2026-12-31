@@ -59,31 +59,6 @@ import XCTest
             }
             try render("detail-\(Int(width))", detail.frame(width: width, height: 680))
         }
-        func click<V: View>(_ content: V, _ x: CGFloat, _ y: CGFloat) throws {
-            let host = NSHostingView(rootView: content.frame(width: 580).fixedSize())
-            let window = NSPanel(contentRect: NSRect(origin: .zero, size: host.fittingSize),
-                                 styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            defer { window.close() }
-            window.contentView = host
-            window.alphaValue = 0.01
-            window.makeKeyAndOrderFront(nil)
-            window.layoutIfNeeded()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
-            host.layoutSubtreeIfNeeded()
-            let point = NSPoint(x: host.bounds.width * x, y: host.bounds.height * y)
-            for kind in [NSEvent.EventType.leftMouseUp, .leftMouseDown] {
-                let event = try XCTUnwrap(NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
-                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
-                NSApp.postEvent(event, atStart: true)
-            }
-            while let event = NSApp.nextEvent(matching: [.leftMouseDown, .leftMouseUp], until: .distantPast,
-                                               inMode: .default, dequeue: true) {
-                NSApp.sendEvent(event)
-            }
-            RunLoop.main.run(until: Date().addingTimeInterval(0.06))
-        }
         try click(Button("Reference") { actions.append("reference") }.frame(width: 250, height: 60), 0.5, 0.5)
         XCTAssertEqual(actions, ["reference"])
         for x: CGFloat in [0.05, 0.5, 0.85, 0.97] {
@@ -232,5 +207,46 @@ import XCTest
                             facts: ["My iPhone", "Studio", result], undo: "Turn access off here at any time.",
                             reversible: false, destructive: false)
         return AnyView(SureSheet(prompt: SurePrompt(question)).padding(24).frame(width: 440).background(HG.background))
+    }
+}
+
+extension ScreenPictureTests {
+    private func click<V: View>(_ content: V, _ x: CGFloat, _ y: CGFloat, width: CGFloat = 580) throws {
+        let host = NSHostingView(rootView: content.frame(width: width).fixedSize())
+        let window = NSPanel(contentRect: NSRect(origin: .zero, size: host.fittingSize),
+                             styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = host
+        window.alphaValue = 0.01
+        window.makeKeyAndOrderFront(nil)
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        host.layoutSubtreeIfNeeded()
+        let point = NSPoint(x: host.bounds.width * x, y: host.bounds.height * y)
+        for kind in [NSEvent.EventType.leftMouseUp, .leftMouseDown] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            NSApp.postEvent(event, atStart: true)
+        }
+        while let event = NSApp.nextEvent(matching: [.leftMouseDown, .leftMouseUp], until: .distantPast,
+                                           inMode: .default, dequeue: true) {
+            NSApp.sendEvent(event)
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.06))
+    }
+
+    func testPreparedPhoneCanChooseEitherAccessLevel() throws {
+        _ = NSApplication.shared
+        var choices: [String] = []
+        let screen = ScreenOptions(access: ScreenAccess(decision: nil, prepared: true, mode: "off"),
+                                   granted: nil, persistent: true, busy: false, failed: false, unavailable: false,
+                                   change: { choices.append($0) }, ask: { _ in XCTFail("Unexpected permission request") })
+        for width in [340.0, 512.0] {
+            try click(screen, 0.50, 0.16, width: width)
+            try click(screen, 0.83, 0.16, width: width)
+        }
+        XCTAssertEqual(choices, ["see", "control", "see", "control"])
     }
 }
