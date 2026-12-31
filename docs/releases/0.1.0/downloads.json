@@ -8,8 +8,8 @@
       "architecture": "x86_64",
       "format": "setup",
       "name": "Hypergravity-0.1.0-windows-x86_64-setup.exe",
-      "size_bytes": 41660395,
-      "sha256": "96cf22697c3061ec1ce1eaf2ec1cd6740f14cec9c17379be9845f6ed13ea94d0",
+      "size_bytes": 42130705,
+      "sha256": "c2b36208653c2164810e6b0001d26ed48f685d53a9e2c34c82f72ff8e505251e",
       "github_path": "releases/download/0.1.0/Hypergravity-0.1.0-windows-x86_64-setup.exe"
     },
     {
@@ -17,8 +17,8 @@
       "architecture": "x86_64",
       "format": "msi",
       "name": "Hypergravity-0.1.0-windows-x86_64.msi",
-      "size_bytes": 58590839,
-      "sha256": "b54a46e303f96ebfbce88536c743e2b5d82b77db10631203bf0b90ec4d5b6bab",
+      "size_bytes": 59218216,
+      "sha256": "7ad81797481840f93b895c77c1ac94878149e89752f8833a64f3ea2ac7baeacb",
       "github_path": "releases/download/0.1.0/Hypergravity-0.1.0-windows-x86_64.msi"
     },
     {
@@ -26,8 +26,8 @@
       "architecture": "x86_64",
       "format": "portable",
       "name": "Hypergravity-0.1.0-windows-x86_64-portable.zip",
-      "size_bytes": 58669282,
-      "sha256": "c96e51cc0722cd80497aba6a9f176374345e4ea5613eb008bfb9cc97cd775f7f",
+      "size_bytes": 59285239,
+      "sha256": "6f0813db44adc9fa0e18e3a58913d71cd5c176faf3568d5af1f228ea1dd07884",
       "github_path": "releases/download/0.1.0/Hypergravity-0.1.0-windows-x86_64-portable.zip"
     },
     {
@@ -35,8 +35,8 @@
       "architecture": "x86_64",
       "format": "appimage",
       "name": "Hypergravity-0.1.0-linux-x86_64.AppImage",
-      "size_bytes": 148625912,
-      "sha256": "49413509307c1757315b6c22226dc9ec7a685726248f36b7008a87f70255129a",
+      "size_bytes": 145025528,
+      "sha256": "63fc17e55b43075c2dd77abec450b163e204b94845ab0e4db22c7ca63223b138",
       "github_path": "releases/download/0.1.0/Hypergravity-0.1.0-linux-x86_64.AppImage"
     },
     {
@@ -44,8 +44,8 @@
       "architecture": "x86_64",
       "format": "deb",
       "name": "Hypergravity-0.1.0-linux-x86_64.deb",
-      "size_bytes": 87097722,
-      "sha256": "3466e74ca4465f57ec9bf5f51d8332f74fe600093c18a8bb071c1b866b19bbed",
+      "size_bytes": 79102432,
+      "sha256": "f0ed175f902f2512361dfab1619fa717356158e64373fc52ae13ae5ab5d9a8f4",
       "github_path": "releases/download/0.1.0/Hypergravity-0.1.0-linux-x86_64.deb"
     },
     {
@@ -53,8 +53,8 @@
       "architecture": "x86_64",
       "format": "rpm",
       "name": "Hypergravity-0.1.0-linux-x86_64.rpm",
-      "size_bytes": 87185647,
-      "sha256": "37b8e1a47cc94e556e24acc9941f494b6232bcdf9bf86ceaa75a424caafb9337",
+      "size_bytes": 79224245,
+      "sha256": "1b9dcf5a09258416fdb564409f97af4de0596c01607617e72fbbe651a32b176c",
       "github_path": "releases/download/0.1.0/Hypergravity-0.1.0-linux-x86_64.rpm"
     }
   ]

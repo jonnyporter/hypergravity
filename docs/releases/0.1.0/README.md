@@ -1,6 +1,6 @@
 # Hypergravity 0.1.0 for Windows and Linux
 
-These six unsigned files were built for testing. They are absent from the source release. The names and checksums below document the tests. For an installable local copy, [build the app](../../../windows/README.md#build-it).
+Choose the file for your computer from [GitHub Releases](https://github.com/jonnyporter/hypergravity/releases/tag/0.1.0). The packages are unsigned. You can also [build from source](../../../windows/README.md#build-it).
 
 | System | File | Use |
 |---|---|---|
@@ -23,13 +23,19 @@ See the [release notes](../0.1.0.md), [installation and build instructions](../.
 
 Use a trusted copy of the hashes. Checksums detect byte changes. These files carry no publisher signature. Signing or rebuilding changes their hashes. Recreate the manifests and recheck each file before replacing an asset.
 
-## What was checked
+## Desktop download checks
+
+The [Windows and Linux package job](https://github.com/jonnyporter/hypergravity/actions/runs/52883059384) built the 0.1.0 files on Windows and Ubuntu. The [launch checks](https://github.com/jonnyporter/hypergravity/actions/runs/52884247721) started the portable app and its helper on Windows, and checked 4,047 service and command files in each extracted installer against the portable copy. On Ubuntu 22.04 the DEB and RPM payloads and extracted AppImage opened windows and started their helpers under a virtual display. These checks do not cover interactive installation, removal, every distribution or GPU inference.
+
+## Earlier testing
+
+The following results describe the earlier test packages. The published desktop builds include a new update checker and have different checksums.
 
 The Windows EXE and MSI were extracted and matched against all 4,043 application files, including their format-specific desktop markers. The portable ZIP was checked file by file. In a fresh profile the portable service answered the desktop handshake, discovered the model and shut down cleanly. The [16 timed service requests](../../benchmarks/0.1.0/windows-0.1.0.csv) and their [repeat](../../benchmarks/0.1.0/windows-0.1.0-repeat.csv) used the same Perigee executable. All 32 answers passed. Clean Windows installation, upgrade and removal remain separate checks.
 
 Linux packages were built and tested on x86-64 Ubuntu 22.04 under WSL with a virtual display and software graphics. Each opened its own window and settings with a healthy local service. The terminal client reported 0.1.0. The DEB was installed and verified with dpkg. The RPM was installed and verified in a separate root with scripts and dependency resolution disabled. The AppImage ran in extract-and-run mode. The tests hid the installed DEB from both alternatives. Native Fedora dependency resolution, FUSE mounting and hardware graphics on a physical Linux desktop remain untested.
 
-The AppImage inventory lists [bundled libraries](appimage-libraries.csv) and [package versions and copyright files](appimage-notices.csv). The application includes its notices and licenses. Review redistribution requirements for the exact files being shipped.
+The earlier AppImage inventory lists [bundled libraries](appimage-libraries.csv) and [package versions and copyright files](appimage-notices.csv). The application includes its notices and licenses. Review redistribution requirements for the exact files being shipped.
 
 ## Recreate the file list
 
@@ -48,4 +54,4 @@ python tools/release/desktop.py manifest --out OUT
 python tools/release/desktop.py check --out OUT
 ```
 
-The Mac disk image, updater archive and signed update feed follow the Mac release process. They have a separate checksum list.
+The release includes SHA256SUMS-desktop.txt for the six files above and the Mac disk image. No signed update feed is published for these packages.

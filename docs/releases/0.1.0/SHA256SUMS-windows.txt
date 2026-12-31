@@ -1,3 +1,3 @@
-c96e51cc0722cd80497aba6a9f176374345e4ea5613eb008bfb9cc97cd775f7f  Hypergravity-0.1.0-windows-x86_64-portable.zip
-96cf22697c3061ec1ce1eaf2ec1cd6740f14cec9c17379be9845f6ed13ea94d0  Hypergravity-0.1.0-windows-x86_64-setup.exe
-b54a46e303f96ebfbce88536c743e2b5d82b77db10631203bf0b90ec4d5b6bab  Hypergravity-0.1.0-windows-x86_64.msi
+6f0813db44adc9fa0e18e3a58913d71cd5c176faf3568d5af1f228ea1dd07884  Hypergravity-0.1.0-windows-x86_64-portable.zip
+c2b36208653c2164810e6b0001d26ed48f685d53a9e2c34c82f72ff8e505251e  Hypergravity-0.1.0-windows-x86_64-setup.exe
+7ad81797481840f93b895c77c1ac94878149e89752f8833a64f3ea2ac7baeacb  Hypergravity-0.1.0-windows-x86_64.msi

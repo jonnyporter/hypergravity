@@ -14,14 +14,22 @@ Hypergravity runs coding agents on your computer and lets you direct the same wo
 
 ## Get Hypergravity 0.1.0
 
-Hypergravity 0.1.0 is available as [Apache 2.0](LICENSE) source code. Start with the build instructions for your computer. The source archive has no prebuilt installers. See [Hypergravity](https://hypergravity.oovra.net/) for the tour and benchmarks.
+[Download for your computer](https://hypergravity.oovra.net/) or [choose a file on GitHub](https://github.com/jonnyporter/hypergravity/releases/tag/0.1.0). Hypergravity is open source under the [Apache License 2.0](LICENSE).
 
-| Platform | Where to start |
+**These desktop downloads have no verified publisher signature.** The Mac app has an ad hoc signature and is not notarized. Windows and macOS may warn or prevent installation. Compare the file with [SHA256SUMS-desktop.txt](https://github.com/jonnyporter/hypergravity/releases/download/0.1.0/SHA256SUMS-desktop.txt). A checksum verifies file contents, not publisher identity.
+
+| Platform | Get started |
 | --- | --- |
-| Apple silicon Mac | [Build the Mac app](#build) with Xcode. A local build works without a paid Apple membership. |
-| Windows x64 | [Build the desktop app](windows/README.md#build-it) and optionally [add Radeon support](windows/README.md#run-muse-with-perigee-on-windows). |
-| Linux x86-64 | [Build the desktop app](windows/README.md#build-it) with WebKitGTK 4.1. |
-| iPhone or iPad | [Run the iOS project in Xcode](#build) with your signing team. |
+| Apple silicon · macOS 14+ | Open the DMG and drag Hypergravity to Applications, or [build with Xcode](#build). |
+| Windows x64 | Run Setup or [choose the portable ZIP or MSI](windows/README.md#install). WebView2 is required. |
+| Linux x86-64 | Choose a [DEB, RPM or AppImage](windows/README.md#linux). |
+| iPhone or iPad | [Build with your signing team in Xcode](#build). There is no public iOS installer. |
+
+### Updates
+
+The packaged desktop apps check the public GitHub release once a day. On Windows and Linux, the automatic check runs while the session sidebar is open. To turn this off or check immediately, open **Settings → General → Updates**. GitHub receives a request for public release metadata, without your sessions, project contents or account credentials. A newer stable release must have a matching desktop download. You can choose **Download update** or **Remind me later**. The app opens your browser and leaves installation to you. Use the release notes to choose a different format, such as a portable ZIP.
+
+The original 0.1.0 tag predates these checks. The [release notes](https://github.com/jonnyporter/hypergravity/releases/tag/0.1.0) identify the source commits for the desktop downloads. If you built the original tag, install a desktop package or rebuild from the updated code to get the checker.
 
 The desktop app includes the local service and the `hyg` terminal command. For project merges, install Git 2.38 or newer. Install any external agents you want to use. Model weights and GPU drivers are separate.
 
