@@ -27,10 +27,16 @@ jobs:
           uv python install 3.13
           uv sync --directory server --locked --managed-python --python 3.13
           ./vendor/get.sh
-      - name: Test update discovery and Mac integration
+      - name: Prime and verify the offline installer cache
         run: |
-          swift test --package-path updater -j 3 --filter DesktopReleaseTests
-          ./mac/run-tests.sh UpdateTests
+          # A locked sync alone can skip the index metadata needed for an offline pip install.
+          uv export --directory server --offline --frozen --no-dev --no-emit-project --quiet -o "$RUNNER_TEMP/requirements.txt" >/dev/null
+          python=$(uv python find --offline --managed-python --no-project 3.13)
+          args=(--no-deps --require-hashes --no-compile-bytecode --link-mode copy --python "$python" -r "$RUNNER_TEMP/requirements.txt")
+          uv pip install "${args[@]}" --target "$RUNNER_TEMP/seed"
+          uv pip install --offline "${args[@]}" --target "$RUNNER_TEMP/check"
+          xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+          xcrun metal --version
       - name: Build local inference and dictation
         run: ./mac/engines/build.sh mlx whisper llama
       - name: Package and verify the app
@@ -48,3 +54,15 @@ jobs:
           if-no-files-found: error
           retention-days: 5
           compression-level: 0
+  integration:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: ./vendor/get.sh
+      - name: Test update discovery and Mac integration
+        run: |
+          swift test --package-path updater -j 3 --filter DesktopReleaseTests
+          ./mac/run-tests.sh UpdateTests
