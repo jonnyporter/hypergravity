@@ -71,6 +71,23 @@ final class UpdateTests: XCTestCase {
         } catch is CancellationError {}
     }
 
+    func testBrowserUpdatesStartOnceOnTheUnsignedLaunchPath() async throws {
+        let name = UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { prefs.removePersistentDomain(forName: name) }
+        prefs.set(true, forKey: "disableDesktopChecks")
+        let updates = MacUpdates()
+        defer { updates.stop() }
+        updates.startBrowserChecks(prefs: prefs)
+        let checker = try XCTUnwrap(updates.browser)
+        updates.startBrowserChecks(prefs: prefs)
+        await Task.yield()
+        XCTAssertTrue(checker === updates.browser)
+        XCTAssertFalse(checker.automatic)
+        XCTAssertFalse(checker.checking)
+        XCTAssertNil(checker.lastCheck)
+    }
+
     func testHandBuiltCopyAndStopping() async {
         let updates = MacUpdates()
         XCTAssertEqual(updates.line, Copy.Updates.manual)

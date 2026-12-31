@@ -4,7 +4,7 @@ import UpdateKit
 
 @MainActor @Observable
 final class BrowserUpdates {
-    private let prefs = UserDefaults.standard
+    private let prefs: UserDefaults
     private let key = "desktopReleases." + AppVersion.short
     private(set) var checking = false
     private(set) var offer: DesktopRelease.Offer?
@@ -21,7 +21,8 @@ final class BrowserUpdates {
         }
     }
 
-    init() {
+    init(prefs: UserDefaults = .standard) {
+        self.prefs = prefs
         automatic = !prefs.bool(forKey: "disableDesktopChecks")
         lastCheck = prefs.object(forKey: key + ".checked") as? Date
         hiddenUntil = prefs.object(forKey: key + ".later") as? Date ?? .distantPast

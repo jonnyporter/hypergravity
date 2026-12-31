@@ -25,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ note: Notification) {
         if Bundle.main.object(forInfoDictionaryKey: "HGUpdateKeys") == nil {
+            MacUpdates.shared.startBrowserChecks()
             start(login: isLoginLaunch)
             return
         }

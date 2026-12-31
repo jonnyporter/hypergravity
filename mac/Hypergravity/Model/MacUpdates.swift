@@ -47,6 +47,14 @@ final class MacUpdates {
         (state.lastAttempt ?? state.lastCheck ?? .distantPast).addingTimeInterval(86400)
     }
 
+    /// Builds without signing keys take a separate, nonblocking launch path.
+    func startBrowserChecks(prefs: UserDefaults = .standard) {
+        guard browser == nil, Bundle.main.object(forInfoDictionaryKey: "HGUpdateKeys") == nil,
+              Bundle.main.object(forInfoDictionaryKey: "HGUpdateURL") == nil else { return }
+        browser = BrowserUpdates(prefs: prefs)
+        browser?.start()
+    }
+
     /// Called after AppKit has checked in, before starting the bundled helper.
     func begin(_ app: AppModel, offerMove: Bool) async -> Bool {
         self.app = app
@@ -60,13 +68,7 @@ final class MacUpdates {
                 let storage = try UpdateStorage()
                 return try UpdateSession(source, storage: storage)
             }.value
-            guard let claimed else {
-                if Bundle.main.object(forInfoDictionaryKey: "HGUpdateURL") == nil {
-                    browser = BrowserUpdates()
-                    browser?.start()
-                }
-                return true
-            }
+            guard let claimed else { return true }
             running = claimed.source.running
             session = claimed
             if claimed.startingUpdate {
